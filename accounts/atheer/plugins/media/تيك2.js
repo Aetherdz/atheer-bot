@@ -6,6 +6,7 @@
 // ══════════════════════════════════════════════════════════════
 
 import axios from 'axios';
+import { startAtheerLoader, progressBar, atheerCard } from '../../core/ui.js';
 
 const Atheer = {
     command:     ['تيك', 'تيك2', 'تيكطول', 'تيكفوري'],
@@ -145,46 +146,44 @@ async function execute({ sock, msg, args }) {
 
     if (!/https?:\/\/(www\.)?(tiktok\.com|vm\.tiktok|vt\.tiktok)/i.test(input)) {
         await sock.sendMessage(chatId, {
-            text: '🎵 *تحميل تيكتوك فوري*\n\nأرسل رابط الفيديو مباشرة بعد الأمر:\n`.تيك2 https://vt.tiktok.com/...`',
+            text: atheerCard('تحميل تيك توك.', '🎵 أرسل رابط الفيديو مباشرة بعد الأمر:\n`.تيك2 https://vt.tiktok.com/...`'),
         }, { quoted: msg });
         return;
     }
 
-    const [, statusMsg] = await Promise.all([
+    const [, loader] = await Promise.all([
         sock.sendMessage(chatId, { react: { text: '🕒', key: msg.key } }).catch(() => null),
-        sock.sendMessage(chatId, { text: '⏳ *جاري التحميل...*' }, { quoted: msg }).catch(() => null),
+        startAtheerLoader(sock, chatId, 'تحميل تيك توك.', 'جاري استخراج الرابط...', msg, 25),
     ]);
-
-    const upd = txt => statusMsg &&
-        sock.sendMessage(chatId, { text: txt, edit: statusMsg.key }).catch(() => {});
 
     try {
         const video = await downloadByUrl(input);
 
         if (video?.error) {
-            await upd(`❌ *${video.error}*`);
+            await loader.finish('فشل التحميل.', `❌ *${video.error}*`);
             await sock.sendMessage(chatId, { react: { text: '✖️', key: msg.key } }).catch(() => {});
             return;
         }
 
         if (!video?.videoUrl && !video?.hdUrl && !video?.images) {
-            await upd('❌ *فشل جلب الفيديو.* تأكد من الرابط.');
+            await loader.finish('فشل التحميل.', '❌ *تعذر جلب الفيديو.* تأكد من صحة الرابط.');
             await sock.sendMessage(chatId, { react: { text: '✖️', key: msg.key } }).catch(() => {});
             return;
         }
 
+        await loader.update(65, '⏳ _جاري الإرسال بجودة عالية..._', video.title || 'TikTok Video');
         const ok = await sendRaw(sock, chatId, video, msg);
 
         if (ok) {
             await sock.sendMessage(chatId, { react: { text: '✔️', key: msg.key } }).catch(() => {});
-            await upd(`☑️ *تم!*\n🎵 ${video.title || 'تيك توك'}`);
+            await loader.finish('تم التحميل بنجاح.', `${progressBar(100)}\n\n🎵 *${video.title || 'تيك توك'}*\n👤 @${video.handle}`);
         } else {
-            await upd('❌ *فشل الإرسال.* الفيديو ممكن خاص أو محذوف.');
+            await loader.finish('فشل الإرسال.', '❌ *الفيديو قد يكون خاصاً أو محذوفاً.*');
             await sock.sendMessage(chatId, { react: { text: '✖️', key: msg.key } }).catch(() => {});
         }
     } catch (err) {
         console.error('[تيك2]', err?.message);
-        await upd(`❌ *خطأ:* ${err?.message?.slice(0, 100)}`);
+        await loader.finish('خطأ في التحميل.', `❌ ${err?.message?.slice(0, 100)}`);
         await sock.sendMessage(chatId, { react: { text: '✖️', key: msg.key } }).catch(() => {});
     }
 }

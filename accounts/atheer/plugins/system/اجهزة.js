@@ -5,6 +5,7 @@
 // ══════════════════════════════════════════════════════════════
 
 import { forceDeviceCheck, getDeviceMonitorState } from '../../engine/deviceMonitor.js';
+import { startAtheerLoader, progressBar } from '../../core/ui.js';
 
 const Atheer = {
     command:     ['اجهزة', 'الاجهزة', 'devices'],
@@ -93,9 +94,9 @@ function describeEvent(ev) {
 
 async function execute({ sock, msg }) {
     const chatId = msg.key.remoteJid;
+    const loader = await startAtheerLoader(sock, chatId, 'فحص الأجهزة المرتبطة.', 'استعلام مباشر من خوادم واتساب', msg, 35);
 
     try {
-        // فحص فوري حتى يرى المستخدم نتيجة حيّة وليست حالة قديمة
         let checkResult = null;
         try {
             checkResult = await forceDeviceCheck(sock);
@@ -119,58 +120,55 @@ async function execute({ sock, msg }) {
             ? Math.round(Number(state.effectiveIntervalMs) / 1000)
             : intervalSec + (backoffMs ? Math.round(backoffMs / 1000) : 0);
 
-        let text = '📱 *الأجهزة المرتبطة بالحساب*\n\n';
-        text += `🛰️ *حالة المراقب التلقائي:* ${enabled ? 'مفعل ✅' : 'متوقف ⛔'}\n`;
-        text += intervalSec
+        let body = `${progressBar(100)}\n\n`;
+        body += `🛰️ *المراقب التلقائي:* ${enabled ? 'مفعّل ✅' : 'متوقف ⛔'}\n`;
+        body += intervalSec
             ? `⏱️ *فترة الفحص:* كل ${intervalSec} ثانية\n`
             : `⏱️ *فترة الفحص:* غير محددة\n`;
 
         if (backoffMs > 0) {
-            text += `⚠️ *تباطؤ بسبب الضغط:* الفترة الفعلية ${effectiveSec} ثانية\n`;
+            body += `⚠️ *تباطؤ بسبب الضغط:* الفترة الفعلية ${effectiveSec} ثانية\n`;
         }
-
         if (state.lastCheckedAt) {
-            text += `🕐 *آخر فحص ناجح:* ${fmtTime(state.lastCheckedAt)}\n`;
+            body += `🕐 *آخر فحص ناجح:* ${fmtTime(state.lastCheckedAt)}\n`;
         }
 
         const addedNow = Array.isArray(checkResult?.added) ? checkResult.added : [];
         if (addedNow.length) {
-            text += `\n🚨 *أجهزة جديدة اكتُشفت الآن:*\n`;
+            body += `\n🚨 *أجهزة جديدة اكتُشفت الآن:*\n`;
             addedNow.forEach((d, i) => {
-                text += `• \`${deviceLabel(d, i)}\` — ${deviceRole(d)}\n`;
+                body += `• \`${deviceLabel(d, i)}\` — ${deviceRole(d)}\n`;
             });
         }
 
         if (checkResult?.error) {
             const reason = String(checkResult.error?.message || checkResult.error).slice(0, 80);
-            text += `\n⚠️ *آخر فحص:* فشل — ${reason}\n`;
+            body += `\n⚠️ *آخر فحص:* فشل — ${reason}\n`;
         }
 
-        text += `\n📋 *الأجهزة الحالية (${devices.length}):*\n`;
+        body += `\n📋 *الأجهزة الحالية (${devices.length}):*\n`;
         if (!devices.length) {
-            text += '_لا توجد أجهزة معروضة حالياً._\n';
+            body += '_لا توجد أجهزة معروضة حالياً._\n';
         } else {
             devices.forEach((d, i) => {
-                text += `${i + 1}. \`${deviceLabel(d, i)}\` — ${deviceRole(d)}\n`;
+                body += `${i + 1}. \`${deviceLabel(d, i)}\` — ${deviceRole(d)}\n`;
             });
         }
 
         const recent = history.slice(-5);
         if (recent.length) {
-            text += `\n🕐 *آخر الأجهزة المكتشفة:*\n`;
+            body += `\n🕐 *آخر الأجهزة المكتشفة:*\n`;
             recent.forEach((ev) => {
-                text += describeEvent(ev) + '\n';
+                body += describeEvent(ev) + '\n';
             });
         } else {
-            text += `\n🕐 *آخر الأجهزة المكتشفة:* لا يوجد سجل بعد.\n`;
+            body += `\n🕐 *آخر الأجهزة المكتشفة:* لا يوجد سجل بعد.`;
         }
 
-        await sock.sendMessage(chatId, { text }, { quoted: msg });
+        await loader.finish('الأجهزة المرتبطة بالحساب.', body.trim());
     } catch (err) {
         console.error('[اجهزة]', err?.message);
-        await sock
-            .sendMessage(chatId, { text: '❌ تعذر جلب حالة الأجهزة حالياً، حاول مرة أخرى.' }, { quoted: msg })
-            .catch(() => {});
+        await loader.finish('تعذر فحص الأجهزة.', '❌ حاول مرة أخرى بعد لحظات.').catch(() => {});
     }
 }
 

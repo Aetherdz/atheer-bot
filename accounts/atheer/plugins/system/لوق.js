@@ -1,9 +1,5 @@
 // ══════════════════════════════════════════════════════════════════════════════
-//  لوق.js — التحكم الفوري بإخفاء وإظهار لوق التيرمنال (Atheer Log Control)
-//  - .لوق        : تبديل الإخفاء/الإظهار فوراً
-//  - .لوق اخفاء  : إخفاء جميع اللوقات في التيرمنال
-//  - .لوق اظهار  : إظهار اللوقات الحية في التيرمنال
-//  - .لوق مسح    : تنظيف شاشة التيرمنال
+//  لوق.js — التحكم الفوري بإخفاء وإظهار لوق التيرمنال (Atheer V2 UI)
 // ══════════════════════════════════════════════════════════════════════════════
 
 import {
@@ -11,6 +7,7 @@ import {
     setConsoleLogs,
     clearTerminal,
 } from '../../core/logControl.js';
+import { atheerCard } from '../../core/ui.js';
 
 const Atheer = {
     command:     ['لوق', 'لوقز', 'سجل', 'logs', 'log'],
@@ -31,7 +28,7 @@ async function execute({ sock, msg, args }) {
     if (sub === 'مسح' || sub === 'تنظيف' || sub === 'clear') {
         clearTerminal();
         return sock.sendMessage(chatId, {
-            text: `✧━── ❝ 🧹 *تنظيف التيرمنال* ❞ ──━✧\n\n✅ تم مسح شاشة التيرمنال بنجاح.`,
+            text: atheerCard('تنظيف التيرمنال.', '✅ تم مسح شاشة التيرمنال بنجاح.'),
         }, { quoted: msg });
     }
 
@@ -42,17 +39,14 @@ async function execute({ sock, msg, args }) {
 
     setConsoleLogs(nextState);
 
-    await sock.sendMessage(chatId, {
-        text:
-`✧━── ❝ 📜 *لوق التيرمنال — 𝐀𝐓𝐇𝐄𝐄𝐑* ❞ ──━✧
+    const body =
+`✦ الحالة الآن  ┊  ${nextState ? '✅ ظاهر (Live Logs)' : '🔕 مخفي (وضع صامت نظيف)'}
 
-✦ الحالة الآن  ┊  ${nextState ? '✅ ظاهر (Live Logs)' : '🔕 مخفي (وضع صامت نظيف)'}
-
-*◈─────⋆⋅☆⋅⋆─────◈*
 • \`.لوق اخفاء\` ◂ إخفاء اللوق بالكامل
 • \`.لوق اظهار\` ◂ إظهار اللوق الحية
-• \`.لوق مسح\` ◂ تنظيف شاشة التيرمنال`,
-    }, { quoted: msg });
+• \`.لوق مسح\` ◂ تنظيف شاشة التيرمنال`;
+
+    await sock.sendMessage(chatId, { text: atheerCard('لوق التيرمنال.', body) }, { quoted: msg });
 }
 
 export default { Atheer, execute };

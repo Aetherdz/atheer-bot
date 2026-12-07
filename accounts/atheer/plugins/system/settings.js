@@ -27,6 +27,7 @@ import {
 } from '../../../accountUtils.js';
 import { invalidateConfigCache } from '../../engine/messages.js';
 import { isConsoleLogsEnabled, setConsoleLogs } from '../../core/logControl.js';
+import { ATHEER_HEADER, ATHEER_FOOTER, ATHEER_LINE } from '../../core/ui.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -220,15 +221,15 @@ const dot = (v) => (v ? '🟢' : '🔴');
 const buildMainMenu = () => {
     const curPrefix = getConfigValue('prefix') || 'فارغ';
     return (
-`╭━━〔 ✦ *𝐴𝑇𝐻𝐸𝐸𝑅 𝐶𝑂𝑁𝑇𝑅𝑂𝐿* ✦ 〕━━╮
-*⚙️ أهلاً بك في إعدادات أثير*
-*◈─────⋆⋅☆⋅⋆─────◈*
+`${ATHEER_HEADER}
+
+◈ ↷ *لوحة تحكم أثير.*
 
 \`1\` ▸ *🛡️ الحماية*
 \`الطلبات، طرد البوتات، الروابط، جهات الاتصال، المراقب\`
 
 \`2\` ▸ *♻️ البوت*
-\`تشغيل وإيقاف البوت، وضع النخبة، إعادة التشغيل\`
+\`تشغيل وإيقاف البوت، النخبة، اللوق، ريستارت\`
 
 \`3\` ▸ *⛓️ الأوامر*
 \`تخصيص الصلاحيات (نخبة / قفل / قروب / خاص)\`
@@ -245,8 +246,9 @@ const buildMainMenu = () => {
 \`7\` ▸ *👤 الحساب*
 \`إدارة الحساب (تغيير الاسم / خروج / حذف)\`
 
-*◈─────⋆⋅☆⋅⋆─────◈*
-╰━━〔 _أرسل الرقم أو الاسم للاختيار_ 〕━━╯`
+_أرسل الرقم أو الاسم للاختيار_
+
+${ATHEER_FOOTER}`
     );
 };
 
@@ -298,7 +300,9 @@ async function execute({ sock, msg }) {
         const dm = c.deviceMonitor || {};
 
         await updateMessage(
-`✧━── ❝ 🛡️ *𝐀𝐓𝐇𝐄𝐄𝐑 𝐒𝐇𝐈𝐄𝐋𝐃* ❞ ──━✧
+`${ATHEER_HEADER}
+
+◈ ↷ *لوحة الحماية الشاملة.*
 
 \`1\` ▸ *🔔 قروب الإشعارات*
 \`${ng}\`
@@ -318,8 +322,9 @@ async function execute({ sock, msg }) {
 \`6\` ▸ *📡 المراقب* _(المشرفين والأجهزة)_
 \`المشرفين ${dot(am.enabled !== false)} ┊ الأجهزة ${dot(dm.enabled !== false)}\`
 
-*◈─────⋆⋅☆⋅⋆─────◈*
-\`0\` ▸ 🔙 *رجوع للقائمة الرئيسية*`
+\`0\` ▸ 🔙 *رجوع للقائمة الرئيسية*
+
+${ATHEER_FOOTER}`
         );
     };
 

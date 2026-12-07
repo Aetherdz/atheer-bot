@@ -26,6 +26,7 @@ import {
     normalizePureId,
 } from '../../engine/waCache.js';
 import { checkUsersLinkedDevices } from './join-guard.js';
+import { startAtheerLoader, progressBar } from '../../core/ui.js';
 
 const OWNER_NUMBER = configImport?.owner
     ? String(configImport.owner).replace(/\D/g, '')
@@ -348,24 +349,22 @@ async function execute({ sock, msg, args }) {
 
     if (sub === 'فحص') {
         const shouldKick = sub2 === 'طرد' || enabledHere;
-        await sock.sendMessage(chatId, { text: '🔍 *جاري فحص الأجهزة المرتبطة للأعضاء غير المشرفين...*' }, { quoted: msg });
+        const loader = await startAtheerLoader(sock, chatId, 'فحص رابطي البوتات.', 'فحص الأجهزة المرتبطة للأعضاء غير المشرفين', msg, 35);
         try {
             const res = await scanGroupForLinkedBots(sock, chatId, shouldKick);
             if (!res.found.length) {
-                return sock.sendMessage(chatId, {
-                    text: `✅ *الفحص نظيف!* (تم فحص ${res.scanned} عضو غير مشرف — لا يوجد أي جهاز/بوت مرتبط).`,
-                }, { quoted: msg });
+                return loader.finish(
+                    'نتيجة فحص البوتات.',
+                    `${progressBar(100)}\n\n✅ *القروب نظيف بالكامل!*\n✦ الأعضاء المفحوصون: \`${res.scanned}\`\n✦ أجهزة/بوتات مرتبطة: \`0\``
+                );
             }
-            const lines = res.found.slice(0, 20).map((f, i) => `${i + 1}. ${f.pure} — أجهزة: ${f.linkedDevices.join(',')}`).join('\n');
-            return sock.sendMessage(chatId, {
-                text:
-                    `🤖 *نتائج الفحص (${res.scanned} عضو غير مشرف):*\n` +
-                    `• تم رصد رابطي أجهزة: ${res.found.length}\n` +
-                    `• تم طردهم: ${res.kicked.length}\n\n` +
-                    `${lines}`,
-            }, { quoted: msg });
+            const lines = res.found.slice(0, 20).map((f, i) => `${i + 1}. \`${f.pure}\` — أجهزة: ${f.linkedDevices.join(',')}`).join('\n');
+            return loader.finish(
+                'نتيجة فحص البوتات.',
+                `${progressBar(100)}\n\n✦ الأعضاء المفحوصون: \`${res.scanned}\`\n✦ تم رصد رابطي أجهزة: \`${res.found.length}\`\n✦ تم طردهم: \`${res.kicked.length}\`\n\n${lines}`
+            );
         } catch (err) {
-            return sock.sendMessage(chatId, { text: `❌ تعذر الفحص: ${err?.message || err}` }, { quoted: msg });
+            return loader.finish('تعذر الفحص.', `❌ ${err?.message || err}`);
         }
     }
 
