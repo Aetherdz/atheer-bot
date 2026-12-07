@@ -38,7 +38,7 @@ const logger = {
     }
 };
 
-const startupTimeoutMs = 30000;
+const startupTimeoutMs = 60000;
 const accountsDir = join(__dirname, 'accounts');
 
 let isRunning = false;
@@ -144,6 +144,11 @@ function handleConnection(retry = 0) {
     }
 
     child.on('message', (data) => {
+        if (data === 'pairing') {
+            // Pause startup timeout while user enters phone/code & pairs on WhatsApp
+            clearStartupTimer();
+            return;
+        }
         if (data === 'ready') {
             clearStartupTimer();
             childReady = true;

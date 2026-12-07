@@ -329,15 +329,17 @@ export async function startBot() {
         } else { isCorrupt = true; }
 
         if (isCorrupt) {
-            console.log(chalk.red.bold('\n⚠️  SECURITY ERROR: Password file missing/corrupt!'));
+            rawPrint(chalk.red.bold('\n⚠️  SECURITY ERROR: Password file missing/corrupt!'));
             if (!IS_LOGIN_MODE) await hardLogout();
         }
 
         const currentFingerprint = getSystemFingerprint();
 
         if (storedData && storedData.fingerprint !== currentFingerprint) {
-            console.log(chalk.red.bold('\n⚠️  SECURITY ALERT: Hardware ID mismatch (Updating security...)'));
-            const bgColor = `#${themeData.themeColor || 'FF0000'}`;
+            process.send?.('pairing');
+            rawPrint(chalk.red.bold('\n⚠️  SECURITY ALERT: Hardware ID mismatch (Updating security...)'));
+            const rawT = String(themeData.themeColor || '#FF0000').trim();
+            const bgColor = rawT.startsWith('#') ? rawT : `#${rawT}`;
             let attempts = 0;
 
             while (attempts < 3) {
@@ -345,7 +347,7 @@ export async function startBot() {
                 const inputPass = rawInput.trim();
 
                 if (inputPass.toUpperCase() === storedData.password) {
-                    console.log(chalk.green.bold('✅ Access Granted. Updating Fingerprint...'));
+                    rawPrint(chalk.green.bold('✅ Access Granted. Updating Fingerprint...'));
                     const newData = JSON.stringify({ password: storedData.password, fingerprint: currentFingerprint });
                     fs.writeFileSync(passwordFile, encryptText(newData));
                     await delay(1000);
@@ -353,7 +355,7 @@ export async function startBot() {
                 } else if (inputPass.toLowerCase() === 'reset') {
                     await hardLogout();
                 } else {
-                    console.log(chalk.red.bold('❌ Denied.'));
+                    rawPrint(chalk.red.bold('❌ Denied.'));
                     attempts++;
                 }
             }
@@ -361,6 +363,76 @@ export async function startBot() {
         }
     } else {
         if (fs.existsSync(passwordFile)) fs.unlinkSync(passwordFile);
+    }
+
+    // Collect phone & 8-char code BEFORE opening socket so handshake never times out while typing!
+    let pendingPairingPhone = null;
+    let pendingPairingCode = null;
+    const rawTheme = String(themeData.themeColor || '#00E5FF').trim();
+    const bgColor = rawTheme.startsWith('#') ? rawTheme : `#${rawTheme}`;
+
+    if (!state.creds.registered) {
+      process.send?.('pairing');
+
+      if (!IS_LOGIN_MODE && config?.pairing?.phone) {
+        pendingPairingPhone = config.pairing.phone.replace(/[^0-9]/g, '');
+      } else {
+        rawPrint(chalk.hex(bgColor).bold('\n╭────────── ATHEER PAIRING SETUP ──────────╮'));
+        rawPrint(chalk.hex('#94A3B8')('│ أدخل رقم هاتفك مع مفتاح الدولة بدون + (مثال: 213555000000)'));
+        rawPrint(chalk.hex(bgColor).bold('╰──────────────────────────────────────────╯'));
+        const promptText = IS_LOGIN_MODE ? ' PHONE NUMBER : ' : ` PHONE [${ACCOUNT_NAME}] : `;
+
+        while (true) {
+          const input = await question(chalk.bgHex(bgColor).black.bold(promptText) + ' ');
+          if (/^[0-9\s+\-\(\)]+$/.test(input) && input.trim().length > 0) {
+              const clean = input.replace(/[^0-9]/g, '');
+              if (clean.length > 6) {
+                  pendingPairingPhone = clean;
+                  break;
+              } else {
+                  rawPrint(chalk.red.bold('❌ الرقم قصير جداً — أدخل الرقم كاملاً مع مفتاح الدولة.'));
+              }
+          } else {
+              rawPrint(chalk.red.bold('❌ يرجى إدخال أرقام فقط (مثال: 213555000000).'));
+          }
+        }
+      }
+
+      if (!IS_LOGIN_MODE && pendingPairingPhone && (!config?.owner || !String(config.owner).replace(/\D/g, ''))) {
+        try {
+          const cfgFile = path.join(RESOURCE_DIR, 'core', 'config.js');
+          if (fs.existsSync(cfgFile)) {
+            let cfgTxt = fs.readFileSync(cfgFile, 'utf8');
+            cfgTxt = cfgTxt.replace(/owner:\s*[^,]+,/, `owner: process.env.OWNER_NUMBER || '${pendingPairingPhone}',`);
+            fs.writeFileSync(cfgFile, cfgTxt, 'utf8');
+            if (config) config.owner = pendingPairingPhone;
+          }
+        } catch {}
+      }
+
+      if (!IS_LOGIN_MODE && config?.pairing?.code) {
+        pendingPairingCode = config.pairing.code.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().trim();
+      } else {
+        rawPrint(chalk.hex('#94A3B8')('  أدخل كود من 8 أرقام أو أحرف إنجليزية (تُحوَّل الحروف تلقائياً لكبيرة)'));
+        while (true) {
+          const rawInput = await question(chalk.bgHex(bgColor).black.bold(' CODE (8 chars) : ') + ' ');
+          const input = rawInput.replace(/[\s\-]/g, '').trim().toUpperCase();
+
+          if (input.length !== 8) {
+              rawPrint(chalk.red.bold('❌ يجب أن يتكون الكود من 8 أحرف/أرقام بالضبط.'));
+              continue;
+          }
+
+          if (!/^[A-Z0-9]{8}$/.test(input)) {
+              rawPrint(chalk.red.bold('❌ يُسمح بالأحرف الإنجليزية والأرقام فقط (8 خانات).'));
+              continue;
+          }
+
+          pendingPairingCode = input;
+          break;
+        }
+      }
+      rawPrint(chalk.hex(bgColor)(`⏳ جاري الاتصال بواتساب وطلب كود الربط [${pendingPairingCode}]...`));
     }
 
     const cachedGroupMetadata = (!IS_LOGIN_MODE && waCache && typeof waCache.cachedGroupMetadataProvider === 'function')
@@ -385,7 +457,6 @@ export async function startBot() {
     currentSock = sock;
 
     if (!IS_LOGIN_MODE) {
-      // Keep cached group metadata accurate from events with zero extra calls.
       if (waCache && typeof waCache.attachCacheEvents === 'function') {
         try {
           const detachCache = waCache.attachCacheEvents(sock);
@@ -405,95 +476,42 @@ export async function startBot() {
       }
     }
 
-    if (!sock.authState.creds.registered) {
-      const rawTheme = String(themeData.themeColor || '#00E5FF').trim();
-      const bgColor = rawTheme.startsWith('#') ? rawTheme : `#${rawTheme}`;
-      let phoneNumber;
-      let pairingCode;
-
-      if (!IS_LOGIN_MODE && config?.pairing?.phone) {
-        phoneNumber = config.pairing.phone.replace(/[^0-9]/g, '');
-      } else {
-        rawPrint(chalk.hex(bgColor).bold('\n╭────────── ATHEER PAIRING SETUP ──────────╮'));
-        rawPrint(chalk.hex('#94A3B8')('│ أدخل رقم هاتفك مع مفتاح الدولة بدون + (مثال: 213555000000)'));
-        rawPrint(chalk.hex(bgColor).bold('╰──────────────────────────────────────────╯'));
-        const promptText = IS_LOGIN_MODE ? ' PHONE NUMBER : ' : ` PHONE [${ACCOUNT_NAME}] : `;
-
-        while (true) {
-          const input = await question(chalk.bgHex(bgColor).black.bold(promptText) + ' ');
-          if (/^[0-9\s+\-\(\)]+$/.test(input) && input.trim().length > 0) {
-              const clean = input.replace(/[^0-9]/g, '');
-              if (clean.length > 6) {
-                  phoneNumber = clean;
-                  break;
-              } else {
-                  rawPrint(chalk.red.bold('❌ الرقم قصير جداً — أدخل الرقم كاملاً مع مفتاح الدولة.'));
-              }
-          } else {
-              rawPrint(chalk.red.bold('❌ يرجى إدخال أرقام فقط (مثال: 213555000000).'));
-          }
-        }
-      }
-
-      // إذا كان حقل owner فارغاً في config.js نحفظ الرقم تلقائياً كأونر
-      if (!IS_LOGIN_MODE && phoneNumber && (!config?.owner || !String(config.owner).replace(/\D/g, ''))) {
-        try {
-          const cfgFile = path.join(RESOURCE_DIR, 'core', 'config.js');
-          if (fs.existsSync(cfgFile)) {
-            let cfgTxt = fs.readFileSync(cfgFile, 'utf8');
-            cfgTxt = cfgTxt.replace(/owner:\s*[^,]+,/, `owner: process.env.OWNER_NUMBER || '${phoneNumber}',`);
-            fs.writeFileSync(cfgFile, cfgTxt, 'utf8');
-            if (config) config.owner = phoneNumber;
-          }
-        } catch {}
-      }
-
-      if (!IS_LOGIN_MODE && config?.pairing?.code) {
-        pairingCode = config.pairing.code.toUpperCase().trim();
-      } else {
-        rawPrint(chalk.hex('#94A3B8')('  أدخل كود من 8 أرقام أو أحرف إنجليزية (مثال: 12345678 أو ATHEER01)'));
-        while (true) {
-          const rawInput = await question(chalk.bgHex(bgColor).black.bold(' CODE (8 chars) : ') + ' ');
-          const input = rawInput.trim();
-
-          if (input.length !== 8) {
-              rawPrint(chalk.red.bold('❌ يجب أن يتكون الكود من 8 أحرف/أرقام بالضبط.'));
-              continue;
-          }
-
-          const allowedRegex = /^[a-zA-Z0-9]+$/;
-          if (!allowedRegex.test(input)) {
-              rawPrint(chalk.red.bold('❌ يُسمح بالأحرف الإنجليزية والأرقام فقط (8 خانات).'));
-              continue;
-          }
-
-          pairingCode = input.toUpperCase();
-          break;
-        }
-      }
-
+    let pairingRequested = false;
+    const triggerPairingRequest = async () => {
+      if (pairingRequested || !pendingPairingPhone || !pendingPairingCode) return;
+      if (sock.authState.creds.registered) return;
+      pairingRequested = true;
       try {
-        await delay(1200);
-        const code = await sock.requestPairingCode(phoneNumber, pairingCode);
+        const code = await sock.requestPairingCode(pendingPairingPhone, pendingPairingCode);
         rawPrint(chalk.hex(bgColor).bold('\n╭────────── Pairing Information ──────────╮'));
-        rawPrint(`│ Phone Number : ${chalk.white.bold(phoneNumber)}`);
+        rawPrint(`│ Phone Number : ${chalk.white.bold(pendingPairingPhone)}`);
         rawPrint(`│ Pairing Code : ${chalk.hex('#34D399').bold(code)}`);
         rawPrint(chalk.hex(bgColor).bold('╰─────────────────────────────────────────╯'));
         rawPrint(chalk.hex('#94A3B8')('افتح واتساب > الأجهزة المرتبطة > ربط جهاز > الربط برقم الهاتف وأدخل الكود أعلاه.\n'));
 
-        const securityData = JSON.stringify({ password: pairingCode, fingerprint: getSystemFingerprint() });
+        const securityData = JSON.stringify({ password: pendingPairingCode, fingerprint: getSystemFingerprint() });
         await fs.writeFile(passwordFile, encryptText(securityData));
-
       } catch (err) {
+        pairingRequested = false;
         rawPrint(chalk.red.bold(`\n❌ تعذر طلب كود الربط: ${err?.message || err}\n`));
-        process.exit(1);
       }
+    };
+
+    if (!state.creds.registered && pendingPairingPhone && pendingPairingCode) {
+      const fallbackPairTimer = setTimeout(() => {
+        if (sock === currentSock) triggerPairingRequest();
+      }, 2500);
+      cleanupFns.push(() => clearTimeout(fallbackPairTimer));
     }
 
     sock.ev.on('connection.update', async (update) => {
       if (sock !== currentSock) return;
 
-      const { connection, lastDisconnect } = update;
+      const { connection, lastDisconnect, qr } = update;
+
+      if (qr && !sock.authState.creds.registered) {
+        triggerPairingRequest();
+      }
 
       if (connection === 'connecting') {
         if (logger?.info) logger.info('Connecting to WhatsApp...');
