@@ -381,7 +381,20 @@ async function handleSingleMessage(sock, msg) {
 
   const { prefix, botState, modeState } = getLiveSystemConfig();
 
-  if (!messageText.startsWith(prefix)) return;
+  // دعم أزرار الأوامر حتى لو غيّر المستخدم البريفكس من . إلى رمز آخر
+  const isButtonReply = Boolean(
+    msg.message?.interactiveResponseMessage ||
+    msg.message?.buttonsResponseMessage ||
+    msg.message?.listResponseMessage ||
+    msg.message?.deviceSentMessage?.message?.interactiveResponseMessage ||
+    msg.message?.ephemeralMessage?.message?.interactiveResponseMessage
+  );
+  let effectiveText = messageText;
+  if (isButtonReply && prefix && prefix !== "." && effectiveText.startsWith(".")) {
+    effectiveText = prefix + effectiveText.slice(1);
+  }
+
+  if (!effectiveText.startsWith(prefix)) return;
 
   const botBaseNum = (sock.user?.id || "").split(":")[0].split("@")[0];
   const BIDS = {
@@ -405,7 +418,7 @@ async function handleSingleMessage(sock, msg) {
 
   if (sender.pn) sender.pn = normalizeJid(sender.pn) + "@s.whatsapp.net";
 
-  const args = messageText.slice(prefix.length).trim().split(/\s+/);
+  const args = effectiveText.slice(prefix.length).trim().split(/\s+/);
   const command = args.shift()?.toLowerCase();
 
   if (!command) return;
@@ -587,7 +600,7 @@ ELITE  : ${eliteStatus}`;
       for (const m of messages || []) {
         if (!m.message) continue;
 
-        const input = (m.message.conversation || m.message.extendedTextMessage?.text || "").trim();
+        const input = extractMessageInput(m);
         if (!input) continue;
 
         const incomingIsGroup = m.key.remoteJid.endsWith("@g.us");

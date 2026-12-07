@@ -4,7 +4,7 @@
 
 import { getNotifyGroup } from '../../core/protectionConfig.js';
 import { getCachedGroupMetadata, pacedCall } from '../../engine/waCache.js';
-import { sendInteractiveCard, quickButton, atheerCard } from '../../core/ui.js';
+import { sendInteractiveCard, quickButton, atheerCard, extractMessageInput } from '../../core/ui.js';
 
 const Atheer = {
     command:     ['طوارئ', 'قفل', 'فتح'],
@@ -17,7 +17,7 @@ const Atheer = {
 
 async function execute({ sock, msg }) {
     const chatId = msg.key.remoteJid;
-    const raw = (msg.message?.conversation || msg.message?.extendedTextMessage?.text || '').trim();
+    const raw = extractMessageInput(msg);
     const cmd = raw.split(/\s+/)[0]?.replace(/^[^\u0600-\u06FFa-zA-Z0-9_]+/, '').toLowerCase() || '';
 
     if (cmd === 'فتح') {

@@ -6,6 +6,7 @@
 // ══════════════════════════════════════════════════════════════
 
 import { activeSessions } from "./كتابة-state.js";
+import { extractMessageInput } from "../../core/ui.js";
 
 // ── قائمة كلمات أنمي (≤5 حروف) ──────────────────────────────
 const WORDS = [
@@ -93,7 +94,7 @@ async function execute({ sock, msg }) {
             if (!m?.message || m.key.remoteJid !== chatId) continue;
             if (session.stopped || !session.currentWord) continue;
 
-            const text = (m.message.conversation || m.message.extendedTextMessage?.text || "").trim();
+            const text = extractMessageInput(m);
             if (!text || text !== session.currentWord) continue;
 
             const senderJid = m.key.participant || m.key.participantAlt || m.key.remoteJid;

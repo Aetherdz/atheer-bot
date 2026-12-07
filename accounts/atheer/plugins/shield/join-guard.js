@@ -28,7 +28,7 @@ import {
     pacedCall,
     normalizePureId,
 } from '../../engine/waCache.js';
-import { sendInteractiveCard, quickButton, atheerCard, startAtheerLoader, progressBar } from '../../core/ui.js';
+import { sendInteractiveCard, quickButton, atheerCard, startAtheerLoader, progressBar, extractMessageInput } from '../../core/ui.js';
 
 const OWNER_NUMBER = configImport?.owner
     ? String(configImport.owner).replace(/\D/g, '')
@@ -419,10 +419,21 @@ global.groupEvHandlers.push(directJoinHandler);
 /*                           أوامر الإدارة المبسطة                            */
 /* ========================================================================== */
 
+function unwrapForContext(m) {
+    let cur = m;
+    for (let i = 0; i < 4; i++) {
+        if (cur?.deviceSentMessage?.message) cur = cur.deviceSentMessage.message;
+        else if (cur?.ephemeralMessage?.message) cur = cur.ephemeralMessage.message;
+        else break;
+    }
+    return cur;
+}
+
 function resolveTargetFromMessage(msg, args) {
-    const replyParticipant = msg?.message?.extendedTextMessage?.contextInfo?.participant;
+    const m = unwrapForContext(msg?.message);
+    const replyParticipant = m?.extendedTextMessage?.contextInfo?.participant;
     if (replyParticipant) return replyParticipant;
-    const mentioned = msg?.message?.extendedTextMessage?.contextInfo?.mentionedJid;
+    const mentioned = m?.extendedTextMessage?.contextInfo?.mentionedJid;
     if (Array.isArray(mentioned) && mentioned[0]) return mentioned[0];
     const argDigits = (args[0] || '').replace(/\D/g, '');
     if (argDigits.length >= 6) return `${argDigits}@s.whatsapp.net`;
@@ -784,11 +795,7 @@ async function handleEntryMessageCommand(sock, msg, args, chatId) {
 
 async function execute({ sock, msg, args }) {
     const chatId = msg.key.remoteJid;
-    const rawText = (
-        msg.message?.conversation ||
-        msg.message?.extendedTextMessage?.text ||
-        ''
-    ).trim();
+    const rawText = extractMessageInput(msg);
     const firstWord = rawText.split(/\s+/)[0]?.replace(/^[^\u0600-\u06FFa-zA-Z0-9_]+/, '').toLowerCase() || '';
 
     if (firstWord === 'حظر') {
