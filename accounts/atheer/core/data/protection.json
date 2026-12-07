@@ -1,0 +1,46 @@
+{
+  "notifyGroup": "",
+  "antiContact": {
+    "enabled": true,
+    "exemptAdmins": true,
+    "kickNonAdmins": true,
+    "groups": {}
+  },
+  "antiLink": {
+    "enabled": true,
+    "exemptAdmins": true,
+    "kickNonAdmins": false,
+    "allowedDomains": [],
+    "groups": {}
+  },
+  "adminMonitor": {
+    "enabled": true
+  },
+  "deviceMonitor": {
+    "enabled": true,
+    "intervalSec": 10,
+    "notifyInGroup": true
+  },
+  "joinGuard": {
+    "enabled": true,
+    "autoApproveClean": false,
+    "autoApproveNoDevice": false,
+    "rejectLinkedRequests": false,
+    "blacklist": [],
+    "blockedPrefixes": [],
+    "entryMessage": {
+      "enabled": true,
+      "text": "أهلاً {user} في *{group}* ✨\nيرجى الالتزام بقوانين القروب (يُمنع إرسال الروابط أو جهات الاتصال)."
+    },
+    "groups": {}
+  },
+  "antiBotLink": {
+    "enabled": false,
+    "exemptAdmins": true,
+    "scanIntervalSec": 60,
+    "groups": {}
+  },
+  "system": {
+    "consoleLogs": false
+  }
+}

@@ -1,0 +1,15 @@
+node_modules/
+ملف_الاتصال/
+accounts/welcome.txt
+accounts/errorMsg.txt
+accounts/*/enc
+accounts/*/enc1
+accounts/*/locked.dat
+accounts/*/core/data/History.txt*
+accounts/*/core/data/*.tmp
+accounts/*/engine/*.tmp
+*.log
+*.bak
+*.tmp
+.env
+.DS_Store

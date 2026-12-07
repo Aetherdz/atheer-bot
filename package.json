@@ -1,0 +1,26 @@
+{
+  "name": "atheer",
+  "version": "2.0.0",
+  "description": "Atheer WhatsApp Bot — High-Speed Guard & Multi-Session Engine",
+  "license": "ISC",
+  "author": "Atheer",
+  "type": "module",
+  "main": "index.js",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "start": "node index.js",
+    "setup": "node setup.js",
+    "check": "node --check index.js && node --check main.js && node --check setup.js"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "^7.0.0-rc.9",
+    "axios": "^1.13.2",
+    "chalk": "^5.6.2",
+    "delay": "^7.0.0",
+    "fs-extra": "^11.3.2",
+    "pino": "^10.1.0"
+  }
+}
