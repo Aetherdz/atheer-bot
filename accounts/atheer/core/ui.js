@@ -2,18 +2,18 @@
 //  ui.js — محرك زخارف وبطاقات وشريط التحميل الحي لنظام أثير (Atheer V2 UI)
 // ══════════════════════════════════════════════════════════════════════════════
 
-export const ATHEER_LINE   = '⌬··─┼⌬〔 🪶 〕⌬┼─··⌬';
-export const ATHEER_HEADER = `📎 ┆ *𝐴𝑇𝐻𝐸𝐸𝑅-𝑉2 :*\n${ATHEER_LINE}`;
-export const ATHEER_FOOTER = `${ATHEER_LINE}\n> 「 🪶 ┆ *𝐴𝑇𝐻𝐸𝐸𝑅—𝑉2* 」`;
+export const ATHEER_LINE   = '⎔⋅• ━ ╼╃ ⌬〔 🪶 〕⌬ ╄╾ ━ •⋅⎔';
+export const ATHEER_HEADER = `𓄲 ╏ 𝐀.𝐓𝐇𝐄𝐄𝐑-𝑽-𝟐 :\n${ATHEER_LINE}`;
+export const ATHEER_FOOTER = `${ATHEER_LINE}\n> ⸢ 🪶╎𝐀.𝐓𝐇𝐄𝐄𝐑⏤͟͟͞͞𝑽-𝟐 ⸥`;
 
 /**
- * شريط تحميل دقيق ومطابق لشكل واتساب: ▰▰▰▰▱▱▱▱▱▱ 40%
+ * شريط تحميل دقيق ومطابق لشكل واتساب (12 خانة): ▰▰▰▱▱▱▱▱▱▱▱▱ 28%
  */
-export function progressBar(percent, slots = 10) {
+export function progressBar(percent, slots = 12) {
     const pct = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
     const filled = Math.round((pct / 100) * slots);
     const empty = Math.max(0, slots - filled);
-    return `${'▰'.repeat(filled)}${'▱'.repeat(empty)} *${pct}%*`;
+    return `${'▰'.repeat(filled)}${'▱'.repeat(empty)} ${pct}%`;
 }
 
 /**
@@ -27,8 +27,8 @@ export function atheerCard(title, body) {
 /**
  * بطاقة تحميل حية تتحدث داخل نفس الرسالة (بدون سبام رسائل)
  */
-export async function startAtheerLoader(sock, chatId, title, detail = '', quotedMsg = null, initialPercent = 25) {
-    const buildLoading = (pct, statusLine = '⏳ _جاري العمل..._', subDetail = detail) => {
+export async function startAtheerLoader(sock, chatId, title, detail = '', quotedMsg = null, initialPercent = 28) {
+    const buildLoading = (pct, statusLine = '⏳ جـاري الـشـغـل.', subDetail = detail) => {
         const lines = [
             progressBar(pct),
             ...(subDetail ? ['', `_${subDetail}_`] : []),
@@ -50,7 +50,7 @@ export async function startAtheerLoader(sock, chatId, title, detail = '', quoted
 
     return {
         key: msgKey,
-        async update(percent, statusLine = '⏳ _جاري العمل..._', subDetail = detail) {
+        async update(percent, statusLine = '⏳ جـاري الـشـغـل.', subDetail = detail) {
             if (!msgKey) return;
             try {
                 await sock.sendMessage(chatId, {
