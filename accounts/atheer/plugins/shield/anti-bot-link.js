@@ -96,9 +96,6 @@ async function kickLinkedViolators(sock, chatId, violators) {
     if (!violators.length) return [];
 
     const now = Date.now();
-    const prot = getProtectionConfig()?.antiBotLink || {};
-    const exemptAdmins = prot.exemptAdmins !== false;
-
     const safeToKick = [];
     for (const v of violators) {
         const key = `${chatId}:${v.pure}`;
@@ -107,11 +104,9 @@ async function kickLinkedViolators(sock, chatId, violators) {
 
         if (isBotSelf(sock, v.candidates) || isOwnerCandidate(v.candidates)) continue;
 
-        if (exemptAdmins) {
-            const { isAdmin, verified } = await isGroupAdminFast(sock, chatId, v.candidates);
-            // Fail-safe: لا نطرد أبداً إذا كان مشرفاً أو تعذر التحقق
-            if (isAdmin || !verified) continue;
-        }
+        const { isAdmin, verified } = await isGroupAdminFast(sock, chatId, v.candidates);
+        // Fail-safe: لا نطرد أبداً مشرفاً أو عضواً تعذر التحقق من رتبته.
+        if (isAdmin || !verified) continue;
 
         recentlyKicked.set(key, now);
         safeToKick.push(v);
@@ -307,16 +302,13 @@ async function execute({ sock, msg, args }) {
     if (!sub) {
         return sendInteractiveCard(sock, chatId, {
             title: 'طرد رابطي البوتات بعد الدخول.',
-            body:
-                `✦ حالة القروب الحالي  ┊  ${enabledHere ? '✅ مفعّل' : '⛔ متوقف'}\n` +
-                `✦ الحالة العامة  ┊  ${cfg.enabled ? '✅ مفعّل' : '⛔ متوقف'}\n` +
-                `✦ استثناء المشرفين والأونر  ┊  ${cfg.exemptAdmins !== false ? '✅ مفعّل' : '⛔ معطل'}`,
+            body: `القروب: ${enabledHere ? '✅ مفعّل' : '⛔ متوقف'}\nعام: ${cfg.enabled ? '✅ مفعّل' : '⛔ متوقف'}\nاستثناء المشرفين والأونر: ✅ إلزامي`,
             buttons: [
                 quickButton(enabledHere ? '⛔ إيقاف الطرد' : '✅ تشغيل الطرد', enabledHere ? '.طرد_بوت ايقاف' : '.طرد_بوت تشغيل'),
-                quickButton('🔍 فحص القروب الآن', '.طرد_بوت فحص'),
-                quickButton('🚫 فحص وطرد', '.طرد_بوت فحص طرد'),
+                quickButton('🔍 فحص هذا القروب', '.طرد_بوت فحص'),
+                quickButton('🌐 فحص كل القروبات', '.طرد_بوت كل'),
             ],
-            fallbackHint: '• `.طرد_بوت تشغيل` / `.طرد_بوت ايقاف`\n• `.طرد_بوت فحص` / `.طرد_بوت فحص طرد`',
+            fallbackHint: '`.طرد_بوت فحص` لفحص القروب الحالي.',
             quoted: msg,
         });
     }
@@ -367,6 +359,49 @@ async function execute({ sock, msg, args }) {
             );
         } catch (err) {
             return loader.finish('تعذر الفحص.', `❌ ${err?.message || err}`);
+        }
+    }
+
+    if (sub === 'كل') {
+        const forceKick = sub2 === 'طرد';
+        const loader = await startAtheerLoader(sock, chatId, 'فحص روابط الأجهزة — كل القروبات.',
+            '▰▰▰▱▱▱▱▱▱▱▱▱\nجلب القروبات المدارة...', msg, 15);
+        try {
+            const groups = await pacedCall('fetchGroups', () => sock.groupFetchAllParticipating(), { minGapMs: 300 });
+            const entries = Object.entries(groups || {}).filter(([gid]) => gid.endsWith('@g.us'));
+            const self = [normalizePureId(sock.user?.id), normalizePureId(sock.user?.lid)].filter(Boolean);
+            const managed = entries.filter(([, meta]) => (meta?.participants || []).some((p) => {
+                const ids = [p.id, p.jid, p.lid, p.phoneNumber].map(normalizePureId);
+                return ids.some((id) => id && self.includes(id)) && Boolean(p.admin);
+            }));
+            let scanned = 0, linked = 0, kicked = 0, errors = 0;
+            const results = [];
+            for (let i = 0; i < managed.length; i++) {
+                const [gid] = managed[i];
+                try {
+                    const shouldKick = forceKick || isAntiBotLinkEnabledForGroup(gid);
+                    const result = await scanGroupForLinkedBots(sock, gid, shouldKick);
+                    scanned += result.scanned;
+                    linked += result.found.length;
+                    kicked += result.kicked.length;
+                    if (result.found.length) results.push(`${managed[i][1]?.subject || gid}: ${result.found.length} ربط / ${result.kicked.length} طرد`);
+                } catch (error) {
+                    errors++;
+                    console.log(chalk.yellow(`[ANTI-BOT] تعذر فحص ${gid}: ${error?.message || error}`));
+                }
+                const pct = 15 + Math.round(((i + 1) / Math.max(managed.length, 1)) * 80);
+                await loader.update(pct, '⏳ جارٍ فحص الأعضاء...', `${i + 1}/${managed.length} قروب`);
+            }
+            const summary = `${progressBar(100)}\n\n🏘️ القروبات المدارة: ${managed.length}\n👥 أعضاء فُحصوا: ${scanned}\n🔗 روابط مكتشفة: ${linked} | طُردوا: ${kicked}\n⚠️ تعذّر فحص: ${errors}${forceKick ? '\n🚨 وضع الطرد القسري مفعّل.' : ''}${results.length ? `\n\n${results.slice(0, 8).join('\n')}` : ''}`;
+            await loader.finish('ملخص فحص كل القروبات', summary);
+            return sendInteractiveCard(sock, chatId, {
+                title: 'ملخص فحص كل القروبات',
+                body: summary,
+                buttons: [quickButton('🔍 فحص هذا القروب', '.طرد_بوت فحص'), quickButton('⚙️ إعدادات', '.طرد_بوت')],
+                quoted: msg,
+            });
+        } catch (error) {
+            return loader.finish('تعذر الفحص', `❌ ${error?.message || error}`);
         }
     }
 

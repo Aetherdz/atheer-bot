@@ -2,7 +2,8 @@
 set -e
 
 REPO_URL="https://github.com/Aetherdz/atheer-bot.git"
-READY_ZIP_URL="https://github.com/Aetherdz/atheer-bot/releases/latest/download/atheer-bot-v2.1.0-ready.zip"
+READY_ZIP_FALLBACK="https://github.com/Aetherdz/atheer-bot/releases/download/v2.2.0/atheer-bot-v2.2.0-ready.zip"
+READY_ZIP_URL="$READY_ZIP_FALLBACK"
 TARGET_DIR="atheer-bot"
 
 R="\033[0m"
@@ -17,6 +18,15 @@ GRN="\033[38;2;52;211;153m"
 RED="\033[38;2;248;113;113m"
 DIM="\033[38;2;100;116;139m"
 TXT="\033[38;2;226;232;240m"
+
+# Prefer the latest release asset; retain a version-pinned fallback for API/network outages.
+if command -v curl >/dev/null 2>&1; then
+  LATEST_READY_URL=$(curl -fsSL --max-time 8 \
+    "https://api.github.com/repos/Aetherdz/atheer-bot/releases/latest" 2>/dev/null \
+    | grep -oE '"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]*-ready\.zip"' \
+    | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+  [ -n "$LATEST_READY_URL" ] && READY_ZIP_URL="$LATEST_READY_URL"
+fi
 
 # Auto-detect terminal width (Termux portrait ~38-45 cols vs Linux >= 60 cols)
 COLS=$(tput cols 2>/dev/null || echo "${COLUMNS:-42}")

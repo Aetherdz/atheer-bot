@@ -1,0 +1,14 @@
+services:
+  atheer-bot:
+    build: .
+    restart: unless-stopped
+    stdin_open: true
+    tty: true
+    volumes:
+      - ./ملف_الاتصال:/app/ملف_الاتصال
+      - ./accounts/atheer/core/data:/app/accounts/atheer/core/data
+    environment:
+      OWNER_NUMBER: ${OWNER_NUMBER:-}
+      PAIRING_PHONE: ${PAIRING_PHONE:-}
+      PAIRING_CODE: ${PAIRING_CODE:-}
+      BOT_PREFIX: ${BOT_PREFIX:-.}
