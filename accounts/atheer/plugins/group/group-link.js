@@ -11,7 +11,7 @@ export default {
 
         if (!groupId) {
             return await sock.sendMessage(chatId, {
-                text: "❗ أرسل ID الجروب\nمثال: .رابط 120363404936733866@g.us"
+                text: "❗ أرسل ID الجروب\nمثال: .رابط 120363000000000000@g.us"
             }, { quoted: msg });
         }
 
