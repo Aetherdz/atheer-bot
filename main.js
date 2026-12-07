@@ -393,10 +393,11 @@ export async function startBot() {
       if (!IS_LOGIN_MODE && config?.pairing?.phone) {
         pendingPairingPhone = config.pairing.phone.replace(/[^0-9]/g, '');
       } else {
-        rawPrint(chalk.hex(bgColor).bold('\n╭────────── ATHEER PAIRING SETUP ──────────╮'));
-        rawPrint(chalk.hex('#94A3B8')('│ أدخل رقم هاتفك مع مفتاح الدولة بدون + (مثال: 213555000000)'));
-        rawPrint(chalk.hex(bgColor).bold('╰──────────────────────────────────────────╯'));
-        const promptText = IS_LOGIN_MODE ? ' PHONE NUMBER : ' : ` PHONE [${ACCOUNT_NAME}] : `;
+        rawPrint(chalk.hex(bgColor).bold('\n╭────── ATHEER PAIRING ──────╮'));
+        rawPrint(chalk.hex('#94A3B8')('│ Phone with country code (no +)'));
+        rawPrint(chalk.hex('#94A3B8')('│ Example: 213555000000'));
+        rawPrint(chalk.hex(bgColor).bold('╰────────────────────────────╯'));
+        const promptText = IS_LOGIN_MODE ? ' PHONE : ' : ` PHONE [${ACCOUNT_NAME}] : `;
 
         while (true) {
           const input = await question(chalk.bgHex(bgColor).black.bold(promptText) + ' ');
@@ -406,10 +407,10 @@ export async function startBot() {
                   pendingPairingPhone = clean;
                   break;
               } else {
-                  rawPrint(chalk.red.bold('❌ الرقم قصير جداً — أدخل الرقم كاملاً مع مفتاح الدولة.'));
+                  rawPrint(chalk.red.bold('x Phone number is too short.'));
               }
           } else {
-              rawPrint(chalk.red.bold('❌ يرجى إدخال أرقام فقط (مثال: 213555000000).'));
+              rawPrint(chalk.red.bold('x Digits only (e.g. 213555000000).'));
           }
         }
       }
@@ -429,18 +430,18 @@ export async function startBot() {
       if (!IS_LOGIN_MODE && config?.pairing?.code) {
         pendingPairingCode = config.pairing.code.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().trim();
       } else {
-        rawPrint(chalk.hex('#94A3B8')('  أدخل كود من 8 أرقام أو أحرف إنجليزية (تُحوَّل الحروف تلقائياً لكبيرة)'));
+        rawPrint(chalk.hex('#94A3B8')('  8-char code (A-Z, 0-9, auto-UPPERCASE)'));
         while (true) {
-          const rawInput = await question(chalk.bgHex(bgColor).black.bold(' CODE (8 chars) : ') + ' ');
+          const rawInput = await question(chalk.bgHex(bgColor).black.bold(' CODE (8) : ') + ' ');
           const input = rawInput.replace(/[\s\-]/g, '').trim().toUpperCase();
 
           if (input.length !== 8) {
-              rawPrint(chalk.red.bold('❌ يجب أن يتكون الكود من 8 أحرف/أرقام بالضبط.'));
+              rawPrint(chalk.red.bold('x Code must be exactly 8 chars.'));
               continue;
           }
 
           if (!/^[A-Z0-9]{8}$/.test(input)) {
-              rawPrint(chalk.red.bold('❌ يُسمح بالأحرف الإنجليزية والأرقام فقط (8 خانات).'));
+              rawPrint(chalk.red.bold('x Letters (A-Z) and digits (0-9) only.'));
               continue;
           }
 
@@ -448,7 +449,7 @@ export async function startBot() {
           break;
         }
       }
-      rawPrint(chalk.hex(bgColor)(`⏳ جاري الاتصال بواتساب وطلب كود الربط [${pendingPairingCode}]...`));
+      rawPrint(chalk.hex(bgColor)(`> Connecting & requesting code [${pendingPairingCode}]...`));
     }
 
     const cachedGroupMetadata = (!IS_LOGIN_MODE && waCache && typeof waCache.cachedGroupMetadataProvider === 'function')
@@ -499,11 +500,11 @@ export async function startBot() {
       pairingRequested = true;
       try {
         const code = await sock.requestPairingCode(pendingPairingPhone, pendingPairingCode);
-        rawPrint(chalk.hex(bgColor).bold('\n╭────────── Pairing Information ──────────╮'));
-        rawPrint(`│ Phone Number : ${chalk.white.bold(pendingPairingPhone)}`);
-        rawPrint(`│ Pairing Code : ${chalk.hex('#34D399').bold(code)}`);
-        rawPrint(chalk.hex(bgColor).bold('╰─────────────────────────────────────────╯'));
-        rawPrint(chalk.hex('#94A3B8')('افتح واتساب > الأجهزة المرتبطة > ربط جهاز > الربط برقم الهاتف وأدخل الكود أعلاه.\n'));
+        rawPrint(chalk.hex(bgColor).bold('\n╭────── PAIRING CODE ──────╮'));
+        rawPrint(`│ Phone : ${chalk.white.bold(pendingPairingPhone)}`);
+        rawPrint(`│ Code  : ${chalk.hex('#34D399').bold(code)}`);
+        rawPrint(chalk.hex(bgColor).bold('╰──────────────────────────╯'));
+        rawPrint(chalk.hex('#94A3B8')('WhatsApp > Linked Devices > Link with phone number.\n'));
 
         const securityData = JSON.stringify({ password: pendingPairingCode, fingerprint: getSystemFingerprint() });
         await fs.writeFile(passwordFile, encryptText(securityData));

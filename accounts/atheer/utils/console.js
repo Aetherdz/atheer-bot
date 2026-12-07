@@ -36,20 +36,25 @@ const logger = {
     const empty = Math.max(0, slots - filled);
     const bar = chalk.hex('#00E5FF').bold('▰'.repeat(filled)) + chalk.hex('#475569')('▱'.repeat(empty));
     const pctText = chalk.hex('#00F5D4').bold(`${String(pct).padStart(3, ' ')}%`);
-    const suffix = label ? `  ${chalk.hex('#E2E8F0')(label)}` : '';
-    process.stdout.write(`\r  ${bar} ${pctText}${suffix}${pct >= 100 ? '\n' : '   '}`);
+    const suffix = label ? ` ${chalk.hex('#E2E8F0')(label)}` : '';
+    process.stdout.write(`\r ${bar} ${pctText}${suffix}\x1b[K${pct >= 100 ? '\n' : ''}`);
   },
 
   panel(title, rows = [], accentHex = '#00E5FF') {
     const border = chalk.hex(accentHex);
-    const width = 56;
+    const cols = process.stdout?.columns || 80;
+    const width = cols < 60 ? 32 : 56;
+    const labelW = cols < 60 ? 10 : 14;
     const headerText = ` ${title} `;
     const dashLen = Math.max(2, width - headerText.length - 2);
     const out = [border(`╭──${chalk.bold(headerText)}${'─'.repeat(dashLen)}╮`)];
     for (const [k, v] of rows) {
-      const label = chalk.hex('#94A3B8')(String(k).padEnd(14));
-      const val = chalk.hex('#F8FAFC')(String(v));
-      out.push(`${border('│')}  ${label} ${val}`);
+      const label = chalk.hex('#94A3B8')(String(k).padEnd(labelW));
+      const valStr = String(v);
+      const maxVal = Math.max(10, width - labelW - 4);
+      const clipped = valStr.length > maxVal ? valStr.slice(0, maxVal - 1) + '…' : valStr;
+      const val = chalk.hex('#F8FAFC')(clipped);
+      out.push(`${border('│')} ${label} ${val}`);
     }
     out.push(border(`╰${'─'.repeat(width)}╯`));
     process.stdout.write(out.join('\n') + '\n');
