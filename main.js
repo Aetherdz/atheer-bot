@@ -406,52 +406,68 @@ export async function startBot() {
     }
 
     if (!sock.authState.creds.registered) {
-      const bgColor = `#${themeData.themeColor}`;
+      const rawTheme = String(themeData.themeColor || '#00E5FF').trim();
+      const bgColor = rawTheme.startsWith('#') ? rawTheme : `#${rawTheme}`;
       let phoneNumber;
       let pairingCode;
 
       if (!IS_LOGIN_MODE && config?.pairing?.phone) {
         phoneNumber = config.pairing.phone.replace(/[^0-9]/g, '');
       } else {
-        const promptText = IS_LOGIN_MODE ? ' PHONE NUMPER : ' : ` PHONE [${ACCOUNT_NAME}] : `;
+        rawPrint(chalk.hex(bgColor).bold('\n╭────────── ATHEER PAIRING SETUP ──────────╮'));
+        rawPrint(chalk.hex('#94A3B8')('│ أدخل رقم هاتفك مع مفتاح الدولة بدون + (مثال: 213555000000)'));
+        rawPrint(chalk.hex(bgColor).bold('╰──────────────────────────────────────────╯'));
+        const promptText = IS_LOGIN_MODE ? ' PHONE NUMBER : ' : ` PHONE [${ACCOUNT_NAME}] : `;
 
         while (true) {
-          const input = await question(chalk.bgHex(bgColor).black(promptText));
+          const input = await question(chalk.bgHex(bgColor).black.bold(promptText) + ' ');
           if (/^[0-9\s+\-\(\)]+$/.test(input) && input.trim().length > 0) {
               const clean = input.replace(/[^0-9]/g, '');
-              if (clean.length > 6) { 
-                  phoneNumber = clean; 
-                  break; 
+              if (clean.length > 6) {
+                  phoneNumber = clean;
+                  break;
               } else {
-                  console.log(chalk.red.bold("❌ Error: Phone number is too short."));
+                  rawPrint(chalk.red.bold('❌ الرقم قصير جداً — أدخل الرقم كاملاً مع مفتاح الدولة.'));
               }
           } else {
-              console.log(chalk.red.bold("❌ Error: Please enter digits only."));
+              rawPrint(chalk.red.bold('❌ يرجى إدخال أرقام فقط (مثال: 213555000000).'));
           }
         }
+      }
+
+      // إذا كان حقل owner فارغاً في config.js نحفظ الرقم تلقائياً كأونر
+      if (!IS_LOGIN_MODE && phoneNumber && (!config?.owner || !String(config.owner).replace(/\D/g, ''))) {
+        try {
+          const cfgFile = path.join(RESOURCE_DIR, 'core', 'config.js');
+          if (fs.existsSync(cfgFile)) {
+            let cfgTxt = fs.readFileSync(cfgFile, 'utf8');
+            cfgTxt = cfgTxt.replace(/owner:\s*[^,]+,/, `owner: process.env.OWNER_NUMBER || '${phoneNumber}',`);
+            fs.writeFileSync(cfgFile, cfgTxt, 'utf8');
+            if (config) config.owner = phoneNumber;
+          }
+        } catch {}
       }
 
       if (!IS_LOGIN_MODE && config?.pairing?.code) {
         pairingCode = config.pairing.code.toUpperCase().trim();
       } else {
-
+        rawPrint(chalk.hex('#94A3B8')('  أدخل كود من 8 أرقام أو أحرف إنجليزية (مثال: 12345678 أو ATHEER01)'));
         while (true) {
-          const rawInput = await question(chalk.bgHex(bgColor).black(' Password (8 chars): '));
+          const rawInput = await question(chalk.bgHex(bgColor).black.bold(' CODE (8 chars) : ') + ' ');
           const input = rawInput.trim();
 
           if (input.length !== 8) {
-              console.log(chalk.red.bold("❌ Error: Password must be 8 chars."));
+              rawPrint(chalk.red.bold('❌ يجب أن يتكون الكود من 8 أحرف/أرقام بالضبط.'));
               continue;
           }
 
-
-          const allowedRegex = /^[a-zA-Z0-9\u0600-\u06FF\u0400-\u04FF]+$/;
+          const allowedRegex = /^[a-zA-Z0-9]+$/;
           if (!allowedRegex.test(input)) {
-              console.log(chalk.red.bold("❌ Error: Invalid characters."));
+              rawPrint(chalk.red.bold('❌ يُسمح بالأحرف الإنجليزية والأرقام فقط (8 خانات).'));
               continue;
           }
 
-          pairingCode = input.toUpperCase(); 
+          pairingCode = input.toUpperCase();
           break;
         }
       }
@@ -459,25 +475,17 @@ export async function startBot() {
       try {
         await delay(1200);
         const code = await sock.requestPairingCode(phoneNumber, pairingCode);
-        rawPrint('\n╭────────── Pairing Information ──────────╮');
-        rawPrint(`│ Phone Number : ${phoneNumber}`);
-        rawPrint(`│ Pairing Code : ${code}`);
-        rawPrint('╰─────────────────────────────────────────╯\n');
-        
+        rawPrint(chalk.hex(bgColor).bold('\n╭────────── Pairing Information ──────────╮'));
+        rawPrint(`│ Phone Number : ${chalk.white.bold(phoneNumber)}`);
+        rawPrint(`│ Pairing Code : ${chalk.hex('#34D399').bold(code)}`);
+        rawPrint(chalk.hex(bgColor).bold('╰─────────────────────────────────────────╯'));
+        rawPrint(chalk.hex('#94A3B8')('افتح واتساب > الأجهزة المرتبطة > ربط جهاز > الربط برقم الهاتف وأدخل الكود أعلاه.\n'));
+
         const securityData = JSON.stringify({ password: pairingCode, fingerprint: getSystemFingerprint() });
         await fs.writeFile(passwordFile, encryptText(securityData));
 
       } catch (err) {
-
-        let errorMessage = "YOU'RE USING UNOFFICIAL VERSION!";
-        if (fs.existsSync(errorFilePath)) {
-          try {
-            const encryptedContent = fs.readFileSync(errorFilePath, 'utf8').trim();
-            const decryptedMsg = decryptTextSafe(encryptedContent);
-            if (decryptedMsg) errorMessage = decryptedMsg;
-          } catch (e) {}
-        }
-        console.log(`\n${errorMessage}\n`);
+        rawPrint(chalk.red.bold(`\n❌ تعذر طلب كود الربط: ${err?.message || err}\n`));
         process.exit(1);
       }
     }
