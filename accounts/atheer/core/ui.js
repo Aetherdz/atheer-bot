@@ -1,13 +1,11 @@
 // ══════════════════════════════════════════════════════════════════════════════
-//  ui.js — محرك زخارف وبطاقات وأزرار واتساب التفاعلية المتوافقة مع كل الأجهزة
-//  - يستخدم البنية المعتمدة الحديثة:
-//      documentWithCaptionMessage -> interactiveMessage.nativeFlowMessage
-//      مع العقد الثنائية الرسمية (biz + engagement + native_flow v:9 + bot للخاص)
-//    ما يمنع نهائياً رسالة "تحديث واتساب / لا يدعم هذا الإصدار" على Android/iOS/Web.
-//  - تراجع آمن تلقائي إلى النص المرقّم إذا تعذر الإرسال لأي سبب.
+//  ui.js — محرك زخارف وبطاقات وأزرار واتساب التفاعلية (Native toxic-baileys)
+//  - يستخدم المسار الأصلي في toxic-baileys:
+//      sock.sendMessage(jid, { text, footer, interactiveButtons, mentions })
+//    الذي يبني تلقائياً bottom_sheet + tap_target_list + messageVersion:1
+//    + عقدة biz واحدة سليمة بدون أي تكرار أو رفض من خادم واتساب!
+//  - تراجع آمن تلقائي إلى بطاقة نصية مرقّمة عند أي خطأ.
 // ══════════════════════════════════════════════════════════════════════════════
-
-import { generateWAMessageFromContent } from '@whiskeysockets/baileys';
 
 export const ATHEER_LINE   = '⎔⋅• ━ ╼╃ ⌬〔 🪶 〕⌬ ╄╾ ━ •⋅⎔';
 export const ATHEER_HEADER = `𓄲 ╏ 𝐀.𝐓𝐇𝐄𝐄𝐑-𝑽-𝟐 :\n${ATHEER_LINE}`;
@@ -21,6 +19,7 @@ export const DEV_BUTTON = {
     buttonParamsJson: JSON.stringify({
         display_text: '👨‍💻 Dev',
         url: DEV_WHATSAPP_URL,
+        landing_page_url: DEV_WHATSAPP_URL,
         merchant_url: DEV_WHATSAPP_URL,
     }),
 };
@@ -30,6 +29,7 @@ export const SITE_BUTTON = {
     buttonParamsJson: JSON.stringify({
         display_text: '🌐 الموقع',
         url: OFFICIAL_SITE_URL,
+        landing_page_url: OFFICIAL_SITE_URL,
         merchant_url: OFFICIAL_SITE_URL,
     }),
 };
@@ -61,6 +61,7 @@ export function urlButton(text, url) {
         buttonParamsJson: JSON.stringify({
             display_text: String(text),
             url: String(url),
+            landing_page_url: String(url),
             merchant_url: String(url),
         }),
     };
@@ -105,7 +106,7 @@ function unwrapInputMessage(raw) {
 
 /**
  * استخراج النص أو معرّف الزر المضغوط من أي نوع رسالة واتساب
- * (بما فيها رسائل الهاتف نفسه deviceSentMessage و الرسائل المؤقتة ephemeralMessage!)
+ * (بما فيها رسائل الهاتف نفسه deviceSentMessage و الرسائل المؤقتة ephemeralMessage)
  */
 export function extractMessageInput(msg) {
     const m = unwrapInputMessage(msg?.message);
@@ -150,36 +151,6 @@ export function atheerCard(title, body) {
     return `${ATHEER_HEADER}\n\n${cleanTitle}${body}\n\n${ATHEER_FOOTER}`;
 }
 
-function buildInteractiveNodes(chatId) {
-    const isGroup = String(chatId || '').endsWith('@g.us');
-    const ts = Math.floor(Date.now() / 1000) - 77980457;
-    const nodes = [
-        {
-            tag: 'biz',
-            attrs: { actual_actors: '2', host_storage: '2', privacy_mode_ts: String(ts) },
-            content: [
-                {
-                    tag: 'engagement',
-                    attrs: { customer_service_state: 'open', conversation_state: 'open' },
-                    content: [],
-                },
-                {
-                    tag: 'interactive',
-                    attrs: { type: 'native_flow', v: '1' },
-                    content: [
-                        { tag: 'native_flow', attrs: { v: '9', name: 'mixed' }, content: [] },
-                    ],
-                },
-            ],
-        },
-    ];
-    // المحادثات الخاصة 1:1 تتطلب عقدة bot لظهور الأزرار على كل الأجهزة
-    if (!isGroup) {
-        nodes.push({ tag: 'bot', attrs: { biz_bot: '1' } });
-    }
-    return nodes;
-}
-
 function normalizeButtons(buttons) {
     const out = [];
     for (let i = 0; i < (buttons || []).length; i++) {
@@ -195,8 +166,8 @@ function normalizeButtons(buttons) {
 }
 
 /**
- * إرسال بطاقة أثير بأزرار nativeFlow الحديثة المتوافقة مع آخر تحديثات واتساب
- * (Android + iOS + WhatsApp Web) بدون خطأ "تحديث واتساب" أبداً.
+ * إرسال بطاقة أثير بأزرار تفاعلية عبر المسار الرسمي المدمج في toxic-baileys
+ * (sock.sendMessage مع interactiveButtons) — بدون أي عقد biz مكررة!
  */
 export async function sendInteractiveCard(sock, chatId, { title = '', body = '', buttons = [], mentions = [], fallbackHint = '', quoted = null } = {}) {
     const cleanTitle = title ? `◈ ↷ *${title}*\n\n` : '';
@@ -204,73 +175,34 @@ export async function sendInteractiveCard(sock, chatId, { title = '', body = '',
     const footerText = '⸢ 🪶╎𝐀.𝐓𝐇𝐄𝐄𝐑⏤͟͟͞͞𝑽-𝟐 ⸥';
     const cleanButtons = normalizeButtons(buttons);
     const hasMentions = Array.isArray(mentions) && mentions.length > 0;
+    const sendOpts = quoted ? { quoted } : {};
 
-    if (cleanButtons.length > 0 && typeof sock?.relayMessage === 'function' && typeof generateWAMessageFromContent === 'function') {
-        try {
-            const interactivePayload = {
-                messageContextInfo: {
-                    deviceListMetadata: {},
-                    deviceListMetadataVersion: 2,
-                },
-                interactiveMessage: {
-                    body: { text: fullBody },
-                    footer: { text: footerText },
-                    header: { title: '', hasMediaAttachment: false },
-                    ...(hasMentions ? { contextInfo: { mentionedJid: mentions } } : {}),
-                    nativeFlowMessage: {
-                        buttons: cleanButtons,
-                        messageParamsJson: '',
-                    },
-                },
-            };
-
-            const waMsg = generateWAMessageFromContent(
-                chatId,
-                {
-                    documentWithCaptionMessage: {
-                        message: interactivePayload,
-                    },
-                },
-                {
-                    userJid: sock.authState?.creds?.me?.id || sock.user?.id,
-                    ...(quoted ? { quoted } : {}),
-                }
-            );
-
-            await sock.relayMessage(chatId, waMsg.message, {
-                messageId: waMsg.key.id,
-                additionalNodes: buildInteractiveNodes(chatId),
-            });
-            return waMsg;
-        } catch {
-            // تراجع آمن للخطوة التالية
-        }
-    }
-
-    // تراجع ثانٍ عبر toxic-baileys sendMessage المباشر
     if (cleanButtons.length > 0) {
         try {
             return await sock.sendMessage(
                 chatId,
                 {
-                    interactiveMessage: {
-                        header: '𓄲 ╏ 𝐀.𝐓𝐇𝐄𝐄𝐑-𝑽-𝟐 :',
-                        title: `${ATHEER_LINE}\n\n${cleanTitle}${body}\n\n${ATHEER_LINE}`,
-                        footer: footerText,
-                        buttons: cleanButtons,
-                    },
+                    text: fullBody,
+                    footer: footerText,
+                    interactiveButtons: cleanButtons,
+                    ...(hasMentions ? { mentions } : {}),
                 },
-                quoted ? { quoted } : {}
+                sendOpts
             );
-        } catch {}
+        } catch (err) {
+            // في حال فشل الأزرار لأي سبب، نرسل البطاقة النصية فورا حتى لا يسكت البوت أبداً
+            process.stderr.write(`[UI] interactiveButtons fallback: ${err?.message || err}\n`);
+        }
     }
 
-    // تراجع نهائي مضمون للنص المرقّم
     const fallbackBody = fallbackHint ? `${body}\n\n${fallbackHint}` : body;
     return await sock.sendMessage(
         chatId,
-        { text: atheerCard(title, fallbackBody) },
-        quoted ? { quoted } : {}
+        {
+            text: atheerCard(title, fallbackBody),
+            ...(hasMentions ? { mentions } : {}),
+        },
+        sendOpts
     );
 }
 
