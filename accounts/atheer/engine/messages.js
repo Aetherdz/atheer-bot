@@ -126,7 +126,7 @@ let configWatchDebounce = null;
 function parseLiveConfig() {
   try {
     const content = fs.readFileSync(configPath, "utf8");
-    const prefixMatch = content.match(/let\s+prefix\s*=\s*['"](.*?)['"];/);
+    const prefixMatch = content.match(/let\s+prefix\s*=\s*(?:process\.env\.BOT_PREFIX\s*\|\|\s*)?['"](.*?)['"];/);
     const botMatch = content.match(/bot:\s*['"](on|off)['"]/);
     const modeMatch = content.match(/mode:\s*['"](on|off)['"]/);
     return {
@@ -376,24 +376,30 @@ async function handleSingleMessage(sock, msg) {
   const isGroup = chatId.endsWith("@g.us");
   const messageText = extractMessageInput(msg);
 
+  // تجاهل رسائل البوت نفسه المزخرفة لمنع أي تكرار لا نهائي، مع السماح الكامل بأوامر الهاتف (fromMe: true)
+  if (!messageText || messageText.startsWith("𓄲 ╏")) return;
+
   const { prefix, botState, modeState } = getLiveSystemConfig();
 
-  if (!messageText || !messageText.startsWith(prefix)) return;
+  if (!messageText.startsWith(prefix)) return;
 
+  const botBaseNum = (sock.user?.id || "").split(":")[0].split("@")[0];
   const BIDS = {
-    pn: sock.user.id.split(":")[0] + "@s.whatsapp.net",
-    lid: sock.user.lid?.split(":")[0] + "@lid",
+    pn: botBaseNum ? `${botBaseNum}@s.whatsapp.net` : "",
+    lid: sock.user?.lid ? sock.user.lid.split(":")[0] + "@lid" : "",
   };
 
   const sender = {
     name: msg.pushName || "Unknown",
     pn:
+      (msg.key.fromMe ? BIDS.pn : null) ||
       msg.key.participantAlt ||
-      (msg.key.remoteJidAlt?.endsWith("s.whatsapp.net") && msg.key.fromMe ? BIDS.pn : msg.key.remoteJidAlt) ||
-      (msg.key.fromMe ? BIDS.pn : isGroup ? msg.key.participant : chatId),
+      msg.key.remoteJidAlt ||
+      (isGroup ? msg.key.participant : chatId),
     lid:
+      (msg.key.fromMe && BIDS.lid ? BIDS.lid : null) ||
       msg.key.participant ||
-      (msg.key.remoteJid?.endsWith("lid") && msg.key.fromMe ? BIDS.lid : msg.key.remoteJid) ||
+      msg.key.remoteJid ||
       null,
   };
 
@@ -403,6 +409,13 @@ async function handleSingleMessage(sock, msg) {
   const command = args.shift()?.toLowerCase();
 
   if (!command) return;
+
+  // تحميل الإضافات تلقائياً إذا وصلت رسالة قبل اكتمال التهيئة
+  plugins = getPlugins();
+  if (!plugins || Object.keys(plugins).length === 0) {
+    await initializePlugins();
+    plugins = getPlugins();
+  }
 
   const ownerNumber = configImport.owner ? configImport.owner.toString().replace(/\D/g, "") : "";
   const isOwner = sender.pn === ownerNumber + "@s.whatsapp.net";

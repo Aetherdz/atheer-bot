@@ -76,11 +76,39 @@ export function selectMenuButton(title, sections) {
     };
 }
 
+const INPUT_WRAPPERS = [
+    'deviceSentMessage',
+    'ephemeralMessage',
+    'viewOnceMessage',
+    'viewOnceMessageV2',
+    'viewOnceMessageV2Extension',
+    'documentWithCaptionMessage',
+    'editedMessage',
+];
+
+function unwrapInputMessage(raw) {
+    let cur = raw;
+    for (let i = 0; i < 6; i++) {
+        if (!cur || typeof cur !== 'object') break;
+        let next = null;
+        for (const key of INPUT_WRAPPERS) {
+            if (cur[key]?.message) {
+                next = cur[key].message;
+                break;
+            }
+        }
+        if (!next) break;
+        cur = next;
+    }
+    return cur;
+}
+
 /**
- * استخراج النص أو معرّف الزر المضغوط من أي نوع رسالة واتساب (تفاعلي، قائمة، نص)
+ * استخراج النص أو معرّف الزر المضغوط من أي نوع رسالة واتساب
+ * (بما فيها رسائل الهاتف نفسه deviceSentMessage و الرسائل المؤقتة ephemeralMessage!)
  */
 export function extractMessageInput(msg) {
-    const m = msg?.message;
+    const m = unwrapInputMessage(msg?.message);
     if (!m) return '';
 
     const nf = m.interactiveResponseMessage?.nativeFlowResponseMessage;

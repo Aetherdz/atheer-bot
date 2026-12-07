@@ -463,6 +463,7 @@ export async function startBot() {
       browser: ['MacOS', 'Chrome', '1.0.0'],
       logger: pino({ level: 'silent' }),
       markOnlineOnConnect: true,
+      emitOwnEvents: true,
       syncFullHistory: false,
       shouldSyncHistoryMessage: () => false,
       generateHighQualityLinkPreview: false,
