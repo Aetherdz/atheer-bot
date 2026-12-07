@@ -15,7 +15,8 @@ C5="\033[38;2;123;97;255m"
 C6="\033[38;2;155;93;229m"
 GRN="\033[38;2;52;211;153m"
 RED="\033[38;2;248;113;113m"
-DIM="\033[38;2;148;163;184m"
+DIM="\033[38;2;100;116;139m"
+TXT="\033[38;2;226;232;240m"
 
 clear 2>/dev/null || true
 
@@ -31,19 +32,40 @@ printf "${C4}├─────────────────────�
 printf "${C3}│${R}      ${B}ATHEER BOT  ·  PRE-PACKAGED READY INSTALLER${R}       ${C5}│${R}\n"
 printf "${C6}╰────────────────────────────────────────────────────────╯${R}\n\n"
 
+# شريط التحميل المعتمد لـ ATHEER: ▰▰▰▱▱▱▱▱▱▱▱▱ 28%
+draw_bar() {
+  local pct=$1
+  local label="$2"
+  local slots=12
+  [ "$pct" -lt 0 ] && pct=0
+  [ "$pct" -gt 100 ] && pct=100
+  local filled=$(( (pct * slots + 50) / 100 ))
+  [ "$filled" -gt "$slots" ] && filled=$slots
+  local empty=$(( slots - filled ))
+  local f_str="" e_str="" i=0
+  while [ "$i" -lt "$filled" ]; do f_str="${f_str}▰"; i=$((i + 1)); done
+  i=0
+  while [ "$i" -lt "$empty" ]; do e_str="${e_str}▱"; i=$((i + 1)); done
+  printf "\r    ${C2}${B}%s${DIM}%s${R} ${C1}${B}%3d%%${R}  ${TXT}%s${R}   " "$f_str" "$e_str" "$pct" "$label"
+}
+
 step() {
   printf "${C2}${B}[%s]${R} ${B}%s${R}\n" "$1" "$2"
 }
 
 ok() {
-  printf "    ${GRN}${B}✓${R} ${DIM}%s${R}\n" "$1"
+  printf "    ${GRN}${B}✓${R} ${TXT}%s${R}\n" "$1"
 }
 
 # 1. Ensure Node.js & unzip/curl
 if [ -n "$PREFIX" ] && command -v pkg >/dev/null 2>&1; then
   step "1/3" "تهيئة Termux وتثبيت Node.js و unzip..."
+  draw_bar 18 "جاري تجهيز الحزم..."
   pkg update -y >/dev/null 2>&1 || true
+  draw_bar 55 "تثبيت Node.js و unzip..."
   pkg install -y nodejs-lts unzip curl git >/dev/null 2>&1
+  draw_bar 100 "تم التجهيز!"
+  printf "\n"
   ok "Node $(node -v 2>/dev/null || echo 'ready') جاهز"
 else
   step "1/3" "التحقق من Node.js..."
@@ -51,10 +73,11 @@ else
     printf "    ${RED}✗ Node.js (>=20) غير مثبت. قم بتثبيته أولاً.${R}\n"
     exit 1
   fi
-  ok "Node $(node -v) جاهز"
+  draw_bar 100 "Node $(node -v) جاهز"
+  printf "\n"
 fi
 
-# 2. Download pre-installed ready bundle (skips slow npm install!)
+# 2. Download pre-installed ready bundle with live ▰▰▰▱▱▱▱▱▱▱▱▱ bar
 USE_READY=0
 if command -v unzip >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then
   step "2/3" "تحميل النسخة الجاهزة بالمكتبات (بدون انتظار npm install)..."
@@ -62,8 +85,30 @@ if command -v unzip >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then
   if [ -n "$PREFIX" ] && [ -d "$PREFIX/tmp" ]; then
     TMP_ZIP="$PREFIX/tmp/atheer-ready-$$.zip"
   fi
-  if curl -fL --progress-bar "$READY_ZIP_URL" -o "$TMP_ZIP"; then
-    # Preserve existing session folder if updating in-place
+
+  TOTAL_BYTES=$(curl -fsSLI "$READY_ZIP_URL" 2>/dev/null | tr -d '\r' | awk 'tolower($1)=="content-length:" {val=$2} END {print val+0}')
+  [ -z "$TOTAL_BYTES" ] || [ "$TOTAL_BYTES" -lt 100000 ] && TOTAL_BYTES=31730000
+
+  curl -fLs "$READY_ZIP_URL" -o "$TMP_ZIP" &
+  CURL_PID=$!
+
+  draw_bar 5 "جاري التحميل..."
+  while kill -0 "$CURL_PID" 2>/dev/null; do
+    if [ -f "$TMP_ZIP" ]; then
+      CUR_BYTES=$(wc -c < "$TMP_ZIP" 2>/dev/null || echo 0)
+      PCT=$(( CUR_BYTES * 95 / TOTAL_BYTES ))
+      [ "$PCT" -lt 5 ] && PCT=5
+      [ "$PCT" -gt 95 ] && PCT=95
+      draw_bar "$PCT" "جاري التحميل..."
+    fi
+    sleep 0.25
+  done
+
+  if wait "$CURL_PID"; then
+    draw_bar 100 "تم التحميل بنجاح!"
+    printf "\n"
+
+    draw_bar 45 "جاري فك الضغط وتجهيز المكتبات..."
     if [ -d "$TARGET_DIR/ملف_الاتصال" ]; then
       mv "$TARGET_DIR/ملف_الاتصال" "/tmp/atheer_sess_bak_$$" 2>/dev/null || true
     fi
@@ -73,9 +118,11 @@ if command -v unzip >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then
     if [ -d "/tmp/atheer_sess_bak_$$" ]; then
       mv "/tmp/atheer_sess_bak_$$" "$TARGET_DIR/ملف_الاتصال" 2>/dev/null || true
     fi
+    draw_bar 100 "المكتبات جاهزة مسبقاً!"
+    printf "\n"
     USE_READY=1
-    ok "تم فك الضغط — جميع المكتبات جاهزة مسبقاً!"
   else
+    printf "\n"
     rm -f "$TMP_ZIP"
   fi
 fi
@@ -83,14 +130,17 @@ fi
 # Fallback to git clone + npm install if ready zip unavailable
 if [ "$USE_READY" -eq 0 ]; then
   step "2/3" "تحميل الملفات وتثبيت المكتبات..."
+  draw_bar 28 "تحميل ملفات أثير..."
   if [ -d "$TARGET_DIR/.git" ]; then
     cd "$TARGET_DIR" && git pull --ff-only >/dev/null 2>&1 || true
   else
     git clone --depth 1 "$REPO_URL" "$TARGET_DIR" >/dev/null 2>&1
     cd "$TARGET_DIR"
   fi
+  draw_bar 65 "تثبيت المكتبات..."
   npm install --omit=dev --no-audit --no-fund --loglevel=error
-  ok "تم تثبيت جميع المكتبات بنجاح"
+  draw_bar 100 "تم التثبيت بنجاح!"
+  printf "\n"
 fi
 
 # 3. Done!

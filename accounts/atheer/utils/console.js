@@ -30,6 +30,16 @@ const logger = {
     console.log(`${stamp()} ${chalk.bgHex('#7C3AED').hex('#FFFFFF').bold(' GRD ')} ${chalk.hex('#C4B5FD')(message)}`);
   },
 
+  progress(percent, label = '', slots = 12) {
+    const pct = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
+    const filled = Math.round((pct / 100) * slots);
+    const empty = Math.max(0, slots - filled);
+    const bar = chalk.hex('#00E5FF').bold('▰'.repeat(filled)) + chalk.hex('#475569')('▱'.repeat(empty));
+    const pctText = chalk.hex('#00F5D4').bold(`${String(pct).padStart(3, ' ')}%`);
+    const suffix = label ? `  ${chalk.hex('#E2E8F0')(label)}` : '';
+    process.stdout.write(`\r  ${bar} ${pctText}${suffix}${pct >= 100 ? '\n' : '   '}`);
+  },
+
   panel(title, rows = [], accentHex = '#00E5FF') {
     const border = chalk.hex(accentHex);
     const width = 56;
