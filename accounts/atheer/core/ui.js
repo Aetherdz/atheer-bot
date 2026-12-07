@@ -44,6 +44,28 @@ export function quickButton(text, id) {
     };
 }
 
+export function copyButton(text, copyCode) {
+    return {
+        name: 'cta_copy',
+        buttonParamsJson: JSON.stringify({
+            display_text: String(text),
+            id: 'copy_code',
+            copy_code: String(copyCode),
+        }),
+    };
+}
+
+export function urlButton(text, url) {
+    return {
+        name: 'cta_url',
+        buttonParamsJson: JSON.stringify({
+            display_text: String(text),
+            url: String(url),
+            merchant_url: String(url),
+        }),
+    };
+}
+
 export function selectMenuButton(title, sections) {
     return {
         name: 'single_select',
@@ -148,11 +170,12 @@ function normalizeButtons(buttons) {
  * إرسال بطاقة أثير بأزرار nativeFlow الحديثة المتوافقة مع آخر تحديثات واتساب
  * (Android + iOS + WhatsApp Web) بدون خطأ "تحديث واتساب" أبداً.
  */
-export async function sendInteractiveCard(sock, chatId, { title = '', body = '', buttons = [], fallbackHint = '', quoted = null } = {}) {
+export async function sendInteractiveCard(sock, chatId, { title = '', body = '', buttons = [], mentions = [], fallbackHint = '', quoted = null } = {}) {
     const cleanTitle = title ? `◈ ↷ *${title}*\n\n` : '';
     const fullBody = `${ATHEER_HEADER}\n\n${cleanTitle}${body}\n\n${ATHEER_LINE}`;
     const footerText = '⸢ 🪶╎𝐀.𝐓𝐇𝐄𝐄𝐑⏤͟͟͞͞𝑽-𝟐 ⸥';
     const cleanButtons = normalizeButtons(buttons);
+    const hasMentions = Array.isArray(mentions) && mentions.length > 0;
 
     if (cleanButtons.length > 0 && typeof sock?.relayMessage === 'function' && typeof generateWAMessageFromContent === 'function') {
         try {
@@ -165,6 +188,7 @@ export async function sendInteractiveCard(sock, chatId, { title = '', body = '',
                     body: { text: fullBody },
                     footer: { text: footerText },
                     header: { title: '', hasMediaAttachment: false },
+                    ...(hasMentions ? { contextInfo: { mentionedJid: mentions } } : {}),
                     nativeFlowMessage: {
                         buttons: cleanButtons,
                         messageParamsJson: '',
@@ -278,6 +302,8 @@ export default {
     DEV_BUTTON,
     SITE_BUTTON,
     quickButton,
+    copyButton,
+    urlButton,
     selectMenuButton,
     extractMessageInput,
     progressBar,

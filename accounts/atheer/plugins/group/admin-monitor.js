@@ -3,6 +3,7 @@
 import chalk from 'chalk';
 import { getCachedGroupMetadata, getCachedInviteCode } from '../../engine/waCache.js';
 import { getProtectionConfig, getNotifyGroup } from '../../core/protectionConfig.js';
+import { sendInteractiveCard, quickButton } from '../../core/ui.js';
 
 let warnedMissingNotifyGroup = false;
 
@@ -156,15 +157,18 @@ export default {
         const monitorEnabled = prot?.adminMonitor?.enabled !== false;
         const notifyJid = getNotifyGroup();
 
-        await sock.sendMessage(chatId, {
-            text:
-`📡 مراقب الصلاحيات
-
-${monitorEnabled ? '✅' : '⛔'} الحالة : ${monitorEnabled ? 'مفعّل' : 'متوقف'}
-✅ ترقية المشرفين : مفعّل
-✅ إزالة المشرفين : مفعّل
-📋 معالجات مسجّلة : ${count}
-🔔 الإشعارات تذهب لـ : ${notifyJid || 'غير محدد'}`,
-        }, { quoted: msg });
+        await sendInteractiveCard(sock, chatId, {
+            title: 'مراقب صلاحيات المشرفين.',
+            body:
+                `✦ الحالة  ┊  ${monitorEnabled ? '✅ مفعّل' : '⛔ متوقف'}\n` +
+                `✦ ترقية وسحب المشرفين  ┊  ✅ نشط\n` +
+                `✦ معالجات مسجّلة  ┊  \`${count}\`\n` +
+                `✦ قروب الإشعارات  ┊  \`${notifyJid || 'غير محدد'}\``,
+            buttons: [
+                quickButton('⚙️ الإعدادات', '.اعدادات'),
+                quickButton('⚡ فحص النظام', '.فحص'),
+            ],
+            quoted: msg,
+        });
     }
 };

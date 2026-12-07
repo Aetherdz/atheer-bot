@@ -5,6 +5,7 @@
 // ══════════════════════════════════════════════════════════════
 
 import { activeSessions, display } from "./كتابة-state.js";
+import { sendInteractiveCard, quickButton } from "../../core/ui.js";
 
 const Atheer = {
     command:     "انهاء",
@@ -47,18 +48,13 @@ async function execute({ sock, msg }) {
 
     const mentions = ranking.map(([jid]) => jid);
 
-    const resultText =
-`*◈─────⋆⋅☆⋅⋆─────◈*
-    \`فـعـالـيـة الـكـتـابـة \`
-*◈─────⋆⋅☆⋅⋆─────◈*
-
-${lines.join("\n")}
-`;
-
-    await sock.sendMessage(chatId, {
-        text: resultText,
+    await sendInteractiveCard(sock, chatId, {
+        title: 'نتائج فعالية الكتابة.',
+        body: lines.join("\n"),
+        buttons: [quickButton('🎮 جولة جديدة', '.كتابة')],
         mentions,
-    }, { quoted: msg }).catch(() => {});
+        quoted: msg,
+    }).catch(() => {});
 }
 
 export default { Atheer, execute };

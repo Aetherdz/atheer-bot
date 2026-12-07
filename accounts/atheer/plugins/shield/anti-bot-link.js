@@ -26,7 +26,7 @@ import {
     normalizePureId,
 } from '../../engine/waCache.js';
 import { checkUsersLinkedDevices } from './join-guard.js';
-import { startAtheerLoader, progressBar } from '../../core/ui.js';
+import { startAtheerLoader, progressBar, sendInteractiveCard, quickButton } from '../../core/ui.js';
 
 const OWNER_NUMBER = configImport?.owner
     ? String(configImport.owner).replace(/\D/g, '')
@@ -305,18 +305,20 @@ async function execute({ sock, msg, args }) {
     const cfg = getProtectionConfig().antiBotLink || {};
 
     if (!sub) {
-        return sock.sendMessage(chatId, {
-            text:
-                `🤖 *طرد رابطي البوتات/الأجهزة — Atheer*\n\n` +
-                `• حالة القروب الحالي: ${enabledHere ? 'مفعّل ✅' : 'متوقف ⛔'}\n` +
-                `• الحالة العامة: ${cfg.enabled ? 'مفعّل ✅' : 'متوقف ⛔'}\n` +
-                `• استثناء المشرفين والأونر: ${cfg.exemptAdmins !== false ? 'مفعّل ✅' : 'معطل ⛔'}\n\n` +
-                `*الأوامر:*\n` +
-                `• \`.طرد_بوت تشغيل\` / \`.طرد_بوت ايقاف\` (للقروب الحالي)\n` +
-                `• \`.طرد_بوت عام تشغيل\` / \`.طرد_بوت عام ايقاف\` (لكل القروبات)\n` +
-                `• \`.طرد_بوت فحص\` (فحص فوري للأعضاء غير المشرفين)\n` +
-                `• \`.طرد_بوت فحص طرد\` (فحص وطرد فوري لكل رابط جهاز)`,
-        }, { quoted: msg });
+        return sendInteractiveCard(sock, chatId, {
+            title: 'طرد رابطي البوتات بعد الدخول.',
+            body:
+                `✦ حالة القروب الحالي  ┊  ${enabledHere ? '✅ مفعّل' : '⛔ متوقف'}\n` +
+                `✦ الحالة العامة  ┊  ${cfg.enabled ? '✅ مفعّل' : '⛔ متوقف'}\n` +
+                `✦ استثناء المشرفين والأونر  ┊  ${cfg.exemptAdmins !== false ? '✅ مفعّل' : '⛔ معطل'}`,
+            buttons: [
+                quickButton(enabledHere ? '⛔ إيقاف الطرد' : '✅ تشغيل الطرد', enabledHere ? '.طرد_بوت ايقاف' : '.طرد_بوت تشغيل'),
+                quickButton('🔍 فحص القروب الآن', '.طرد_بوت فحص'),
+                quickButton('🚫 فحص وطرد', '.طرد_بوت فحص طرد'),
+            ],
+            fallbackHint: '• `.طرد_بوت تشغيل` / `.طرد_بوت ايقاف`\n• `.طرد_بوت فحص` / `.طرد_بوت فحص طرد`',
+            quoted: msg,
+        });
     }
 
     if (isOnArg(sub)) {

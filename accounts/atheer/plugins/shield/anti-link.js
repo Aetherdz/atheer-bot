@@ -27,6 +27,7 @@ import {
     prewarmGroupMetadata,
     isRateLimitError,
 } from '../../engine/waCache.js';
+import { sendInteractiveCard, quickButton, atheerCard } from '../../core/ui.js';
 
 const Atheer = {
     command:     ['روابط', 'منع_الروابط', 'antilink'],
@@ -467,27 +468,28 @@ async function execute({ sock, msg, args }) {
     const sub0 = String(args?.[0] || '').toLowerCase().trim();
     const sub1 = String(args?.[1] || '').toLowerCase().trim();
 
-    // .روابط (بلا وسيط) → حالة حيّة
+    // .روابط (بلا وسيط) → بطاقة حديثة بأزرار تفاعلية
     if (!sub0) {
         const groupEnabled  = isAntiLinkEnabledForGroup(chatId);
         const globalEnabled = antiLink.enabled !== false;
         const exemptAdmins  = antiLink.exemptAdmins !== false;
         const kickNonAdmins = antiLink.kickNonAdmins === true;
 
-        const text =
-`🛡️ حماية الروابط (Anti-Link)
-
-📌 هذه المجموعة : ${onOff(groupEnabled)}
-🌍 عام         : ${onOff(globalEnabled)}
-👑 استثناء المشرفين : ${onOff(exemptAdmins)}
-🚪 طرد غير المشرفين : ${onOff(kickNonAdmins)}
-
-الأوامر:
-• .روابط تشغيل / ايقاف
-• .روابط عام تشغيل / ايقاف
-• .روابط طرد تشغيل / ايقاف`;
-
-        return reply(sock, msg, chatId, text);
+        return sendInteractiveCard(sock, chatId, {
+            title: 'حماية الروابط التلقائية.',
+            body:
+                `✦ هذه المجموعة  ┊  ${onOff(groupEnabled)}\n` +
+                `✦ الحالة العامة  ┊  ${onOff(globalEnabled)}\n` +
+                `✦ استثناء المشرفين  ┊  ${onOff(exemptAdmins)}\n` +
+                `✦ طرد مرسل الرابط  ┊  ${onOff(kickNonAdmins)}`,
+            buttons: [
+                quickButton(groupEnabled ? '⛔ إيقاف الروابط' : '✅ تشغيل الروابط', groupEnabled ? '.روابط ايقاف' : '.روابط تشغيل'),
+                quickButton(kickNonAdmins ? '⛔ إيقاف الطرد' : '🚫 تفعيل الطرد', kickNonAdmins ? '.روابط طرد ايقاف' : '.روابط طرد تشغيل'),
+                quickButton('⚙️ الإعدادات', '.اعدادات'),
+            ],
+            fallbackHint: '• `.روابط تشغيل` / `.روابط ايقاف`\n• `.روابط طرد تشغيل` / `.روابط طرد ايقاف`',
+            quoted: msg,
+        });
     }
 
     // .روابط تشغيل / .روابط تفعيل / .روابط on
