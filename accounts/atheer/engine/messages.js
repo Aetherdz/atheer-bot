@@ -9,6 +9,10 @@ import crypto from "crypto";
 import { DisconnectReason } from "@whiskeysockets/baileys";
 import { fileURLToPath } from "url";
 import { isRateLimitError } from "./waCache.js";
+import { extractMessageInput } from "../core/ui.js";
+import { getCommandCooldown } from "../core/protectionConfig.js";
+
+const userCmdCooldowns = new Map(); // pureJid -> lastTimestampMs
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -370,16 +374,11 @@ async function handleSingleMessage(sock, msg) {
   }
 
   const isGroup = chatId.endsWith("@g.us");
-  const messageText =
-    msg.message?.conversation ||
-    msg.message?.extendedTextMessage?.text ||
-    msg.message?.imageMessage?.caption ||
-    msg.message?.videoMessage?.caption ||
-    "";
+  const messageText = extractMessageInput(msg);
 
   const { prefix, botState, modeState } = getLiveSystemConfig();
 
-  if (!messageText.startsWith(prefix)) return;
+  if (!messageText || !messageText.startsWith(prefix)) return;
 
   const BIDS = {
     pn: sock.user.id.split(":")[0] + "@s.whatsapp.net",
@@ -407,6 +406,25 @@ async function handleSingleMessage(sock, msg) {
 
   const ownerNumber = configImport.owner ? configImport.owner.toString().replace(/\D/g, "") : "";
   const isOwner = sender.pn === ownerNumber + "@s.whatsapp.net";
+
+  // ── تقييد ردود البوت (Cooldown) لمنع سبام الأوامر و 429 (يستثني الأونر والبوت) ──
+  if (!msg.key.fromMe && !isOwner) {
+    const cd = getCommandCooldown();
+    if (cd.enabled) {
+      const pureSender = normalizeJid(sender.pn || sender.lid || chatId);
+      const now = Date.now();
+      const prevTs = userCmdCooldowns.get(pureSender) || 0;
+      if (now - prevTs < cd.seconds * 1000) {
+        return; // تجاهل صامت بدون هدر رد
+      }
+      userCmdCooldowns.set(pureSender, now);
+      if (userCmdCooldowns.size > 2000) {
+        for (const [k, v] of userCmdCooldowns.entries()) {
+          if (now - v > 60_000) userCmdCooldowns.delete(k);
+        }
+      }
+    }
+  }
 
   let senderIsElite = false;
   try {

@@ -13,6 +13,20 @@
     "allowedDomains": [],
     "groups": {}
   },
+  "antiSpam": {
+    "enabled": false,
+    "maxMessages": 5,
+    "windowSec": 5,
+    "lockSec": 15,
+    "antiVirtex": true,
+    "exemptAdmins": true,
+    "groups": {}
+  },
+  "antiStatus": {
+    "enabled": false,
+    "exemptAdmins": true,
+    "groups": {}
+  },
   "adminMonitor": {
     "enabled": true
   },
@@ -41,6 +55,10 @@
     "groups": {}
   },
   "system": {
-    "consoleLogs": false
+    "consoleLogs": false,
+    "commandCooldown": {
+      "enabled": true,
+      "seconds": 3
+    }
   }
 }

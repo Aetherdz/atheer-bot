@@ -67,8 +67,26 @@ export const DEFAULT_CONFIG = {
     scanIntervalSec: 60,
     groups: {},
   },
+  antiSpam: {
+    enabled: false,
+    maxMessages: 5,
+    windowSec: 5,
+    lockSec: 15,
+    antiVirtex: true,
+    exemptAdmins: true,
+    groups: {},
+  },
+  antiStatus: {
+    enabled: false,
+    exemptAdmins: true,
+    groups: {},
+  },
   system: {
     consoleLogs: false,
+    commandCooldown: {
+      enabled: true,
+      seconds: 3,
+    },
   },
 };
 
@@ -440,6 +458,73 @@ export function setGroupAntiBotLink(chatId, enabled) {
   return value;
 }
 
+export function isAntiSpamEnabledForGroup(chatId) {
+  const cfg = getProtectionConfig();
+  const sp = cfg?.antiSpam;
+  if (isPlainObject(sp?.groups) && hasOwn(sp.groups, chatId)) {
+    return Boolean(sp.groups[chatId]);
+  }
+  return Boolean(sp?.enabled);
+}
+
+export function setGroupAntiSpam(chatId, enabled) {
+  const key = chatId === null || chatId === undefined ? '' : String(chatId).trim();
+  const value = Boolean(enabled);
+  if (!key) return value;
+  updateProtectionConfig((cfg) => {
+    if (!isPlainObject(cfg.antiSpam)) cfg.antiSpam = cloneValue(DEFAULT_CONFIG.antiSpam);
+    if (!isPlainObject(cfg.antiSpam.groups)) cfg.antiSpam.groups = {};
+    cfg.antiSpam.groups[key] = value;
+  });
+  return value;
+}
+
+export function isAntiStatusEnabledForGroup(chatId) {
+  const cfg = getProtectionConfig();
+  const st = cfg?.antiStatus;
+  if (isPlainObject(st?.groups) && hasOwn(st.groups, chatId)) {
+    return Boolean(st.groups[chatId]);
+  }
+  return Boolean(st?.enabled);
+}
+
+export function setGroupAntiStatus(chatId, enabled) {
+  const key = chatId === null || chatId === undefined ? '' : String(chatId).trim();
+  const value = Boolean(enabled);
+  if (!key) return value;
+  updateProtectionConfig((cfg) => {
+    if (!isPlainObject(cfg.antiStatus)) cfg.antiStatus = cloneValue(DEFAULT_CONFIG.antiStatus);
+    if (!isPlainObject(cfg.antiStatus.groups)) cfg.antiStatus.groups = {};
+    cfg.antiStatus.groups[key] = value;
+  });
+  return value;
+}
+
+export function getCommandCooldown() {
+  const cfg = getProtectionConfig();
+  const cd = cfg?.system?.commandCooldown || DEFAULT_CONFIG.system.commandCooldown;
+  const sec = Number(cd.seconds);
+  return {
+    enabled: cd.enabled !== false,
+    seconds: Number.isFinite(sec) && sec > 0 ? sec : 3,
+  };
+}
+
+export function setCommandCooldown(patch) {
+  updateProtectionConfig((cfg) => {
+    if (!isPlainObject(cfg.system)) cfg.system = cloneValue(DEFAULT_CONFIG.system);
+    if (!isPlainObject(cfg.system.commandCooldown)) {
+      cfg.system.commandCooldown = cloneValue(DEFAULT_CONFIG.system.commandCooldown);
+    }
+    if (patch.enabled !== undefined) cfg.system.commandCooldown.enabled = Boolean(patch.enabled);
+    if (patch.seconds !== undefined) {
+      const s = Number(patch.seconds);
+      if (Number.isFinite(s) && s >= 1 && s <= 60) cfg.system.commandCooldown.seconds = Math.round(s);
+    }
+  });
+  return getCommandCooldown();
+}
+
 export function setGroupJoinGuard(chatId, patch) {
   const key = chatId === null || chatId === undefined ? '' : String(chatId).trim();
   if (!key || !isPlainObject(patch)) return;
@@ -472,6 +557,12 @@ const protectionConfig = {
   setGroupJoinGuard,
   isAntiBotLinkEnabledForGroup,
   setGroupAntiBotLink,
+  isAntiSpamEnabledForGroup,
+  setGroupAntiSpam,
+  isAntiStatusEnabledForGroup,
+  setGroupAntiStatus,
+  getCommandCooldown,
+  setCommandCooldown,
 };
 
 export default protectionConfig;

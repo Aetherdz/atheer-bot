@@ -11,7 +11,7 @@ const MAX_KEY_ENTRIES = 12_000;
 const FLUSH_DEBOUNCE_MS = 1500;
 
 export async function useCachedAuthState(sessionDir) {
-    const { state: baseState, saveCreds } = await useMultiFileAuthState(sessionDir);
+    const { state: baseState, saveCreds } = await useMultiFileAuthState(sessionDir, { maxPreKeys: 100 });
 
     /** @type {Map<string, any>} key = `${type}::${id}` */
     const ramCache = new Map();

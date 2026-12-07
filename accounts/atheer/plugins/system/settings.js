@@ -1,7 +1,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
-//  settings.js — لوحة تحكم أثير المتكاملة (Atheer Control Panel v2.0)
-//  - تصميم وهوية Atheer الخاصة بزخارف ورموز واضحة ومميزة
-//  - اختيار فوري بالأرقام (1-7، 0 للرجوع) أو بالكلمات
+//  settings.js — لوحة تحكم أثير التفاعلية بالأزرار (Atheer v2.1 Interactive)
+//  - أزرار حقيقية (single_select + quick_reply + زر Dev) عبر toxic-baileys
+//  - تصميم مضغوط يوفر المساحة مع دعم كامل للضغط على الأزرار أو كتابة الأرقام
 // ══════════════════════════════════════════════════════════════════════════════
 
 import fs from "fs";
@@ -17,6 +17,8 @@ import {
     updateProtectionConfig,
     getNotifyGroup,
     setNotifyGroup,
+    getCommandCooldown,
+    setCommandCooldown,
 } from '../../core/protectionConfig.js';
 import { updateEncryptionPassword } from '../../core/dataUtils.js';
 import {
@@ -27,7 +29,15 @@ import {
 } from '../../../accountUtils.js';
 import { invalidateConfigCache } from '../../engine/messages.js';
 import { isConsoleLogsEnabled, setConsoleLogs } from '../../core/logControl.js';
-import { ATHEER_HEADER, ATHEER_FOOTER, ATHEER_LINE } from '../../core/ui.js';
+import {
+    DEV_BUTTON,
+    SITE_BUTTON,
+    quickButton,
+    selectMenuButton,
+    extractMessageInput,
+    sendInteractiveCard,
+    atheerCard,
+} from '../../core/ui.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -59,7 +69,7 @@ function decryptTextSafe(text) {
 
 const Atheer = {
     command: "اعدادات",
-    description: "لوحة تحكم أثير الشاملة (حماية + بوت + اوامر + بريفكس + باسوورد + ثيم + حساب)",
+    description: "لوحة تحكم أثير التفاعلية بالأزرار (حماية + سبام + حالات + بوت + ثيم + حساب)",
     elite: "off",
     group: false,
     prv: false,
@@ -77,11 +87,11 @@ const activeSessions = new Map();
 const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
 
 const THEME_LABELS = {
-    '1': '💠 Atheer Cyber  ┊  سماوي وبنفسجي',
-    '2': '🟢 Atheer Matrix  ┊  أخضر ماتريكس',
-    '3': '🔴 Atheer Crimson  ┊  أحمر درع',
-    '4': '🟡 Atheer Royal Gold  ┊  ذهبي ملكي',
-    '5': '⚪ Atheer Stealth  ┊  رمادي احترافي',
+    '1': 'Atheer Cyber (سماوي)',
+    '2': 'Atheer Matrix (أخضر)',
+    '3': 'Atheer Crimson (أحمر)',
+    '4': 'Atheer Royal Gold (ذهبي)',
+    '5': 'Atheer Stealth (رمادي)',
 };
 
 function getConfigValue(key) {
@@ -108,10 +118,7 @@ function updateConfigFile(key, value) {
         fs.writeFileSync(configPath, content, "utf8");
         try { invalidateConfigCache(); } catch {}
         return true;
-    } catch (e) {
-        console.error("[settings] updateConfigFile failed:", e?.message);
-        return false;
-    }
+    } catch { return false; }
 }
 
 function getThemes() {
@@ -134,7 +141,7 @@ function getPassword() {
     try {
         const decrypted = decryptTextSafe(fs.readFileSync(passwordPath, "utf-8"));
         if (decrypted) return JSON.parse(decrypted).password || "غير محددة";
-        return "خطأ في التشفير";
+        return "خطأ";
     } catch { return "خطأ"; }
 }
 
@@ -214,43 +221,9 @@ function updateCommandSetting(filePath, setting, value) {
     return false;
 }
 
-const isBack = (s) => ['0', 'رجوع', 'عودة', 'الغاء'].includes(s);
+const isBack = (s) => ['0', 'رجوع', 'عودة', 'الغاء', 'set_back'].includes(s);
 const badge = (v) => (v ? '✅ مفعّل' : '⛔ متوقف');
 const dot = (v) => (v ? '🟢' : '🔴');
-
-const buildMainMenu = () => {
-    const curPrefix = getConfigValue('prefix') || 'فارغ';
-    return (
-`${ATHEER_HEADER}
-
-◈ ↷ *لوحة تحكم أثير.*
-
-\`1\` ▸ *🛡️ الحماية*
-\`الطلبات، طرد البوتات، الروابط، جهات الاتصال، المراقب\`
-
-\`2\` ▸ *♻️ البوت*
-\`تشغيل وإيقاف البوت، النخبة، اللوق، ريستارت\`
-
-\`3\` ▸ *⛓️ الأوامر*
-\`تخصيص الصلاحيات (نخبة / قفل / قروب / خاص)\`
-
-\`4\` ▸ *❗️ البريفكس*
-\`تغيير رمز الأوامر — الحالي: ( ${curPrefix} )\`
-
-\`5\` ▸ *🔑 كلمة السر*
-\`عرض وتغيير كلمة سر قفل الأوامر\`
-
-\`6\` ▸ *🎨 الثيمات*
-\`تغيير مظهر التيرمنال — 5 ثيمات ATHEER\`
-
-\`7\` ▸ *👤 الحساب*
-\`إدارة الحساب (تغيير الاسم / خروج / حذف)\`
-
-_أرسل الرقم أو الاسم للاختيار_
-
-${ATHEER_FOOTER}`
-    );
-};
 
 async function execute({ sock, msg }) {
     const chatId = msg.key.remoteJid;
@@ -263,15 +236,9 @@ async function execute({ sock, msg }) {
         activeSessions.delete(chatId);
     }
 
-    const sentMsg = await sock.sendMessage(chatId, { text: buildMainMenu() }, { quoted: msg });
-    const botMsgKey = sentMsg.key;
     let state = "MAIN";
     const temp = { password: "", targetFile: "", targetCmd: "" };
     let timeoutId = null;
-
-    const updateMessage = async (newText) => {
-        try { await sock.sendMessage(chatId, { text: newText, edit: botMsgKey }); } catch {}
-    };
 
     const cleanupSession = () => {
         if (timeoutId) { clearTimeout(timeoutId); timeoutId = null; }
@@ -279,139 +246,210 @@ async function execute({ sock, msg }) {
         activeSessions.delete(chatId);
     };
 
+    const sendSimple = async (title, body) => {
+        await sock.sendMessage(chatId, { text: atheerCard(title, body) });
+    };
+
     const updateProt = (fn) => updateProtectionConfig((cfg) => { fn(cfg); return cfg; });
 
-    /* ======================== قوائم العرض المميزة ======================== */
+    /* ======================== القوائم التفاعلية المضغوطة ======================== */
 
-    const showMainMenu = async () => {
+    const showMainMenu = async (quoted = null) => {
         state = "MAIN";
-        await updateMessage(buildMainMenu());
+        const curPrefix = getConfigValue('prefix') || 'فارغ';
+        const botOn = getConfigValue('bot') === 'on';
+        const logsOn = isConsoleLogsEnabled();
+        const cd = getCommandCooldown();
+
+        const body =
+`✦ الحساب: \`${getCurrentAccountName() || 'atheer'}\`  ┊  البريفكس: \`${curPrefix}\`
+✦ البوت: ${botOn ? '🟢 يعمل' : '🔴 متوقف'}  ┊  اللوق: ${logsOn ? 'ظاهر' : 'مخفي'}  ┊  التقييد: ${cd.enabled ? cd.seconds + 'ث' : 'مغلق'}
+
+_اختر من القائمة بالأسفل أو أرسل الرقم (1-7)_`;
+
+        await sendInteractiveCard(sock, chatId, {
+            title: 'لوحة تحكم أثير.',
+            body,
+            buttons: [
+                selectMenuButton('⚙️ فتح قائمة الإعدادات', [
+                    {
+                        title: 'أقسام أثير',
+                        rows: [
+                            { title: '🛡️ الحماية الشاملة', description: 'السبام، الحالات، الروابط، الطلبات، البوتات، الإشعارات', id: '1' },
+                            { title: '♻️ تحكم البوت واللوق', description: 'تشغيل/إيقاف، النخبة، اللوق، التقييد، ريستارت', id: '2' },
+                            { title: '⛓️ صلاحيات الأوامر', description: 'تخصيص نخبة / قفل / قروب / خاص لأي أمر', id: '3' },
+                            { title: '❗️ تغيير البريفكس', description: `الرمز الحالي: ${curPrefix}`, id: '4' },
+                            { title: '🔑 كلمة سر القفل', description: 'عرض وتغيير كلمة المرور', id: '5' },
+                            { title: '🎨 ثيمات التيرمنال', description: '5 ثيمات ATHEER احترافية', id: '6' },
+                            { title: '👤 إدارة الحساب', description: 'تغيير الاسم، تسجيل خروج، حذف', id: '7' },
+                        ],
+                    },
+                ]),
+                quickButton('🛡️ الحماية', '1'),
+                DEV_BUTTON,
+                SITE_BUTTON,
+            ],
+            fallbackHint: '`1` الحماية | `2` البوت | `3` الأوامر | `4` البريفكس | `5` الباسوورد | `6` الثيم | `7` الحساب',
+            quoted,
+        });
     };
 
     const showProtectionMenu = async () => {
         state = "PROT_MENU";
         const c = getProtectionConfig();
-        const ng = getNotifyGroup() || "غير محدد";
-        const jg = c.joinGuard || {};
-        const ab = c.antiBotLink || {};
-        const ac = c.antiContact || {};
-        const al = c.antiLink || {};
-        const am = c.adminMonitor || {};
-        const dm = c.deviceMonitor || {};
+        const body =
+`${dot(c.antiSpam?.enabled)} السبام (قفل ${c.antiSpam?.lockSec || 15}ث)  ┊  ${dot(c.antiStatus?.enabled)} حالات القروب
+${dot(c.antiContact?.enabled !== false)} جهات الاتصال  ┊  ${dot(c.antiLink?.enabled !== false)} الروابط
+${dot(c.joinGuard?.enabled !== false)} الطلبات والدخول  ┊  ${dot(c.antiBotLink?.enabled)} طرد البوتات
+${dot(c.adminMonitor?.enabled !== false)} المراقب  ┊  🔔 \`${getNotifyGroup() ? 'قروب مربوط' : 'غير محدد'}\``;
 
-        await updateMessage(
-`${ATHEER_HEADER}
-
-◈ ↷ *لوحة الحماية الشاملة.*
-
-\`1\` ▸ *🔔 قروب الإشعارات*
-\`${ng}\`
-
-\`2\` ▸ *📋 الطلبات والدخول*
-\`فحص ${dot(jg.enabled !== false)} ┊ بدون جهاز ${dot(jg.autoApproveNoDevice)} ┊ رفض رابطين ${dot(jg.rejectLinkedRequests)}\`
-
-\`3\` ▸ *🤖 طرد رابطي البوتات* _(بعد الدخول)_
-\`الحالة ${dot(ab.enabled)} ┊ استثناء المشرفين ${dot(ab.exemptAdmins !== false)}\`
-
-\`4\` ▸ *📇 جهات الاتصال*
-\`الحالة ${dot(ac.enabled !== false)} ┊ استثناء المشرفين ${dot(ac.exemptAdmins !== false)} ┊ الطرد ${dot(ac.kickNonAdmins !== false)}\`
-
-\`5\` ▸ *🔗 الروابط التلقائية*
-\`الحالة ${dot(al.enabled !== false)} ┊ استثناء المشرفين ${dot(al.exemptAdmins !== false)} ┊ الطرد ${dot(al.kickNonAdmins)}\`
-
-\`6\` ▸ *📡 المراقب* _(المشرفين والأجهزة)_
-\`المشرفين ${dot(am.enabled !== false)} ┊ الأجهزة ${dot(dm.enabled !== false)}\`
-
-\`0\` ▸ 🔙 *رجوع للقائمة الرئيسية*
-
-${ATHEER_FOOTER}`
-        );
+        await sendInteractiveCard(sock, chatId, {
+            title: 'لوحة الحماية الشاملة.',
+            body,
+            buttons: [
+                selectMenuButton('🛡️ اختر قسم الحماية', [
+                    {
+                        title: 'دروع الحماية',
+                        rows: [
+                            { title: '🔔 قروب الإشعارات الرئيسي', description: getNotifyGroup() || 'غير محدد', id: '1' },
+                            { title: '⚡ مضاد السبام والتعليق', description: `قفل ${c.antiSpam?.lockSec || 15}ث عند +${c.antiSpam?.maxMessages || 5} رسائل`, id: '2' },
+                            { title: '🖼️ حذف حالات القروب', description: badge(c.antiStatus?.enabled), id: '3' },
+                            { title: '📋 الطلبات والدخول', description: `قبول بدون جهاز: ${badge(c.joinGuard?.autoApproveNoDevice)}`, id: '4' },
+                            { title: '🤖 طرد رابطي البوتات', description: badge(c.antiBotLink?.enabled), id: '5' },
+                            { title: '📇 حماية جهات الاتصال', description: badge(c.antiContact?.enabled !== false), id: '6' },
+                            { title: '🔗 حذف الروابط تلقائياً', description: badge(c.antiLink?.enabled !== false), id: '7' },
+                            { title: '📡 مراقب المشرفين والأجهزة', description: badge(c.adminMonitor?.enabled !== false), id: '8' },
+                        ],
+                    },
+                ]),
+                quickButton('🔙 رجوع', '0'),
+            ],
+            fallbackHint: '`1` إشعارات | `2` سبام | `3` حالات | `4` طلبات | `5` بوتات | `6` جهات | `7` روابط | `8` مراقب | `0` رجوع',
+        });
     };
 
     const showProtNotify = async () => {
         state = "PROT_NOTIFY";
-        await updateMessage(
-`✧━── ❝ 🔔 *قروب الإشعارات الرئيسي* ❞ ──━✧
+        await sendInteractiveCard(sock, chatId, {
+            title: 'قروب الإشعارات الرئيسي.',
+            body: `📍 الحالي: \`${getNotifyGroup() || 'غير محدد'}\`\nأرسل *ID القروب* أو اضغط زر التعيين هنا.`,
+            buttons: [
+                ...(chatId.endsWith('@g.us') ? [quickButton('📍 تعيين هذا القروب', 'هنا')] : []),
+                quickButton('⛔ إزالة القروب', 'ايقاف'),
+                quickButton('🔙 رجوع', '0'),
+            ],
+            fallbackHint: 'اكتب *هنا* (داخل قروب) أو ID القروب أو `0` للرجوع',
+        });
+    };
 
-📍 *القروب الحالي:*
-\`${getNotifyGroup() || 'غير محدد'}\`
+    const showProtSpam = async () => {
+        state = "PROT_SPAM";
+        const sp = getProtectionConfig().antiSpam || {};
+        await sendInteractiveCard(sock, chatId, {
+            title: 'مضاد السبام والإغراق.',
+            body:
+                `✦ الحالة العامة: ${badge(sp.enabled)}\n` +
+                `✦ الحد: +${sp.maxMessages || 5} رسائل ← قفل ${sp.lockSec || 15}ث\n` +
+                `✦ منع رسائل التعليق (Virtex): ${badge(sp.antiVirtex !== false)}\n` +
+                `_للقروب الحالي فقط: \`.سبام تشغيل\` / \`.سبام ايقاف\`_`,
+            buttons: [
+                quickButton(sp.enabled ? '⛔ إيقاف عام' : '✅ تشغيل عام', '1'),
+                quickButton(sp.antiVirtex !== false ? '⛔ إيقاف Virtex' : '✅ تشغيل Virtex', '2'),
+                quickButton('🔙 رجوع', '0'),
+            ],
+            fallbackHint: '`1` تشغيل/إيقاف | `2` Virtex | `0` رجوع',
+        });
+    };
 
-*◈─────⋆⋅☆⋅⋆─────◈*
-✦ اكتب *هنا* ◂ لتعيين هذا القروب فوراً
-✦ أرسل *ID القروب* ◂ لتعيين قروب آخر
-✦ اكتب *ايقاف* ◂ لإزالة قروب الإشعارات
-
-\`0\` ▸ 🔙 *رجوع*`
-        );
+    const showProtStatus = async () => {
+        state = "PROT_STATUS";
+        const st = getProtectionConfig().antiStatus || {};
+        await sendInteractiveCard(sock, chatId, {
+            title: 'حذف حالات القروب.',
+            body:
+                `✦ الحالة العامة: ${badge(st.enabled)}\n` +
+                `✦ استثناء المشرفين والأونر: ${badge(st.exemptAdmins !== false)}\n` +
+                `_للقروب الحالي فقط: \`.حالات تشغيل\` / \`.حالات ايقاف\`_`,
+            buttons: [
+                quickButton(st.enabled ? '⛔ إيقاف عام' : '✅ تشغيل عام', '1'),
+                quickButton('👮 تبديل استثناء المشرفين', '2'),
+                quickButton('🔙 رجوع', '0'),
+            ],
+            fallbackHint: '`1` تشغيل/إيقاف | `2` مشرفين | `0` رجوع',
+        });
     };
 
     const showProtJoin = async () => {
         state = "PROT_JOIN";
         const jg = getProtectionConfig().joinGuard || {};
         const em = jg.entryMessage || {};
-        await updateMessage(
-`✧━── ❝ 📋 *الطلبات والدخول التلقائي* ❞ ──━✧
-
-\`1\` ▸ فحص الطلبات والدخول  ┊  ${badge(jg.enabled !== false)}
-\`2\` ▸ قبول تلقائي _(بدون جهاز مرتبط)_  ┊  ${badge(jg.autoApproveNoDevice)}
-\`3\` ▸ رفض تلقائي _(لرابطي الأجهزة)_  ┊  ${badge(jg.rejectLinkedRequests)}
-\`4\` ▸ رسالة الدخول التلقائية  ┊  ${badge(em.enabled !== false)}
-\`5\` ▸ ✍️ *تعديل نص رسالة/أمر الدخول*
-
-💬 *النص الحالي:*
-\`${String(em.text || '').slice(0, 100)}\`
-
-*◈─────⋆⋅☆⋅⋆─────◈*
-\`0\` ▸ 🔙 *رجوع*  ┊  _أرسل الرقم للتبديل_`
-        );
+        await sendInteractiveCard(sock, chatId, {
+            title: 'الطلبات والدخول التلقائي.',
+            body:
+                `✦ الفحص: ${badge(jg.enabled !== false)}  ┊  رسالة دخول: ${badge(em.enabled !== false)}\n` +
+                `✦ قبول بدون جهاز: ${badge(jg.autoApproveNoDevice)}  ┊  رفض رابطين: ${badge(jg.rejectLinkedRequests)}`,
+            buttons: [
+                quickButton(jg.autoApproveNoDevice ? '⛔ إيقاف قبول بدون جهاز' : '✅ تفعيل قبول بدون جهاز', '2'),
+                quickButton(jg.rejectLinkedRequests ? '⛔ إيقاف رفض الرابطين' : '✅ تفعيل رفض الرابطين', '3'),
+                quickButton(em.enabled !== false ? '⛔ إيقاف رسالة الدخول' : '✅ تفعيل رسالة الدخول', '4'),
+                quickButton('🔙 رجوع', '0'),
+            ],
+            fallbackHint: '`1` الفحص | `2` بدون جهاز | `3` رفض رابطين | `4` ترحيب | `5` تعديل النص | `0` رجوع',
+        });
     };
 
     const showProtAntiBot = async () => {
         state = "PROT_ANTIBOT";
         const ab = getProtectionConfig().antiBotLink || {};
-        await updateMessage(
-`✧━── ❝ 🤖 *طرد رابطي البوتات بعد الدخول* ❞ ──━✧
-
-\`1\` ▸ الحالة العامة  ┊  ${badge(ab.enabled)}
-\`2\` ▸ استثناء المشرفين والأونر  ┊  ${badge(ab.exemptAdmins !== false)}
-
-💡 _لتفعيله على قروب واحد فقط أرسل داخله:_ \`.طرد_بوت تشغيل\`
-
-*◈─────⋆⋅☆⋅⋆─────◈*
-\`0\` ▸ 🔙 *رجوع*`
-        );
+        await sendInteractiveCard(sock, chatId, {
+            title: 'طرد رابطي البوتات بعد الدخول.',
+            body:
+                `✦ الحالة العامة: ${badge(ab.enabled)}\n` +
+                `✦ استثناء المشرفين والأونر: ${badge(ab.exemptAdmins !== false)}\n` +
+                `_للقروب الحالي: \`.طرد_بوت تشغيل\`_`,
+            buttons: [
+                quickButton(ab.enabled ? '⛔ إيقاف عام' : '✅ تشغيل عام', '1'),
+                quickButton('👮 تبديل استثناء المشرفين', '2'),
+                quickButton('🔙 رجوع', '0'),
+            ],
+            fallbackHint: '`1` تشغيل/إيقاف | `2` مشرفين | `0` رجوع',
+        });
     };
 
     const showProtContacts = async () => {
         state = "PROT_CONTACTS";
         const ac = getProtectionConfig().antiContact || {};
-        await updateMessage(
-`✧━── ❝ 📇 *حماية جهات الاتصال* ❞ ──━✧
-
-\`1\` ▸ تفعيل الحماية  ┊  ${badge(ac.enabled !== false)}
-\`2\` ▸ استثناء المشرفين من الطرد  ┊  ${badge(ac.exemptAdmins !== false)}
-\`3\` ▸ طرد الأعضاء المخالفين  ┊  ${badge(ac.kickNonAdmins !== false)}
-
-⚡ _محرك حذف فوري 0ms مع إعادة محاولة ضد السبام_
-
-*◈─────⋆⋅☆⋅⋆─────◈*
-\`0\` ▸ 🔙 *رجوع*`
-        );
+        await sendInteractiveCard(sock, chatId, {
+            title: 'حماية جهات الاتصال.',
+            body:
+                `✦ الحماية: ${badge(ac.enabled !== false)}\n` +
+                `✦ استثناء المشرفين: ${badge(ac.exemptAdmins !== false)}  ┊  الطرد: ${badge(ac.kickNonAdmins !== false)}`,
+            buttons: [
+                quickButton(ac.enabled !== false ? '⛔ إيقاف' : '✅ تشغيل', '1'),
+                quickButton('👮 استثناء المشرفين', '2'),
+                quickButton('🚫 تبديل الطرد', '3'),
+                quickButton('🔙 رجوع', '0'),
+            ],
+            fallbackHint: '`1` تشغيل/إيقاف | `2` مشرفين | `3` طرد | `0` رجوع',
+        });
     };
 
     const showProtLinks = async () => {
         state = "PROT_LINKS";
         const al = getProtectionConfig().antiLink || {};
-        await updateMessage(
-`✧━── ❝ 🔗 *حماية الروابط التلقائية* ❞ ──━✧
-
-\`1\` ▸ حذف الروابط تلقائياً  ┊  ${badge(al.enabled !== false)}
-\`2\` ▸ استثناء المشرفين والأونر  ┊  ${badge(al.exemptAdmins !== false)}
-\`3\` ▸ طرد مرسل الرابط  ┊  ${badge(al.kickNonAdmins)}
-
-*◈─────⋆⋅☆⋅⋆─────◈*
-\`0\` ▸ 🔙 *رجوع*`
-        );
+        await sendInteractiveCard(sock, chatId, {
+            title: 'حذف الروابط تلقائياً.',
+            body:
+                `✦ الحماية: ${badge(al.enabled !== false)}\n` +
+                `✦ استثناء المشرفين: ${badge(al.exemptAdmins !== false)}  ┊  الطرد: ${badge(al.kickNonAdmins)}`,
+            buttons: [
+                quickButton(al.enabled !== false ? '⛔ إيقاف' : '✅ تشغيل', '1'),
+                quickButton('👮 استثناء المشرفين', '2'),
+                quickButton('🚫 تبديل الطرد', '3'),
+                quickButton('🔙 رجوع', '0'),
+            ],
+            fallbackHint: '`1` تشغيل/إيقاف | `2` مشرفين | `3` طرد | `0` رجوع',
+        });
     };
 
     const showProtMonitors = async () => {
@@ -419,92 +457,111 @@ ${ATHEER_FOOTER}`
         const c = getProtectionConfig();
         const am = c.adminMonitor || {};
         const dm = c.deviceMonitor || {};
-        await updateMessage(
-`✧━── ❝ 📡 *مراقب المشرفين والأجهزة* ❞ ──━✧
-
-\`1\` ▸ مراقب ترقية وسحب المشرفين  ┊  ${badge(am.enabled !== false)}
-\`2\` ▸ مراقب الأجهزة المرتبطة _(كل ${dm.intervalSec || 10}ث)_  ┊  ${badge(dm.enabled !== false)}
-\`3\` ▸ تنبيهات الأجهزة لقروب الإشعارات  ┊  ${badge(dm.notifyInGroup !== false)}
-
-*◈─────⋆⋅☆⋅⋆─────◈*
-\`0\` ▸ 🔙 *رجوع*`
-        );
+        await sendInteractiveCard(sock, chatId, {
+            title: 'مراقب المشرفين والأجهزة.',
+            body:
+                `✦ مراقب المشرفين: ${badge(am.enabled !== false)}\n` +
+                `✦ مراقب الأجهزة (${dm.intervalSec || 10}ث): ${badge(dm.enabled !== false)}\n` +
+                `✦ تنبيه بالقروب الرئيسي: ${badge(dm.notifyInGroup !== false)}`,
+            buttons: [
+                quickButton('🛡️ تبديل مراقب المشرفين', '1'),
+                quickButton('📱 تبديل مراقب الأجهزة', '2'),
+                quickButton('🔔 تبديل تنبيه القروب', '3'),
+                quickButton('🔙 رجوع', '0'),
+            ],
+            fallbackHint: '`1` مشرفين | `2` أجهزة | `3` قروب | `0` رجوع',
+        });
     };
 
     const showBotMenu = async () => {
         state = "BOT_MENU";
-        const botStatus = getConfigValue('bot');
-        const modeStatus = getConfigValue('mode');
+        const botOn = getConfigValue('bot') === 'on';
+        const modeOn = getConfigValue('mode') === 'on';
         const logsOn = isConsoleLogsEnabled();
-        await updateMessage(
-`✧━── ❝ ♻️ *تحكم البوت — 𝐀𝐓𝐇𝐄𝐄𝐑* ❞ ──━✧
+        const cd = getCommandCooldown();
 
-\`1\` ▸ حالة البوت الآن  ┊  ${botStatus === 'on' ? '✅ يعمل' : '⛔ متوقف'}
-\`2\` ▸ وضع النخبة فقط  ┊  ${modeStatus === 'on' ? '✅ مفعّل' : '⛔ للجميع'}
-\`3\` ▸ 🔄 *إعادة تشغيل البوت (ريستارت)*
-\`4\` ▸ 📜 لوق التيرمنال  ┊  ${logsOn ? '✅ ظاهر' : '🔕 مخفي'}
-
-*◈─────⋆⋅☆⋅⋆─────◈*
-\`0\` ▸ 🔙 *رجوع*`
-        );
+        await sendInteractiveCard(sock, chatId, {
+            title: 'تحكم البوت واللوق.',
+            body:
+                `✦ البوت: ${botOn ? '✅ يعمل' : '⛔ متوقف'}  ┊  وضع النخبة: ${modeOn ? '✅' : '⛔'}\n` +
+                `✦ اللوق: ${logsOn ? '✅ ظاهر' : '🔕 مخفي'}  ┊  التقييد: ${cd.enabled ? '✅ ' + cd.seconds + 'ث' : '⛔'}`,
+            buttons: [
+                quickButton(botOn ? '⛔ إيقاف البوت' : '✅ تشغيل البوت', '1'),
+                quickButton(modeOn ? '🌐 للجميع' : '👑 للنخبة فقط', '2'),
+                quickButton(logsOn ? '🔕 إخفاء اللوق' : '📜 إظهار اللوق', '4'),
+                quickButton(cd.enabled ? '⛔ إيقاف التقييد' : '⏱️ تشغيل التقييد', '5'),
+                quickButton('🔄 ريستارت', '3'),
+                quickButton('🔙 رجوع', '0'),
+            ],
+            fallbackHint: '`1` البوت | `2` نخبة | `3` ريستارت | `4` اللوق | `5` التقييد | `0` رجوع',
+        });
     };
 
     const showThemeMenu = async () => {
         state = "THEME_MENU";
         const folders = getThemes();
-        if (!folders.length) return updateMessage("⚠️ لا توجد ثيمات مثبتة.");
+        if (!folders.length) return sendSimple('الثيمات.', '⚠️ لا توجد ثيمات مثبتة.');
         const settingsPath = join(themesDir, "settings.txt");
         const current = fs.existsSync(settingsPath)
             ? fs.readFileSync(settingsPath, "utf8").trim().replace(/[\[\]]/g, '')
             : '1';
-        const list = folders
-            .map((f) => `\`${f}\` ▸ ${THEME_LABELS[f] || f}${f === current ? '  ✦ *(الحالي)*' : ''}`)
-            .join('\n');
-        await updateMessage(
-`✧━── ❝ 🎨 *ثيمات التيرمنال — 𝐀𝐓𝐇𝐄𝐄𝐑* ❞ ──━✧
 
-${list}
-
-*◈─────⋆⋅☆⋅⋆─────◈*
-\`0\` ▸ 🔙 *رجوع*  ┊  _أرسل رقم الثيم لتطبيقه_`
-        );
+        await sendInteractiveCard(sock, chatId, {
+            title: 'ثيمات التيرمنال — ATHEER.',
+            body: `🎨 الثيم الحالي: \`${THEME_LABELS[current] || current}\``,
+            buttons: [
+                selectMenuButton('🎨 اختر الثيم', [
+                    {
+                        title: 'ثيمات ATHEER',
+                        rows: folders.map((f) => ({
+                            title: THEME_LABELS[f] || `ثيم ${f}`,
+                            description: f === current ? 'مفعّل حالياً' : 'اضغط للتفعيل وإعادة التشغيل',
+                            id: f,
+                        })),
+                    },
+                ]),
+                quickButton('🔙 رجوع', '0'),
+            ],
+            fallbackHint: folders.map((f) => `\`${f}\` ${THEME_LABELS[f] || f}`).join('\n') + '\n`0` رجوع',
+        });
     };
 
     const showAccountMenu = async () => {
         state = "ACCOUNT_MENU";
-        const accName = getCurrentAccountName() || "غير محدد";
-        const hasEnc = fs.existsSync(join(botDir, "enc"));
-        await updateMessage(
-`✧━── ❝ 👤 *إدارة الحساب — 𝐀𝐓𝐇𝐄𝐄𝐑* ❞ ──━✧
-
-🔖 *الحساب النشط:* \`${accName}\`
-
-\`1\` ▸ ✏️ تغيير اسم الحساب
-\`2\` ▸ 👋 تسجيل الخروج _(تبديل الحساب)_
-\`3\` ▸ 🗑️ حذف الحساب نهائياً` +
-(hasEnc ? `\n\`4\` ▸ 🔐 تغيير كلمة سر التشفير` : '') +
-`\n\n*◈─────⋆⋅☆⋅⋆─────◈*\n\`0\` ▸ 🔙 *رجوع*`
-        );
+        const accName = getCurrentAccountName() || "atheer";
+        await sendInteractiveCard(sock, chatId, {
+            title: 'إدارة الحساب.',
+            body: `👤 الحساب النشط: \`${accName}\``,
+            buttons: [
+                quickButton('✏️ تغيير الاسم', '1'),
+                quickButton('👋 تسجيل خروج', '2'),
+                quickButton('🗑️ حذف الحساب', '3'),
+                quickButton('🔙 رجوع', '0'),
+            ],
+            fallbackHint: '`1` تغيير الاسم | `2` تسجيل خروج | `3` حذف | `0` رجوع',
+        });
     };
 
     const showCmdSettingsMenu = async () => {
         state = "CMD_EDIT";
         const s = readCommandSettings(temp.targetFile);
-        await updateMessage(
-`✧━── ❝ ⛓️ *صلاحيات الأمر: ${temp.targetCmd}* ❞ ──━✧
-
-\`1\` ▸ نخبة فقط  ┊  ${s.elite === "on" ? "✅" : "❌"}
-\`2\` ▸ قفل بكلمة سر  ┊  ${s.lock === "on" ? "✅" : "❌"}
-\`3\` ▸ للمجموعات فقط  ┊  ${s.group ? "✅" : "❌"}
-\`4\` ▸ للخاص فقط  ┊  ${s.prv ? "✅" : "❌"}
-\`5\` ▸ 🔄 ضبط _(يعمل في كل مكان)_
-
-*◈─────⋆⋅☆⋅⋆─────◈*
-\`0\` ▸ 🔙 *رجوع*`
-        );
+        await sendInteractiveCard(sock, chatId, {
+            title: `صلاحيات الأمر: ${temp.targetCmd}.`,
+            body:
+                `✦ نخبة: ${s.elite === "on" ? "✅" : "❌"}  ┊  قفل: ${s.lock === "on" ? "✅" : "❌"}\n` +
+                `✦ مجموعات: ${s.group ? "✅" : "❌"}  ┊  خاص: ${s.prv ? "✅" : "❌"}`,
+            buttons: [
+                quickButton('👑 تبديل نخبة', '1'),
+                quickButton('🔐 تبديل قفل', '2'),
+                quickButton('👥 مجموعات فقط', '3'),
+                quickButton('🔄 كل مكان', '5'),
+                quickButton('🔙 رجوع', '0'),
+            ],
+            fallbackHint: '`1` نخبة | `2` قفل | `3` مجموعات | `4` خاص | `5` ضبط | `0` رجوع',
+        });
     };
 
-    /* ======================== معالج الأوامر التفاعلي ======================== */
+    /* ======================== معالج الضغط والرسائل ======================== */
 
     const listener = async ({ messages }) => {
         for (const newMsg of messages || []) {
@@ -512,24 +569,28 @@ ${list}
             const newSender = newMsg.key.participant || newMsg.key.remoteJid;
             if (newSender !== sender) continue;
 
-            const text = newMsg.message?.conversation || newMsg.message?.extendedTextMessage?.text || "";
-            if (!text) continue;
-            const input = text.trim();
+            const input = extractMessageInput(newMsg);
+            if (!input) continue;
 
             if (state === "MAIN") {
                 if (input === "1" || input === "حماية" || input === "الحماية") return showProtectionMenu();
                 if (input === "2" || input === "بوت" || input === "البوت") return showBotMenu();
                 if (input === "3" || input === "اوامر" || input === "الأوامر") {
                     state = "CMD_WAIT";
-                    return updateMessage("⛓️ *تخصيص أمر*\n\n✍️ أرسل *اسم الأمر* المراد تعديله:\n\`0\` ▸ 🔙 *رجوع*");
+                    return sendSimple('تخصيص أمر.', '✍️ أرسل *اسم الأمر* المراد تعديله (أو `0` للرجوع):');
                 }
                 if (input === "4" || input === "بريفكس" || input === "البريفكس") {
                     state = "PREFIX_WAIT";
-                    return updateMessage(`❗️ *تغيير البريفكس*\n\nالبريفكس الحالي: \`${getConfigValue('prefix') || 'فارغ'}\`\n✍️ أرسل الرمز الجديد أو اكتب *فارغ*:\n\`0\` ▸ 🔙 *رجوع*`);
+                    return sendSimple('تغيير البريفكس.', `البريفكس الحالي: \`${getConfigValue('prefix') || 'فارغ'}\`\nأرسل الرمز الجديد أو *فارغ* (أو \`0\` للرجوع):`);
                 }
                 if (input === "5" || input === "باسوورد" || input === "كلمة السر") {
                     state = "PASS_VIEW";
-                    return updateMessage(`🔑 *كلمة سر القفل الحالية:*\n\`${getPassword()}\`\n\n✦ اكتب *تغير* لتعديلها\n\`0\` ▸ 🔙 *رجوع*`);
+                    return sendInteractiveCard(sock, chatId, {
+                        title: 'كلمة سر القفل.',
+                        body: `🔑 الحالية: \`${getPassword()}\``,
+                        buttons: [quickButton('✏️ تغيير كلمة السر', 'تغير'), quickButton('🔙 رجوع', '0')],
+                        fallbackHint: 'اكتب *تغير* للتعديل أو `0` للرجوع',
+                    });
                 }
                 if (input === "6" || input === "ثيم" || input === "الثيمات") return showThemeMenu();
                 if (input === "7" || input === "حساب" || input === "الحساب") return showAccountMenu();
@@ -539,65 +600,93 @@ ${list}
             if (state === "PROT_MENU") {
                 if (isBack(input)) return showMainMenu();
                 if (input === "1" || input.includes("قروب") || input.includes("اشعار")) return showProtNotify();
-                if (input === "2" || input.includes("طلب") || input.includes("دخول")) return showProtJoin();
-                if (input === "3" || input.includes("بوت")) return showProtAntiBot();
-                if (input === "4" || input.includes("جهات")) return showProtContacts();
-                if (input === "5" || input.includes("روابط")) return showProtLinks();
-                if (input === "6" || input.includes("مراقب") || input.includes("اجهزة")) return showProtMonitors();
+                if (input === "2" || input.includes("سبام") || input.includes("اغراق")) return showProtSpam();
+                if (input === "3" || input.includes("حالات")) return showProtStatus();
+                if (input === "4" || input.includes("طلب") || input.includes("دخول")) return showProtJoin();
+                if (input === "5" || input.includes("بوت")) return showProtAntiBot();
+                if (input === "6" || input.includes("جهات")) return showProtContacts();
+                if (input === "7" || input.includes("روابط")) return showProtLinks();
+                if (input === "8" || input.includes("مراقب") || input.includes("اجهزة")) return showProtMonitors();
                 return;
             }
 
             if (state === "PROT_NOTIFY") {
                 if (isBack(input)) return showProtectionMenu();
                 if (input === "هنا") {
-                    if (!chatId.endsWith('@g.us')) return updateMessage("⚠️ اكتب *هنا* داخل قروب، أو أرسل ID القروب مباشرة.\n\`0\` ▸ 🔙 *رجوع*");
+                    if (!chatId.endsWith('@g.us')) return sendSimple('تنبيه.', '⚠️ اكتب *هنا* داخل قروب أو أرسل ID القروب.');
                     setNotifyGroup(chatId);
-                    await updateMessage(`✅ *تم تعيين هذا القروب كقروب الإشعارات الرئيسي*\n\`${chatId}\``);
-                    await sleep(1200);
+                    await sendSimple('تم الحفظ.', `✅ قروب الإشعارات: \`${chatId}\``);
                     return showProtectionMenu();
                 }
                 if (input === "ايقاف" || input === "حذف") {
                     setNotifyGroup('');
-                    await updateMessage("⛔ *تم إزالة قروب الإشعارات.*");
-                    await sleep(1000);
+                    await sendSimple('تمت الإزالة.', '⛔ تمت إزالة قروب الإشعارات.');
                     return showProtectionMenu();
                 }
                 if (/^\d{8,}(?:-\d+)?(?:@g\.us)?$/.test(input)) {
                     const target = input.endsWith('@g.us') ? input : `${input}@g.us`;
                     setNotifyGroup(target);
-                    await updateMessage(`✅ *تم حفظ قروب الإشعارات الرئيسي*\n\`${target}\``);
-                    await sleep(1200);
+                    await sendSimple('تم الحفظ.', `✅ قروب الإشعارات: \`${target}\``);
                     return showProtectionMenu();
                 }
-                return updateMessage("⚠️ إدخال غير صالح. اكتب *هنا* (داخل قروب) أو أرسل ID القروب أو \`0\` للرجوع.");
+                return sendSimple('إدخال غير صالح.', 'أرسل ID القروب أو اضغط *تعيين هذا القروب* أو `0` للرجوع.');
+            }
+
+            if (state === "PROT_SPAM") {
+                if (isBack(input)) return showProtectionMenu();
+                if (input === "1") {
+                    const cur = !!getProtectionConfig().antiSpam?.enabled;
+                    updateProt((c) => { c.antiSpam.enabled = !cur; });
+                    return showProtSpam();
+                }
+                if (input === "2") {
+                    const cur = getProtectionConfig().antiSpam?.antiVirtex !== false;
+                    updateProt((c) => { c.antiSpam.antiVirtex = !cur; });
+                    return showProtSpam();
+                }
+                return;
+            }
+
+            if (state === "PROT_STATUS") {
+                if (isBack(input)) return showProtectionMenu();
+                if (input === "1") {
+                    const cur = !!getProtectionConfig().antiStatus?.enabled;
+                    updateProt((c) => { c.antiStatus.enabled = !cur; });
+                    return showProtStatus();
+                }
+                if (input === "2") {
+                    const cur = getProtectionConfig().antiStatus?.exemptAdmins !== false;
+                    updateProt((c) => { c.antiStatus.exemptAdmins = !cur; });
+                    return showProtStatus();
+                }
+                return;
             }
 
             if (state === "PROT_JOIN") {
                 if (isBack(input)) return showProtectionMenu();
-                if (input === "1" || input === "تشغيل" || input === "ايقاف") {
+                if (input === "1") {
                     const cur = getProtectionConfig().joinGuard?.enabled !== false;
-                    const val = input === "تشغيل" ? true : (input === "ايقاف" ? false : !cur);
-                    updateProt((c) => { c.joinGuard.enabled = val; });
+                    updateProt((c) => { c.joinGuard.enabled = !cur; });
                     return showProtJoin();
                 }
-                if (input === "2" || input.includes("بدون")) {
+                if (input === "2") {
                     const cur = !!getProtectionConfig().joinGuard?.autoApproveNoDevice;
                     updateProt((c) => { c.joinGuard.autoApproveNoDevice = !cur; });
                     return showProtJoin();
                 }
-                if (input === "3" || input.includes("رفض")) {
+                if (input === "3") {
                     const cur = !!getProtectionConfig().joinGuard?.rejectLinkedRequests;
                     updateProt((c) => { c.joinGuard.rejectLinkedRequests = !cur; });
                     return showProtJoin();
                 }
-                if (input === "4" || input.includes("ترحيب")) {
+                if (input === "4") {
                     const cur = getProtectionConfig().joinGuard?.entryMessage?.enabled !== false;
                     updateProt((c) => { c.joinGuard.entryMessage.enabled = !cur; });
                     return showProtJoin();
                 }
                 if (input === "5" || input === "نص") {
                     state = "PROT_JOIN_TEXT";
-                    return updateMessage("✍️ *أرسل النص أو الأمر الجديد عند دخول عضو:*\n`يدعم {user} و {group} و {count}`\n\n`0` ▸ 🔙 *رجوع*");
+                    return sendSimple('تعديل رسالة الدخول.', '✍️ أرسل النص الجديد (يدعم `{user}` و `{group}` و `{count}`) أو `0` للرجوع:');
                 }
                 return;
             }
@@ -608,20 +697,17 @@ ${list}
                     c.joinGuard.entryMessage.text = input;
                     c.joinGuard.entryMessage.enabled = true;
                 });
-                await updateMessage("✅ *تم حفظ وتفعيل نص رسالة الدخول التلقائية.*");
-                await sleep(1000);
                 return showProtJoin();
             }
 
             if (state === "PROT_ANTIBOT") {
                 if (isBack(input)) return showProtectionMenu();
-                if (input === "1" || input === "تشغيل" || input === "ايقاف") {
+                if (input === "1") {
                     const cur = !!getProtectionConfig().antiBotLink?.enabled;
-                    const val = input === "تشغيل" ? true : (input === "ايقاف" ? false : !cur);
-                    updateProt((c) => { c.antiBotLink.enabled = val; });
+                    updateProt((c) => { c.antiBotLink.enabled = !cur; });
                     return showProtAntiBot();
                 }
-                if (input === "2" || input === "مشرفين") {
+                if (input === "2") {
                     const cur = getProtectionConfig().antiBotLink?.exemptAdmins !== false;
                     updateProt((c) => { c.antiBotLink.exemptAdmins = !cur; });
                     return showProtAntiBot();
@@ -631,18 +717,17 @@ ${list}
 
             if (state === "PROT_CONTACTS") {
                 if (isBack(input)) return showProtectionMenu();
-                if (input === "1" || input === "تشغيل" || input === "ايقاف") {
+                if (input === "1") {
                     const cur = getProtectionConfig().antiContact?.enabled !== false;
-                    const val = input === "تشغيل" ? true : (input === "ايقاف" ? false : !cur);
-                    updateProt((c) => { c.antiContact.enabled = val; });
+                    updateProt((c) => { c.antiContact.enabled = !cur; });
                     return showProtContacts();
                 }
-                if (input === "2" || input === "مشرفين") {
+                if (input === "2") {
                     const cur = getProtectionConfig().antiContact?.exemptAdmins !== false;
                     updateProt((c) => { c.antiContact.exemptAdmins = !cur; });
                     return showProtContacts();
                 }
-                if (input === "3" || input === "طرد") {
+                if (input === "3") {
                     const cur = getProtectionConfig().antiContact?.kickNonAdmins !== false;
                     updateProt((c) => { c.antiContact.kickNonAdmins = !cur; });
                     return showProtContacts();
@@ -652,18 +737,17 @@ ${list}
 
             if (state === "PROT_LINKS") {
                 if (isBack(input)) return showProtectionMenu();
-                if (input === "1" || input === "تشغيل" || input === "ايقاف") {
+                if (input === "1") {
                     const cur = getProtectionConfig().antiLink?.enabled !== false;
-                    const val = input === "تشغيل" ? true : (input === "ايقاف" ? false : !cur);
-                    updateProt((c) => { c.antiLink.enabled = val; });
+                    updateProt((c) => { c.antiLink.enabled = !cur; });
                     return showProtLinks();
                 }
-                if (input === "2" || input === "مشرفين") {
+                if (input === "2") {
                     const cur = getProtectionConfig().antiLink?.exemptAdmins !== false;
                     updateProt((c) => { c.antiLink.exemptAdmins = !cur; });
                     return showProtLinks();
                 }
-                if (input === "3" || input === "طرد") {
+                if (input === "3") {
                     const cur = !!getProtectionConfig().antiLink?.kickNonAdmins;
                     updateProt((c) => { c.antiLink.kickNonAdmins = !cur; });
                     return showProtLinks();
@@ -673,17 +757,17 @@ ${list}
 
             if (state === "PROT_MONITORS") {
                 if (isBack(input)) return showProtectionMenu();
-                if (input === "1" || input === "مشرفين") {
+                if (input === "1") {
                     const cur = getProtectionConfig().adminMonitor?.enabled !== false;
                     updateProt((c) => { c.adminMonitor.enabled = !cur; });
                     return showProtMonitors();
                 }
-                if (input === "2" || input === "اجهزة") {
+                if (input === "2") {
                     const cur = getProtectionConfig().deviceMonitor?.enabled !== false;
                     updateProt((c) => { c.deviceMonitor.enabled = !cur; });
                     return showProtMonitors();
                 }
-                if (input === "3" || input === "قروب") {
+                if (input === "3") {
                     const cur = getProtectionConfig().deviceMonitor?.notifyInGroup !== false;
                     updateProt((c) => { c.deviceMonitor.notifyInGroup = !cur; });
                     return showProtMonitors();
@@ -693,24 +777,26 @@ ${list}
 
             if (state === "BOT_MENU") {
                 if (isBack(input)) return showMainMenu();
-                if (input === "1" || input === "اطفاء" || input === "تشغيل") {
-                    const cur = getConfigValue('bot');
-                    const next = input === "تشغيل" ? 'on' : (input === "اطفاء" ? 'off' : (cur === 'on' ? 'off' : 'on'));
-                    updateConfigFile('bot', next);
+                if (input === "1") {
+                    updateConfigFile('bot', getConfigValue('bot') === 'on' ? 'off' : 'on');
                     return showBotMenu();
                 }
-                if (input === "2" || input === "مود") {
-                    const cur = getConfigValue('mode');
-                    updateConfigFile('mode', cur === 'on' ? 'off' : 'on');
+                if (input === "2") {
+                    updateConfigFile('mode', getConfigValue('mode') === 'on' ? 'off' : 'on');
                     return showBotMenu();
                 }
-                if (input === "3" || input === "ريستارت") {
-                    await updateMessage("🔄 *جاري إعادة تشغيل نظام أثير...*");
+                if (input === "3") {
+                    await sendSimple('إعادة التشغيل.', '🔄 جاري إعادة تشغيل بوت أثير...');
                     cleanupSession();
                     return performRestart(sock, msg);
                 }
-                if (input === "4" || input === "لوق" || input === "سجل") {
+                if (input === "4") {
                     setConsoleLogs(!isConsoleLogsEnabled());
+                    return showBotMenu();
+                }
+                if (input === "5") {
+                    const cd = getCommandCooldown();
+                    setCommandCooldown({ enabled: !cd.enabled });
                     return showBotMenu();
                 }
                 return;
@@ -720,8 +806,8 @@ ${list}
                 if (isBack(input)) return showMainMenu();
                 const cmdName = input.split(" ")[0];
                 const filePath = await findFileByCommand(cmdName);
-                if (!filePath) return updateMessage("❌ لم يتم العثور على الأمر، حاول مجدداً أو أرسل `0` للرجوع.");
-                if (filePath.includes("settings.js")) return updateMessage("⚠️ أمر الإعدادات محمي. اختر أمراً آخر أو `0` للرجوع.");
+                if (!filePath) return sendSimple('غير موجود.', '❌ لم يتم العثور على الأمر، حاول مجدداً أو `0` للرجوع.');
+                if (filePath.includes("settings.js")) return sendSimple('محمي.', '⚠️ أمر الإعدادات محمي.');
                 temp.targetFile = filePath;
                 temp.targetCmd = cmdName;
                 return showCmdSettingsMenu();
@@ -731,11 +817,11 @@ ${list}
                 if (isBack(input)) return showMainMenu();
                 const s = readCommandSettings(temp.targetFile);
                 let changed = false;
-                if (input === "1" || input === "نخبة") { updateCommandSetting(temp.targetFile, "elite", s.elite === "on" ? "off" : "on"); changed = true; }
-                else if (input === "2" || input === "قفل") { updateCommandSetting(temp.targetFile, "lock", s.lock === "on" ? "off" : "on"); changed = true; }
-                else if (input === "3" || input === "مجموعات") { updateCommandSetting(temp.targetFile, "group", "true"); updateCommandSetting(temp.targetFile, "prv", "false"); changed = true; }
-                else if (input === "4" || input === "خاص") { updateCommandSetting(temp.targetFile, "prv", "true"); updateCommandSetting(temp.targetFile, "group", "false"); changed = true; }
-                else if (input === "5" || input === "ضبط") { updateCommandSetting(temp.targetFile, "group", "false"); updateCommandSetting(temp.targetFile, "prv", "false"); changed = true; }
+                if (input === "1") { updateCommandSetting(temp.targetFile, "elite", s.elite === "on" ? "off" : "on"); changed = true; }
+                else if (input === "2") { updateCommandSetting(temp.targetFile, "lock", s.lock === "on" ? "off" : "on"); changed = true; }
+                else if (input === "3") { updateCommandSetting(temp.targetFile, "group", "true"); updateCommandSetting(temp.targetFile, "prv", "false"); changed = true; }
+                else if (input === "4") { updateCommandSetting(temp.targetFile, "prv", "true"); updateCommandSetting(temp.targetFile, "group", "false"); changed = true; }
+                else if (input === "5") { updateCommandSetting(temp.targetFile, "group", "false"); updateCommandSetting(temp.targetFile, "prv", "false"); changed = true; }
                 if (changed) {
                     try { await loadPlugins(); } catch {}
                     return showCmdSettingsMenu();
@@ -748,7 +834,7 @@ ${list}
                 if (input.includes(" ")) return;
                 const newPrefix = input === "فارغ" ? "" : input;
                 updateConfigFile('prefix', newPrefix);
-                await updateMessage(`✅ *تم تحديث البريفكس إلى:* \`${newPrefix || '(فارغ)'}\``);
+                await sendSimple('تم التحديث.', `✅ البريفكس الجديد: \`${newPrefix || '(فارغ)'}\``);
                 cleanupSession();
                 return;
             }
@@ -757,7 +843,7 @@ ${list}
                 if (isBack(input)) return showMainMenu();
                 if (input === "تغير" || input === "تغيير") {
                     state = "PASS_NEW";
-                    return updateMessage("🔑 *أدخل كلمة السر الجديدة:*\n`0` ▸ 🔙 *رجوع*");
+                    return sendSimple('تغيير كلمة السر.', '🔑 أرسل كلمة السر الجديدة (أو `0` للرجوع):');
                 }
                 return;
             }
@@ -765,14 +851,14 @@ ${list}
                 if (isBack(input)) return showMainMenu();
                 temp.password = input;
                 state = "PASS_CONFIRM";
-                return updateMessage("🔑 *أعد كتابة كلمة السر للتأكيد:*");
+                return sendSimple('تأكيد كلمة السر.', '🔑 أعد كتابة كلمة السر للتأكيد:');
             }
             if (state === "PASS_CONFIRM") {
                 if (input === temp.password) {
                     setPassword(temp.password);
-                    await updateMessage(`✅ *تم تحديث كلمة السر بنجاح:* \`${temp.password}\``);
+                    await sendSimple('تم التحديث.', `✅ كلمة السر الجديدة: \`${temp.password}\``);
                 } else {
-                    await updateMessage("❌ *كلمتا السر غير متطابقتين.*");
+                    await sendSimple('خطأ.', '❌ كلمتا السر غير متطابقتين.');
                 }
                 cleanupSession();
                 return;
@@ -780,10 +866,9 @@ ${list}
 
             if (state === "THEME_MENU") {
                 if (isBack(input)) return showMainMenu();
-                const folders = getThemes();
-                if (folders.includes(input)) {
+                if (getThemes().includes(input)) {
                     setTheme(input);
-                    await updateMessage(`🎨 *تم تفعيل الثيم:*\n${THEME_LABELS[input] || input}\n\n🔄 *جاري إعادة التشغيل...*`);
+                    await sendSimple('تم تغيير الثيم.', `🎨 الثيم: *${THEME_LABELS[input] || input}*\n🔄 جاري إعادة التشغيل...`);
                     cleanupSession();
                     await sleep(800);
                     return performRestart(sock, msg);
@@ -793,27 +878,27 @@ ${list}
 
             if (state === "ACCOUNT_MENU") {
                 if (isBack(input)) return showMainMenu();
-                if (input === "1" || input.includes("اسم")) {
+                if (input === "1") {
                     state = "ACC_RENAME";
-                    return updateMessage("✏️ *أرسل الاسم الجديد للحساب:*\n`0` ▸ 🔙 *رجوع*");
+                    return sendSimple('تغيير اسم الحساب.', '✏️ أرسل الاسم الجديد (أو `0` للرجوع):');
                 }
-                if (input === "2" || input.includes("خروج")) {
+                if (input === "2") {
                     state = "ACC_LOGOUT";
-                    return updateMessage("⚠️ *هل أنت متأكد من تسجيل الخروج؟*\nاكتب *نعم* للتأكيد أو `0` للإلغاء.");
+                    return sendInteractiveCard(sock, chatId, {
+                        title: 'تأكيد تسجيل الخروج.',
+                        body: '⚠️ هل أنت متأكد من تسجيل الخروج؟',
+                        buttons: [quickButton('✅ نعم', 'نعم'), quickButton('🔙 إلغاء', '0')],
+                        fallbackHint: 'اكتب *نعم* أو `0` للإلغاء',
+                    });
                 }
-                if (input === "3" || input.includes("حذف")) {
+                if (input === "3") {
                     const accName = getCurrentAccountName();
                     if (accName === getMasterAccountName() || accName === 'bot') {
-                        await updateMessage("⛔ *لا يمكنك حذف الحساب الرئيسي.*");
-                        await sleep(1500);
+                        await sendSimple('محمي.', '⛔ لا يمكنك حذف الحساب الرئيسي.');
                         return showAccountMenu();
                     }
                     state = "ACC_DELETE";
-                    return updateMessage(`⚠️ *تحذير نهائي!*\nاكتب *حذف* لتأكيد حذف الحساب [ ${accName} ] أو \`0\` للإلغاء.`);
-                }
-                if ((input === "4" || input.includes("سر")) && fs.existsSync(join(botDir, "enc"))) {
-                    state = "ACC_ENC_NEW";
-                    return updateMessage("🔐 *أدخل كلمة سر التشفير الجديدة:*\n`0` ▸ 🔙 *رجوع*");
+                    return sendSimple('حذف الحساب.', `⚠️ اكتب *حذف* لتأكيد حذف [ ${accName} ] أو \`0\` للإلغاء.`);
                 }
                 return;
             }
@@ -823,30 +908,30 @@ ${list}
                 const currentAcc = getCurrentAccountName();
                 const forbidden = ["bot", "session", "core", "engine", "themes", "plugins", "accounts", "node_modules"];
                 if (!/^[a-zA-Z0-9_\u0600-\u06FF-]+$/.test(input) || forbidden.includes(input.toLowerCase())) {
-                    return updateMessage("⚠️ الاسم غير صالح أو محجوز. حاول مجدداً أو أرسل `0` للرجوع.");
+                    return sendSimple('اسم غير صالح.', '⚠️ الاسم محجوز أو يحتوي رموزاً غير مسموحة.');
                 }
                 const accountsDir = join(rootDir, "accounts");
                 const oldPath = join(accountsDir, currentAcc);
                 const newPath = join(accountsDir, input);
-                if (fs.existsSync(newPath)) return updateMessage("⚠️ هذا الاسم موجود بالفعل.");
+                if (fs.existsSync(newPath)) return sendSimple('موجود.', '⚠️ هذا الاسم مستخدم بالفعل.');
                 try {
                     fs.cpSync(oldPath, newPath, { recursive: true });
                     if (fs.existsSync(join(oldPath, "main"))) fs.writeFileSync(join(newPath, "main"), input, "utf8");
                     const accTxtPath = join(accountsDir, "acc.txt");
                     if (fs.existsSync(accTxtPath)) fs.writeFileSync(accTxtPath, `[${input}]`, "utf8");
                     try { fs.rmSync(oldPath, { recursive: true, force: true }); } catch {}
-                    await updateMessage(`✅ *تم تغيير اسم الحساب إلى:* \`${input}\`\n🔄 *جاري إعادة التشغيل...*`);
+                    await sendSimple('تم تغيير الاسم.', `✅ الاسم الجديد: \`${input}\`\n🔄 جاري إعادة التشغيل...`);
                     cleanupSession();
-                    await sleep(1200);
+                    await sleep(1000);
                     return performRestart(sock, msg);
                 } catch (e) {
-                    return updateMessage(`❌ تعذر تغيير الاسم: ${e?.message}`);
+                    return sendSimple('خطأ.', `❌ ${e?.message}`);
                 }
             }
 
             if (state === "ACC_LOGOUT") {
                 if (input === "نعم") {
-                    await updateMessage("👋 *جاري تسجيل الخروج...*");
+                    await sendSimple('تسجيل الخروج.', '👋 جاري تسجيل الخروج...');
                     logoutAccount();
                     cleanupSession();
                     await sleep(800);
@@ -860,20 +945,11 @@ ${list}
                     const accName = getCurrentAccountName();
                     logoutAccount();
                     const res = deleteAccount(accName);
-                    await updateMessage(res.success ? `✅ *تم حذف الحساب [ ${accName} ].*` : `❌ فشل الحذف: ${res.msg}`);
+                    await sendSimple('حذف الحساب.', res.success ? `✅ تم حذف [ ${accName} ].` : `❌ ${res.msg}`);
                     cleanupSession();
-                    await sleep(1500);
+                    await sleep(1200);
                     return performRestart(sock, msg);
                 }
-                return showAccountMenu();
-            }
-
-            if (state === "ACC_ENC_NEW") {
-                if (isBack(input)) return showAccountMenu();
-                if (input.length < 3) return updateMessage("❌ كلمة السر قصيرة جداً.");
-                const ok = updateEncryptionPassword(input);
-                await updateMessage(ok ? `✅ *تم تحديث كلمة سر التشفير:* \`${input}\`` : "❌ فشل تحديث التشفير.");
-                await sleep(1200);
                 return showAccountMenu();
             }
         }
@@ -882,6 +958,8 @@ ${list}
     sock.ev.on("messages.upsert", listener);
     timeoutId = setTimeout(() => cleanupSession(), 300_000);
     activeSessions.set(chatId, { listener, timeout: timeoutId });
+
+    await showMainMenu(msg);
 }
 
 export default { Atheer, execute };
