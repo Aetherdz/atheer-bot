@@ -159,12 +159,15 @@ function setPassword(newPass) {
     fs.writeFileSync(passwordPath, encryptText(JSON.stringify(existingData)), "utf-8");
 }
 
-function performRestart(sock, msg) {
+async function performRestart(sock, msg) {
     const decode = (jid) => (jidDecode(jid)?.user || jid.split('@')[0]) + '@s.whatsapp.net';
     const sender = decode(msg.key.participant || msg.participant || msg.key.remoteJid);
     console.log(chalk.cyan(`[ATHEER] Restart initiated by ${sender}`));
+    try { await global.__flushAuthKeys?.(); } catch {}
+    await sleep(300);
     process.send?.('reset');
-    process.exit();
+    await sleep(200);
+    process.exit(0);
 }
 
 function getAllPluginFiles(dir, fileList = []) {

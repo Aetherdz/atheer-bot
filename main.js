@@ -35,6 +35,7 @@ const errorFilePath = path.join(__dirname, 'accounts', 'errorMsg.txt');
 
 
 const SECRET_KEY = crypto.createHash('sha256').update(process.env.ATHEER_SESSION_SECRET || 'atheer_secure_session_v2').digest();
+const LEGACY_SECRET_KEY = crypto.createHash('sha256').update('jnd_secure_session_v1').digest();
 
 function encryptText(text) {
   try {
@@ -46,18 +47,28 @@ function encryptText(text) {
   } catch (e) { return null; }
 }
 
+function decryptWithKey(text, key) {
+  const index = text.indexOf(':');
+  if (index === -1) return null;
+  const ivBase64 = text.slice(0, index);
+  const data = text.slice(index + 1);
+  const iv = Buffer.from(ivBase64, 'base64');
+  const decipher = crypto.createDecipheriv('aes-256-cbc', key, iv);
+  let decrypted = decipher.update(data, 'base64', 'utf8');
+  decrypted += decipher.final('utf8');
+  return decrypted;
+}
+
 function decryptTextSafe(text) {
   try {
-    const index = text.indexOf(':');
-    if (index === -1) return null;
-    const ivBase64 = text.slice(0, index);
-    const data = text.slice(index + 1);
-    const iv = Buffer.from(ivBase64, 'base64');
-    const decipher = crypto.createDecipheriv('aes-256-cbc', SECRET_KEY, iv);
-    let decrypted = decipher.update(data, 'base64', 'utf8');
-    decrypted += decipher.final('utf8');
-    return decrypted;
-  } catch (err) { return null; }
+    return decryptWithKey(text, SECRET_KEY);
+  } catch {
+    try {
+      return decryptWithKey(text, LEGACY_SECRET_KEY);
+    } catch {
+      return null;
+    }
+  }
 }
 
 if (fs.existsSync(errorFilePath)) {
@@ -329,8 +340,13 @@ export async function startBot() {
         } else { isCorrupt = true; }
 
         if (isCorrupt) {
-            rawPrint(chalk.red.bold('\n⚠️  SECURITY ERROR: Password file missing/corrupt!'));
-            if (!IS_LOGIN_MODE) await hardLogout();
+            // Never self-destruct an existing valid WhatsApp session just because Password.txt is missing!
+            const currentFp = getSystemFingerprint();
+            const fallbackPass = (config?.pairing?.code || 'ATHEER01').toUpperCase();
+            try {
+                fs.writeFileSync(passwordFile, encryptText(JSON.stringify({ password: fallbackPass, fingerprint: currentFp })));
+                storedData = { password: fallbackPass, fingerprint: currentFp };
+            } catch {}
         }
 
         const currentFingerprint = getSystemFingerprint();

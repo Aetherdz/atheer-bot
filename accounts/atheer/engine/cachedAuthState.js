@@ -8,7 +8,7 @@
 import { useMultiFileAuthState } from '@whiskeysockets/baileys';
 
 const MAX_KEY_ENTRIES = 12_000;
-const FLUSH_DEBOUNCE_MS = 1500;
+const FLUSH_DEBOUNCE_MS = 200;
 
 export async function useCachedAuthState(sessionDir) {
     const { state: baseState, saveCreds } = await useMultiFileAuthState(sessionDir, { maxPreKeys: 100 });
@@ -111,6 +111,9 @@ export async function useCachedAuthState(sessionDir) {
         creds: baseState.creds,
         keys: cachedKeys,
     };
+
+    // Expose global flush hook so restarts (theme change, .تحديث, SIGTERM) never lose keys
+    global.__flushAuthKeys = flushNow;
 
     return {
         state: wrappedState,

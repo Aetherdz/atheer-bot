@@ -1,6 +1,11 @@
 // ══════════════════════════════════════════════════════════════════════════════
-//  ui.js — محرك زخارف وبطاقات وأزرار تفاعلية وشريط تحميل حي (Atheer V2.1 UI)
+//  ui.js — محرك زخارف وبطاقات وأزرار عائمة منفصلة (Floating Pill Buttons V2)
+//  - يرسل الأزرار الجديدة العائمة والمنفصلة أسفل الرسالة (أكثر من زرين جنباً إلى جنب)
+//    عبر buttonsMessage + native_flow v:9 (mixed) في toxic-baileys.
+//  - مع تراجع آمن تلقائي إلى interactiveMessage ثم النص العادي عند الحاجة.
 // ══════════════════════════════════════════════════════════════════════════════
+
+import { generateWAMessageFromContent } from '@whiskeysockets/baileys';
 
 export const ATHEER_LINE   = '⎔⋅• ━ ╼╃ ⌬〔 🪶 〕⌬ ╄╾ ━ •⋅⎔';
 export const ATHEER_HEADER = `𓄲 ╏ 𝐀.𝐓𝐇𝐄𝐄𝐑-𝑽-𝟐 :\n${ATHEER_LINE}`;
@@ -9,10 +14,10 @@ export const ATHEER_FOOTER = `${ATHEER_LINE}\n> ⸢ 🪶╎𝐀.𝐓𝐇𝐄𝐄
 export const DEV_WHATSAPP_URL = 'https://wa.me/213779502739';
 export const OFFICIAL_SITE_URL = 'https://atheer-bot.vercel.app';
 
-/**
- * أزرار روابط جاهزة (Dev + الموقع الرسمي)
- */
 export const DEV_BUTTON = {
+    kind: 'url',
+    text: '👨‍💻 Dev',
+    url: DEV_WHATSAPP_URL,
     name: 'cta_url',
     buttonParamsJson: JSON.stringify({
         display_text: '👨‍💻 Dev',
@@ -21,15 +26,21 @@ export const DEV_BUTTON = {
 };
 
 export const SITE_BUTTON = {
+    kind: 'url',
+    text: '🌐 الموقع',
+    url: OFFICIAL_SITE_URL,
     name: 'cta_url',
     buttonParamsJson: JSON.stringify({
-        display_text: '🌐 الموقع الرسمي',
+        display_text: '🌐 الموقع',
         url: OFFICIAL_SITE_URL,
     }),
 };
 
 export function quickButton(text, id) {
     return {
+        kind: 'reply',
+        text: String(text),
+        id: String(id),
         name: 'quick_reply',
         buttonParamsJson: JSON.stringify({
             display_text: String(text),
@@ -40,6 +51,8 @@ export function quickButton(text, id) {
 
 export function selectMenuButton(title, sections) {
     return {
+        kind: 'select',
+        text: String(title),
         name: 'single_select',
         buttonParamsJson: JSON.stringify({
             title: String(title),
@@ -49,13 +62,12 @@ export function selectMenuButton(title, sections) {
 }
 
 /**
- * استخراج النص أو معرّف الزر المضغوط من أي نوع رسالة واتساب (نص، زر تفاعلي، قائمة)
+ * استخراج النص أو معرّف الزر المضغوط من أي نوع رسالة واتساب (عائم، تفاعلي، قائمة، نص)
  */
 export function extractMessageInput(msg) {
     const m = msg?.message;
     if (!m) return '';
 
-    // 1. استجابة الأزرار التفاعلية (Native Flow quick_reply / single_select)
     const nf = m.interactiveResponseMessage?.nativeFlowResponseMessage;
     if (nf?.paramsJson) {
         try {
@@ -64,7 +76,6 @@ export function extractMessageInput(msg) {
         } catch {}
     }
 
-    // 2. أزرار وقوائم كلاسيكية
     if (m.buttonsResponseMessage?.selectedButtonId) {
         return String(m.buttonsResponseMessage.selectedButtonId).trim();
     }
@@ -75,7 +86,6 @@ export function extractMessageInput(msg) {
         return String(m.listResponseMessage.singleSelectReply.selectedRowId).trim();
     }
 
-    // 3. نص عادي أو كابشن
     return (
         m.conversation ||
         m.extendedTextMessage?.text ||
@@ -85,9 +95,6 @@ export function extractMessageInput(msg) {
     ).trim();
 }
 
-/**
- * شريط تحميل دقيق ومطابق لشكل واتساب (12 خانة): ▰▰▰▱▱▱▱▱▱▱▱▱ 28%
- */
 export function progressBar(percent, slots = 12) {
     const pct = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
     const filled = Math.round((pct / 100) * slots);
@@ -95,41 +102,136 @@ export function progressBar(percent, slots = 12) {
     return `${'▰'.repeat(filled)}${'▱'.repeat(empty)} ${pct}%`;
 }
 
-/**
- * تغليف أي رد داخل بطاقة أثير الرسمية المزخرفة
- */
 export function atheerCard(title, body) {
     const cleanTitle = title ? `◈ ↷ *${title}*\n\n` : '';
     return `${ATHEER_HEADER}\n\n${cleanTitle}${body}\n\n${ATHEER_FOOTER}`;
 }
 
+function buildButtonNodes(chatId) {
+    const isGroup = String(chatId || '').endsWith('@g.us');
+    return [
+        {
+            tag: 'biz',
+            attrs: {},
+            content: [
+                {
+                    tag: 'interactive',
+                    attrs: { type: 'native_flow', v: '1' },
+                    content: [
+                        { tag: 'native_flow', attrs: { v: '9', name: 'mixed' } },
+                    ],
+                },
+            ],
+        },
+        ...(isGroup ? [] : [{ tag: 'bot', attrs: { biz_bot: '1' } }]),
+    ];
+}
+
 /**
- * إرسال بطاقة تفاعلية بأزرار حقيقية عبر toxic-baileys مع تراجع آمن تلقائي للنص
- * إذا لم يدعم الجهاز الأزرار.
+ * تحويل مصفوفة الأزرار لصيغة Floating Pill Buttons V2 (منفصلة وجنباً إلى جنب أسفل الرسالة)
+ */
+function toFloatingButtons(buttons) {
+    const out = [];
+    for (let i = 0; i < buttons.length; i++) {
+        const b = buttons[i];
+        if (!b || typeof b !== 'object') continue;
+        if (b.kind === 'reply' || b.name === 'quick_reply') {
+            let id = b.id;
+            let text = b.text;
+            if (!id || !text) {
+                try {
+                    const p = JSON.parse(b.buttonParamsJson || '{}');
+                    id = id || p.id || `btn_${i}`;
+                    text = text || p.display_text || 'زر';
+                } catch {}
+            }
+            out.push({
+                buttonId: String(id || `btn_${i}`),
+                buttonText: { displayText: String(text || 'زر') },
+                type: 1,
+            });
+        } else if (b.name && b.buttonParamsJson) {
+            out.push({
+                buttonId: b.id || `${b.name}_${i}`,
+                buttonText: { displayText: String(b.text || 'خيار') },
+                type: 4,
+                nativeFlowInfo: {
+                    name: b.name,
+                    paramsJson: b.buttonParamsJson,
+                },
+            });
+        }
+    }
+    return out;
+}
+
+/**
+ * إرسال بطاقة أثير مع الأزرار العائمة المنفصلة الجديدة (جنباً إلى جنب أسفل الرسالة)
+ * الأولوية:
+ *  1) Floating Pill Buttons V2 (buttonsMessage + native_flow v:9 mixed)
+ *  2) تراجع إلى interactiveMessage
+ *  3) تراجع مضمون إلى بطاقة نصية مرقّمة
  */
 export async function sendInteractiveCard(sock, chatId, { title = '', body = '', buttons = [], fallbackHint = '', quoted = null } = {}) {
     const cleanTitle = title ? `◈ ↷ *${title}*\n\n` : '';
-    const compactBody = `${cleanTitle}${body}`;
+    const contentText = `${ATHEER_HEADER}\n\n${cleanTitle}${body}\n\n${ATHEER_LINE}`;
+    const footerText = '⸢ 🪶╎𝐀.𝐓𝐇𝐄𝐄𝐑⏤͟͟͞͞𝑽-𝟐 ⸥';
 
     if (Array.isArray(buttons) && buttons.length > 0) {
+        // 1) الأزرار الجديدة العائمة المنفصلة أسفل الرسالة (يدعم أكثر من زرين جنباً إلى جنب)
+        if (typeof sock?.relayMessage === 'function' && typeof generateWAMessageFromContent === 'function') {
+            try {
+                const floatingBtns = toFloatingButtons(buttons);
+                if (floatingBtns.length > 0) {
+                    const waMsg = generateWAMessageFromContent(
+                        chatId,
+                        {
+                            viewOnceMessage: {
+                                message: {
+                                    buttonsMessage: {
+                                        contentText,
+                                        footerText,
+                                        headerType: 1,
+                                        buttons: floatingBtns,
+                                    },
+                                },
+                            },
+                        },
+                        {
+                            userJid: sock.user?.id,
+                            ...(quoted ? { quoted } : {}),
+                        }
+                    );
+
+                    await sock.relayMessage(chatId, waMsg.message, {
+                        messageId: waMsg.key.id,
+                        additionalNodes: buildButtonNodes(chatId),
+                    });
+                    return waMsg;
+                }
+            } catch {
+                // نكمل للتراجع التالي بسلاسة
+            }
+        }
+
+        // 2) تراجع إلى interactiveMessage
         try {
             return await sock.sendMessage(
                 chatId,
                 {
                     interactiveMessage: {
                         header: `𓄲 ╏ 𝐀.𝐓𝐇𝐄𝐄𝐑-𝑽-𝟐 :`,
-                        title: `${ATHEER_LINE}\n\n${compactBody}\n\n${ATHEER_LINE}`,
-                        footer: '⸢ 🪶╎𝐀.𝐓𝐇𝐄𝐄𝐑⏤͟͟͞͞𝑽-𝟐 ⸥',
-                        buttons,
+                        title: `${ATHEER_LINE}\n\n${cleanTitle}${body}\n\n${ATHEER_LINE}`,
+                        footer: footerText,
+                        buttons: buttons.map((b) => ({ name: b.name, buttonParamsJson: b.buttonParamsJson })),
                     },
                 },
                 quoted ? { quoted } : {}
             );
-        } catch {
-            // تراجع تلقائي فوري لبطاقة النص المرقّمة بدون أي تعطل
-        }
+        } catch {}
     }
 
+    // 3) تراجع نهائي مضمون للنص المرقّم
     const fallbackBody = fallbackHint ? `${body}\n\n${fallbackHint}` : body;
     return await sock.sendMessage(
         chatId,
@@ -138,9 +240,6 @@ export async function sendInteractiveCard(sock, chatId, { title = '', body = '',
     );
 }
 
-/**
- * بطاقة تحميل حية تتحدث داخل نفس الرسالة (بدون سبام رسائل)
- */
 export async function startAtheerLoader(sock, chatId, title, detail = '', quotedMsg = null, initialPercent = 28) {
     const buildLoading = (pct, statusLine = '⏳ جـاري الـشـغـل.', subDetail = detail) => {
         const lines = [

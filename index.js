@@ -160,11 +160,13 @@ function handleConnection(retry = 0) {
             clearStartupTimer();
             childHandled = true; // prevent the exit handler from double-restarting
             logger.warn('🔄 System State Changed. Reloading...');
-            try { child.kill(); } catch (err) {}
             if (activeChild === child) activeChild = null;
             isRunning = false;
             retryCount = 0;
-            setTimeout(() => handleConnection(0), 1000);
+            setTimeout(() => {
+                try { child.kill(); } catch (err) {}
+                setTimeout(() => handleConnection(0), 700);
+            }, 350);
             
         } else if (data === 'uptime') {
             if (child.connected) child.send(process.uptime());
