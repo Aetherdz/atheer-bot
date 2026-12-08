@@ -129,6 +129,43 @@ async function applyZipUpdate(zipUrl, loader) {
     }
 }
 
+function backupPreservedFiles(baseDir, backupDir) {
+    for (const rel of PRESERVE_PATHS) {
+        if (rel === 'node_modules' || rel === '.git' || rel === 'ملف_الاتصال') continue;
+        const src = path.join(baseDir, rel);
+        if (!fs.existsSync(src)) continue;
+        const dst = path.join(backupDir, rel);
+        fs.mkdirSync(path.dirname(dst), { recursive: true });
+        fs.cpSync(src, dst, { recursive: true, force: true });
+    }
+}
+
+function restorePreservedFiles(backupDir, baseDir) {
+    for (const rel of PRESERVE_PATHS) {
+        if (rel === 'node_modules' || rel === '.git' || rel === 'ملف_الاتصال') continue;
+        const src = path.join(backupDir, rel);
+        if (!fs.existsSync(src)) continue;
+        const dst = path.join(baseDir, rel);
+        fs.mkdirSync(path.dirname(dst), { recursive: true });
+        fs.cpSync(src, dst, { recursive: true, force: true });
+    }
+}
+
+async function applyGitUpdate(loader) {
+    const tmpBak = fs.mkdtempSync(path.join(os.tmpdir(), 'atheer-gitbak-'));
+    try {
+        backupPreservedFiles(rootDir, tmpBak);
+        await loader.update(45, 'جاري سحب آخر التعديلات...');
+        await execAsync('git fetch origin main --tags', { cwd: rootDir, timeout: 45_000 });
+        await execAsync('git reset --hard origin/main', { cwd: rootDir, timeout: 30_000 });
+        restorePreservedFiles(tmpBak, rootDir);
+        await loader.update(75, 'تحديث الحزم...');
+        await execAsync('npm install --omit=dev --no-audit --no-fund', { cwd: rootDir, timeout: 90_000 }).catch(() => {});
+    } finally {
+        try { fs.rmSync(tmpBak, { recursive: true, force: true }); } catch {}
+    }
+}
+
 async function execute({ sock, msg, args }) {
     const chatId = msg.key.remoteJid;
     const sub = (args[0] || '').trim().toLowerCase();
@@ -138,9 +175,7 @@ async function execute({ sock, msg, args }) {
         const loader = await startAtheerLoader(sock, chatId, 'تحديث بوت أثير.', 'جاري جلب آخر إصدار...', msg, 25);
         try {
             if (fs.existsSync(path.join(rootDir, '.git'))) {
-                await execAsync('git pull --ff-only', { cwd: rootDir, timeout: 45_000 });
-                await loader.update(75, 'تحديث الحزم...');
-                await execAsync('npm install --omit=dev --no-audit --no-fund', { cwd: rootDir, timeout: 90_000 }).catch(() => {});
+                await applyGitUpdate(loader);
             } else {
                 const latest = await fetchLatestRelease();
                 if (!latest.zipUrl) {
