@@ -282,13 +282,13 @@ async function execute({ sock, msg }) {
                     {
                         title: 'أقسام أثير',
                         rows: [
-                            { title: 'الحماية الشاملة', description: 'السبام، الحالات، الروابط، الطلبات، البوتات، الإشعارات', id: '1' },
-                            { title: 'تحكم البوت واللوق', description: 'تشغيل/إيقاف، النخبة، اللوق، التقييد، ريستارت', id: '2' },
-                            { title: 'صلاحيات الأوامر', description: 'تخصيص نخبة / قفل / قروب / خاص لأي أمر', id: '3' },
-                            { title: 'تغيير البريفكس', description: `الرمز الحالي: ${curPrefix}`, id: '4' },
-                            { title: 'كلمة سر القفل', description: 'عرض وتغيير كلمة المرور', id: '5' },
-                            { title: 'ثيمات التيرمنال', description: '5 ثيمات ATHEER', id: '6' },
-                            { title: 'إدارة الحساب', description: 'تغيير الاسم، تسجيل خروج، حذف', id: '7' },
+                            { title: 'الحماية', id: '1' },
+                            { title: 'البوت واللوق', id: '2' },
+                            { title: 'صلاحيات الأوامر', id: '3' },
+                            { title: 'البريفكس', id: '4' },
+                            { title: 'كلمة السر', id: '5' },
+                            { title: 'الثيمات', id: '6' },
+                            { title: 'الحساب', id: '7' },
                         ],
                     },
                 ]),
@@ -318,14 +318,14 @@ async function execute({ sock, msg }) {
                     {
                         title: 'دروع الحماية',
                         rows: [
-                            { title: 'قروب الإشعارات الرئيسي', description: getNotifyGroup() || 'تلقائي للأونر', id: '1' },
-                            { title: 'مضاد السبام والتعليق', description: `قفل ${c.antiSpam?.lockSec || 15}ث عند +${c.antiSpam?.maxMessages || 5} رسائل`, id: '2' },
-                            { title: 'حذف حالات القروب', description: stateOf(c.antiStatus?.enabled), id: '3' },
-                            { title: 'الطلبات والدخول', description: `قبول الآمنين: ${stateOf(c.joinGuard?.autoApproveNoDevice)}`, id: '4' },
-                            { title: 'طرد رابطي البوتات', description: stateOf(c.antiBotLink?.enabled), id: '5' },
-                            { title: 'حماية جهات الاتصال', description: stateOf(c.antiContact?.enabled !== false), id: '6' },
-                            { title: 'حذف الروابط تلقائياً', description: stateOf(c.antiLink?.enabled !== false), id: '7' },
-                            { title: 'مراقب المشرفين والأجهزة', description: stateOf(c.adminMonitor?.enabled !== false), id: '8' },
+                            { title: 'قروب الإشعارات', id: '1' },
+                            { title: 'السبام', id: '2' },
+                            { title: 'حالات القروب', id: '3' },
+                            { title: 'الطلبات', id: '4' },
+                            { title: 'طرد البوتات', id: '5' },
+                            { title: 'جهات الاتصال', id: '6' },
+                            { title: 'الروابط', id: '7' },
+                            { title: 'المراقبة والأجهزة', id: '8' },
                         ],
                     },
                 ]),
@@ -389,8 +389,8 @@ async function execute({ sock, msg }) {
                 selectMenuButton('تعديل', [{
                     title: 'الطلبات',
                     rows: [
-                        { title: jg.autoApproveNoDevice ? 'إيقاف قبول الآمنين' : 'تفعيل قبول الآمنين', description: 'بدون جهاز مرتبط', id: '2' },
-                        { title: jg.rejectLinkedRequests ? 'إيقاف رفض الرابطين' : 'تفعيل رفض الرابطين', description: 'رفض رابطي الأجهزة', id: '3' },
+                        { title: jg.autoApproveNoDevice ? 'إيقاف قبول الآمنين' : 'قبول الآمنين', id: '2' },
+                        { title: jg.rejectLinkedRequests ? 'إيقاف رفض الرابطين' : 'رفض الرابطين', id: '3' },
                     ],
                 }]),
                 quickButton('رجوع', '0'),
@@ -428,9 +428,9 @@ async function execute({ sock, msg }) {
                 selectMenuButton('تعديل الخيارات', [{
                     title: 'خيارات جهات الاتصال',
                     rows: [
-                        { title: ac.enabled !== false ? 'إيقاف الحماية' : 'تشغيل الحماية', description: 'تشغيل أو إيقاف حذف جهات الاتصال', id: '1' },
-                        { title: 'تبديل استثناء المشرفين', description: ac.exemptAdmins !== false ? 'مفعّل حالياً' : 'متوقف حالياً', id: '2' },
-                        { title: ac.kickNonAdmins !== false ? 'حذف فقط (إيقاف الطرد)' : 'تفعيل الطرد', description: 'طرد مرسل جهة الاتصال غير المشرف', id: '3' },
+                        { title: ac.enabled !== false ? 'إيقاف الحماية' : 'تشغيل الحماية', id: '1' },
+                        { title: 'استثناء المشرفين', id: '2' },
+                        { title: ac.kickNonAdmins !== false ? 'حذف فقط' : 'تفعيل الطرد', id: '3' },
                     ],
                 }]),
                 quickButton('رجوع', '0'),
@@ -451,9 +451,9 @@ async function execute({ sock, msg }) {
                 selectMenuButton('تعديل الخيارات', [{
                     title: 'خيارات الروابط',
                     rows: [
-                        { title: al.enabled !== false ? 'إيقاف الحماية' : 'تشغيل الحماية', description: 'تشغيل أو إيقاف حذف الروابط', id: '1' },
-                        { title: 'تبديل استثناء المشرفين', description: al.exemptAdmins !== false ? 'مفعّل حالياً' : 'متوقف حالياً', id: '2' },
-                        { title: al.kickNonAdmins ? 'حذف فقط (إيقاف الطرد)' : 'تفعيل الطرد', description: 'طرد مرسل الرابط غير المشرف', id: '3' },
+                        { title: al.enabled !== false ? 'إيقاف الحماية' : 'تشغيل الحماية', id: '1' },
+                        { title: 'استثناء المشرفين', id: '2' },
+                        { title: al.kickNonAdmins ? 'حذف فقط' : 'تفعيل الطرد', id: '3' },
                     ],
                 }]),
                 quickButton('رجوع', '0'),
@@ -476,9 +476,9 @@ async function execute({ sock, msg }) {
                 selectMenuButton('تعديل المراقبة', [{
                     title: 'خيارات المراقبة',
                     rows: [
-                        { title: am.enabled !== false ? 'إيقاف مراقب المشرفين' : 'تشغيل مراقب المشرفين', description: 'رصد الترقية والسحب في كل القروبات', id: '1' },
-                        { title: dm.enabled !== false ? 'إيقاف مراقب الأجهزة' : 'تشغيل مراقب الأجهزة', description: 'فحص الأجهزة المرتبطة بالحساب', id: '2' },
-                        { title: 'تبديل التنبيه بالقروب الرئيسي', description: dm.notifyInGroup !== false ? 'مفعّل حالياً' : 'متوقف حالياً', id: '3' },
+                        { title: am.enabled !== false ? 'إيقاف مراقب المشرفين' : 'تشغيل مراقب المشرفين', id: '1' },
+                        { title: dm.enabled !== false ? 'إيقاف مراقب الأجهزة' : 'تشغيل مراقب الأجهزة', id: '2' },
+                        { title: 'تنبيه القروب الرئيسي', id: '3' },
                     ],
                 }]),
                 quickButton('رجوع', '0'),
@@ -504,11 +504,11 @@ async function execute({ sock, msg }) {
                     {
                         title: 'تحكم النظام',
                         rows: [
-                            { title: botOn ? 'إيقاف البوت' : 'تشغيل البوت', description: 'تشغيل أو إيقاف استجابة البوت', id: '1' },
-                            { title: modeOn ? 'فتح للجميع' : 'وضع النخبة فقط', description: 'تقييد البوت على النخبة أو فتحه للجميع', id: '2' },
-                            { title: logsOn ? 'إخفاء اللوق' : 'إظهار اللوق', description: 'تبديل عرض سجلات التيرمنال', id: '4' },
-                            { title: cd.enabled ? 'إيقاف تقييد الردود' : 'تشغيل تقييد الردود', description: `المهلة: ${cd.seconds}ث`, id: '5' },
-                            { title: 'إعادة تشغيل (ريستارت)', description: 'إعادة تشغيل آمنة مع حفظ الجلسة', id: '3' },
+                            { title: botOn ? 'إيقاف البوت' : 'تشغيل البوت', id: '1' },
+                            { title: modeOn ? 'فتح للجميع' : 'للنخبة فقط', id: '2' },
+                            { title: logsOn ? 'إخفاء اللوق' : 'إظهار اللوق', id: '4' },
+                            { title: cd.enabled ? 'إيقاف التقييد' : 'تشغيل التقييد', id: '5' },
+                            { title: 'ريستارت', id: '3' },
                         ],
                     },
                 ]),
@@ -536,8 +536,7 @@ async function execute({ sock, msg }) {
                     {
                         title: 'ثيمات ATHEER',
                         rows: folders.map((f) => ({
-                            title: THEME_LABELS[f] || `ثيم ${f}`,
-                            description: f === current ? 'مفعّل حالياً' : 'اضغط للتفعيل وإعادة التشغيل',
+                            title: `${THEME_LABELS[f] || `ثيم ${f}`}${f === current ? ' ✓' : ''}`,
                             id: f,
                         })),
                     },
@@ -558,9 +557,9 @@ async function execute({ sock, msg }) {
                 selectMenuButton('خيارات الحساب', [{
                     title: 'إدارة الحساب',
                     rows: [
-                        { title: 'تغيير اسم الحساب', description: 'إعادة تسمية مجلد الحساب', id: '1' },
-                        { title: 'تسجيل خروج', description: 'فصل جلسة واتساب الحالية', id: '2' },
-                        { title: 'حذف الحساب', description: 'حذف الحساب نهائياً', id: '3' },
+                        { title: 'تغيير الاسم', id: '1' },
+                        { title: 'تسجيل خروج', id: '2' },
+                        { title: 'حذف الحساب', id: '3' },
                     ],
                 }]),
                 quickButton('رجوع', '0'),
@@ -581,11 +580,11 @@ async function execute({ sock, msg }) {
                 selectMenuButton('تعديل الصلاحيات', [{
                     title: 'صلاحيات الأمر',
                     rows: [
-                        { title: 'تبديل وضع النخبة', description: s.elite === "on" ? 'مفعّل حالياً' : 'للجميع حالياً', id: '1' },
-                        { title: 'تبديل كلمة السر (القفل)', description: s.lock === "on" ? 'مقفول حالياً' : 'مفتوح حالياً', id: '2' },
-                        { title: 'قروبات فقط', description: 'تشغيل الأمر في القروبات فقط', id: '3' },
-                        { title: 'خاص فقط', description: 'تشغيل الأمر في الخاص فقط', id: '4' },
-                        { title: 'في كل مكان', description: 'القروبات والخاص معاً', id: '5' },
+                        { title: 'تبديل النخبة', id: '1' },
+                        { title: 'تبديل القفل', id: '2' },
+                        { title: 'قروبات فقط', id: '3' },
+                        { title: 'خاص فقط', id: '4' },
+                        { title: 'كل مكان', id: '5' },
                     ],
                 }]),
                 quickButton('رجوع', '0'),

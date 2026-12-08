@@ -538,10 +538,10 @@ async function handleRequestsCommand(sock, msg, args, chatId) {
                 selectMenuButton('تعديل', [{
                     title: 'الطلبات',
                     rows: [
-                        { title: guard.autoApproveNoDevice ? 'إيقاف قبول الآمنين' : 'تفعيل قبول الآمنين', description: 'بدون جهاز مرتبط', id: '.طلبات امنين' },
-                        { title: guard.rejectLinkedRequests ? 'إيقاف رفض الرابطين' : 'تفعيل رفض الرابطين', description: 'رفض رابطي الأجهزة', id: '.طلبات رابطين' },
-                        { title: 'فحص هنا', description: 'رفض المشبوهين', id: '.طلبات فحص' },
-                        { title: 'كل القروبات', description: 'فحص شامل', id: '.طلبات كل' },
+                        { title: guard.autoApproveNoDevice ? 'إيقاف قبول الآمنين' : 'قبول الآمنين', id: '.طلبات امنين' },
+                        { title: guard.rejectLinkedRequests ? 'إيقاف رفض الرابطين' : 'رفض الرابطين', id: '.طلبات رابطين' },
+                        { title: 'فحص هنا', id: '.طلبات فحص' },
+                        { title: 'كل القروبات', id: '.طلبات كل' },
                     ],
                 }]),
                 quickButton('فحص الآن', '.طلبات فحص'),
@@ -681,10 +681,10 @@ async function handleRequestsCommand(sock, msg, args, chatId) {
             selectMenuButton('إجراءات أخرى', [{
                 title: 'إدارة الطلبات',
                 rows: [
-                    { title: 'فحص ورفض المشبوهين', description: 'رفض المحظورين والرابطين فقط', id: '.طلبات فحص' },
-                    { title: 'رفض الكل (مع تأكيد)', description: 'رفض جميع الطلبات المعلقة', id: '.طلبات رفض_سؤال' },
-                    { title: 'إعدادات الطلبات', description: 'تفعيل القبول/الرفض التلقائي', id: '.طلبات اعدادات' },
-                    { title: 'فحص كل القروبات', description: 'عرض الطلبات في باقي القروبات', id: '.طلبات كل' },
+                    { title: 'فحص المشبوهين', id: '.طلبات فحص' },
+                    { title: 'رفض الكل', id: '.طلبات رفض_سؤال' },
+                    { title: 'الإعدادات', id: '.طلبات اعدادات' },
+                    { title: 'كل القروبات', id: '.طلبات كل' },
                 ],
             }]),
             quickButton('كل القروبات', '.طلبات كل'),
