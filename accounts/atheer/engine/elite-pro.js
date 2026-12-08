@@ -343,6 +343,27 @@ function getElites() {
   return cache.lids.size > 0 ? [...cache.lids] : null;
 }
 
+/**
+ * Snapshot of the elite list for display.
+ * Returns phone JIDs when known, with lids kept as fallback.
+ */
+function getEliteList() {
+  ensureLoaded();
+  const jids = [...cache.jids];
+  const lids = [...cache.lids];
+  // Prefer the human-readable phone JID for each mapped lid.
+  const mapped = new Set(jids);
+  for (const lid of lids) {
+    const jid = cache.twice[lid];
+    if (typeof jid === "string" && jid.endsWith("@s.whatsapp.net")) mapped.add(jid);
+  }
+  return {
+    jids: [...mapped],
+    lids,
+    count: lids.length,
+  };
+}
+
 async function eliteReset({ sock } = {}) {
   ensureLoaded();
 
@@ -400,7 +421,7 @@ function clearCache() {
   onWaInFlight.clear();
 }
 
-const elitePro = { addElite, rmElite, isElite, getElites, eliteReset, clearCache };
+const elitePro = { addElite, rmElite, isElite, getElites, getEliteList, eliteReset, clearCache };
 
-export { addElite, rmElite, isElite, getElites, eliteReset, clearCache };
+export { addElite, rmElite, isElite, getElites, getEliteList, eliteReset, clearCache };
 export default elitePro;
