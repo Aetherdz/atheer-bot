@@ -19,9 +19,17 @@ let installed = false;
 
 export function isConsoleLogsEnabled() {
     try {
-        return getProtectionConfig()?.system?.consoleLogs === true;
+        return getProtectionConfig()?.system?.consoleLogs !== false;
     } catch {
-        return false;
+        return true;
+    }
+}
+
+export function isCommandLogsEnabled() {
+    try {
+        return getProtectionConfig()?.system?.commandLogs !== false;
+    } catch {
+        return true;
     }
 }
 
@@ -30,6 +38,7 @@ export function setConsoleLogs(enabled) {
     updateProtectionConfig((cfg) => {
         if (!cfg.system || typeof cfg.system !== 'object') cfg.system = {};
         cfg.system.consoleLogs = val;
+        cfg.system.commandLogs = val;
     });
     return val;
 }
@@ -68,6 +77,7 @@ export function initLogControl() {
 export default {
     initLogControl,
     isConsoleLogsEnabled,
+    isCommandLogsEnabled,
     setConsoleLogs,
     rawLog,
     clearTerminal,

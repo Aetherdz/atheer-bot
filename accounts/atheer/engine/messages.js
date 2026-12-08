@@ -10,6 +10,7 @@ import { DisconnectReason } from "@whiskeysockets/baileys";
 import { fileURLToPath } from "url";
 import { isRateLimitError } from "./waCache.js";
 import { extractMessageInput } from "../core/ui.js";
+import { rawLog, isCommandLogsEnabled } from "../core/logControl.js";
 import { getCommandCooldown } from "../core/protectionConfig.js";
 
 const userCmdCooldowns = new Map(); // pureJid -> lastTimestampMs
@@ -488,12 +489,14 @@ ELITE  : ${eliteStatus}`;
     : (senderRole === "BOT" ? chalk.bgHex("#0284C7").white.bold(" BOT ") : chalk.bgHex("#334155").white(" USER "));
   const locTag = isGroup ? chalk.hex("#38BDF8")("GRP") : chalk.hex("#A78BFA")("PRV");
   const eliteTag = senderIsElite ? chalk.hex("#34D399")("ELITE") : chalk.hex("#64748B")("STD");
-  console.log(
-    `${chalk.hex("#64748B")(ts)} ${roleTag} ${chalk.hex("#00E5FF").bold("." + command)} ` +
-    `${chalk.hex("#475569")("│")} ${locTag} ${chalk.hex("#475569")("│")} ${eliteTag} ` +
-    `${chalk.hex("#475569")("│")} ${chalk.hex("#FBBF24")(normalizeJid(sender.pn))}` +
-    (ignoreReason ? ` ${chalk.bgRed.white.bold(" " + ignoreReason + " ")}` : "")
-  );
+  if (isCommandLogsEnabled()) {
+    rawLog(
+      `${chalk.hex("#64748B")(ts)} ${roleTag} ${chalk.hex("#00E5FF").bold("." + command)} ` +
+      `${chalk.hex("#475569")("│")} ${locTag} ${chalk.hex("#475569")("│")} ${eliteTag} ` +
+      `${chalk.hex("#475569")("│")} ${chalk.hex("#FBBF24")(normalizeJid(sender.pn))}` +
+      (ignoreReason ? ` ${chalk.bgRed.white.bold(" " + ignoreReason + " ")}` : "")
+    );
+  }
 
   logToHistory(logDetails);
 

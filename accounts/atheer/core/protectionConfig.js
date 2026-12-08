@@ -87,7 +87,8 @@ export const DEFAULT_CONFIG = {
     groups: {},
   },
   system: {
-    consoleLogs: false,
+    consoleLogs: true,
+    commandLogs: true,
     commandCooldown: {
       enabled: true,
       seconds: 3,

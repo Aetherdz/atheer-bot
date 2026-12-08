@@ -2,7 +2,7 @@
 set -e
 
 REPO_URL="https://github.com/Aetherdz/atheer-bot.git"
-READY_ZIP_FALLBACK="https://github.com/Aetherdz/atheer-bot/releases/download/v2.4.3/atheer-bot-v2.4.3-ready.zip"
+READY_ZIP_FALLBACK="https://github.com/Aetherdz/atheer-bot/releases/download/v2.4.4/atheer-bot-v2.4.4-ready.zip"
 READY_ZIP_URL="$READY_ZIP_FALLBACK"
 TARGET_DIR="atheer-bot"
 
