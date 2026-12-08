@@ -1,8 +1,11 @@
 // ══════════════════════════════════════════════════════════════════════════════
-//  تحديث.js — فحص وتحديث بوت أثير مباشرة من GitHub Releases (Atheer v2.1)
+//  تحديث.js — فحص وتحديث بوت أثير تلقائياً من GitHub Releases (Atheer v2.3)
+//  - يعمل لكل من التثبيت بـ git clone والتثبيت عبر ZIP / install.sh
+//  - يحفظ الجلسة (ملف_الاتصال) والإعدادات والنخبة و node_modules بالكامل
 // ══════════════════════════════════════════════════════════════════════════════
 
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { exec } from 'child_process';
@@ -21,9 +24,22 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '../../../../');
 
+const RELEASE_API = 'https://api.github.com/repos/Aetherdz/atheer-bot/releases/latest';
+
+// المسارات المحمية التي لا تُستبدل أبداً أثناء التحديث عبر ZIP
+const PRESERVE_PATHS = new Set([
+    'ملف_الاتصال',
+    'node_modules',
+    '.git',
+    'accounts/acc.txt',
+    'accounts/atheer/core/config.js',
+    'accounts/atheer/core/data',
+    'accounts/atheer/engine/elite-pro.json',
+]);
+
 const Atheer = {
     command:     ['تحديث', 'update'],
-    description: 'يفحص وجود إصدار أحدث لبوت أثير على GitHub ويحدّثه تلقائياً',
+    description: 'يفحص وجود إصدار أحدث لبوت أثير ويحدّثه تلقائياً',
     elite:       'on',
     group:       false,
     prv:         false,
@@ -33,9 +49,83 @@ const Atheer = {
 function getLocalVersion() {
     try {
         const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
-        return String(pkg.version || '2.1.0').replace(/^v/, '');
+        return String(pkg.version || '2.3.0').replace(/^v/, '');
     } catch {
-        return '2.1.0';
+        return '2.3.0';
+    }
+}
+
+async function fetchLatestRelease() {
+    const res = await axios.get(RELEASE_API, {
+        timeout: 12_000,
+        headers: { 'User-Agent': 'Atheer-Bot' },
+    });
+    const tag = String(res.data?.tag_name || '').trim();
+    const ver = tag.replace(/^v/, '');
+    const assets = Array.isArray(res.data?.assets) ? res.data.assets : [];
+    const srcAsset = assets.find((a) => /^atheer-bot-v[\d.]+\.zip$/i.test(a.name || ''));
+    return {
+        tag,
+        ver,
+        zipUrl: srcAsset?.browser_download_url || res.data?.zipball_url || '',
+    };
+}
+
+function shouldPreserve(relPosix) {
+    for (const p of PRESERVE_PATHS) {
+        if (relPosix === p || relPosix.startsWith(p + '/')) return true;
+    }
+    return false;
+}
+
+function copyUpdateFiles(srcBase, dstBase, relPrefix = '') {
+    const entries = fs.readdirSync(srcBase, { withFileTypes: true });
+    for (const ent of entries) {
+        const relPosix = relPrefix ? `${relPrefix}/${ent.name}` : ent.name;
+        if (shouldPreserve(relPosix)) continue;
+        const srcPath = path.join(srcBase, ent.name);
+        const dstPath = path.join(dstBase, ent.name);
+        if (ent.isDirectory()) {
+            fs.mkdirSync(dstPath, { recursive: true });
+            copyUpdateFiles(srcPath, dstPath, relPosix);
+        } else if (ent.isFile()) {
+            fs.mkdirSync(path.dirname(dstPath), { recursive: true });
+            fs.copyFileSync(srcPath, dstPath);
+        }
+    }
+}
+
+async function applyZipUpdate(zipUrl, loader) {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'atheer-upd-'));
+    const zipFile = path.join(tmpDir, 'update.zip');
+    const extractDir = path.join(tmpDir, 'out');
+    fs.mkdirSync(extractDir, { recursive: true });
+
+    try {
+        await loader.update(45, 'جاري تحميل ملف التحديث...');
+        const resp = await axios.get(zipUrl, {
+            responseType: 'arraybuffer',
+            timeout: 45_000,
+            headers: { 'User-Agent': 'Atheer-Bot' },
+        });
+        fs.writeFileSync(zipFile, Buffer.from(resp.data));
+
+        await loader.update(65, 'جاري فك الضغط وتطبيق التحديث...');
+        try {
+            await execAsync(`unzip -oq "${zipFile}" -d "${extractDir}"`, { timeout: 30_000 });
+        } catch {
+            await execAsync(`python3 -m zipfile -e "${zipFile}" "${extractDir}"`, { timeout: 30_000 });
+        }
+
+        // تحديد الجذر الحقيقي داخل الأرشيف (مثلاً atheer-bot/)
+        const topEntries = fs.readdirSync(extractDir, { withFileTypes: true }).filter((e) => e.isDirectory());
+        const srcRoot = topEntries.length === 1 && fs.existsSync(path.join(extractDir, topEntries[0].name, 'package.json'))
+            ? path.join(extractDir, topEntries[0].name)
+            : extractDir;
+
+        copyUpdateFiles(srcRoot, rootDir);
+    } finally {
+        try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
     }
 }
 
@@ -45,63 +135,63 @@ async function execute({ sock, msg, args }) {
     const localVer = getLocalVersion();
 
     if (sub === 'الان' || sub === 'الآن' || sub === 'now') {
-        const loader = await startAtheerLoader(sock, chatId, 'تحديث بوت أثير.', 'سحب آخر التعديلات من GitHub', msg, 30);
-        if (!fs.existsSync(path.join(rootDir, '.git'))) {
-            return loader.finish(
-                'التحديث اليدوي مطلوب.',
-                '⚠️ هذا المجلد لم يُثبّت عبر `git clone`.\nقم بتحميل آخر ZIP من الموقع الرسمي: https://atheer-bot.vercel.app'
-            );
-        }
+        const loader = await startAtheerLoader(sock, chatId, 'تحديث بوت أثير.', 'جاري جلب آخر إصدار...', msg, 25);
         try {
-            const { stdout: pullOut } = await execAsync('git pull --ff-only', { cwd: rootDir, timeout: 45_000 });
-            await loader.update(75, '📦 _تحديث الحزم (npm install)..._');
-            await execAsync('npm install --omit=dev --no-audit --no-fund', { cwd: rootDir, timeout: 90_000 }).catch(() => {});
+            if (fs.existsSync(path.join(rootDir, '.git'))) {
+                await execAsync('git pull --ff-only', { cwd: rootDir, timeout: 45_000 });
+                await loader.update(75, 'تحديث الحزم...');
+                await execAsync('npm install --omit=dev --no-audit --no-fund', { cwd: rootDir, timeout: 90_000 }).catch(() => {});
+            } else {
+                const latest = await fetchLatestRelease();
+                if (!latest.zipUrl) {
+                    return loader.finish('تعذر التحديث.', 'لم يتم العثور على ملف التحديث في GitHub Releases.');
+                }
+                await applyZipUpdate(latest.zipUrl, loader);
+            }
+
+            const nextVer = getLocalVersion();
             await loader.finish(
                 'تم التحديث بنجاح.',
-                `${progressBar(100)}\n\n✅ *تم سحب آخر التعديلات بنجاح!*\n\`${String(pullOut || 'Updated').trim().slice(0, 120)}\`\n\n🔄 _جاري إعادة تشغيل أثير الآن..._`
+                `${progressBar(100)}\n\nالإصدار الجديد: \`v${nextVer}\`\nجاري إعادة تشغيل البوت...`
             );
             setTimeout(() => {
                 process.send?.('reset');
                 process.exit(0);
             }, 1200);
         } catch (err) {
-            return loader.finish('فشل التحديث.', `❌ ${String(err?.message || err).slice(0, 140)}`);
+            return loader.finish('فشل التحديث.', `${String(err?.message || err).slice(0, 140)}`);
         }
         return;
     }
 
-    const loader = await startAtheerLoader(sock, chatId, 'فحص التحديثات.', 'الاتصال بـ GitHub Releases', msg, 40);
+    const loader = await startAtheerLoader(sock, chatId, 'فحص التحديثات.', 'الاتصال بـ GitHub Releases...', msg, 40);
     try {
-        const res = await axios.get('https://api.github.com/repos/Aetherdz/atheer-bot/releases/latest', {
-            timeout: 12_000,
-            headers: { 'User-Agent': 'Atheer-Bot' },
-        });
-        const remoteTag = String(res.data?.tag_name || '').trim();
-        const remoteVer = remoteTag.replace(/^v/, '');
-        const isNewer = remoteVer && remoteVer !== localVer;
+        const latest = await fetchLatestRelease();
+        const isNewer = latest.ver && latest.ver !== localVer;
 
         if (!isNewer) {
             return loader.finish(
                 'أنت على أحدث إصدار.',
-                `${progressBar(100)}\n\n✅ *الإصدار الحالي:* \`v${localVer}\`\n✦ أحدث إصدار رسمي: \`${remoteTag || 'v' + localVer}\``
+                `${progressBar(100)}\n\nالإصدار الحالي: \`v${localVer}\``
             );
         }
 
         await loader.finish(
             'يتوفر تحديث جديد.',
-            `${progressBar(100)}\n\n✦ الإصدار الحالي: \`v${localVer}\`\n✦ الإصدار الجديد: \`${remoteTag}\`\n\n_أرسل \`.تحديث الان\` للتحديث التلقائي._`
+            `${progressBar(100)}\n\nالحالي: \`v${localVer}\` ← الجديد: \`${latest.tag}\``
         );
 
         await sendInteractiveCard(sock, chatId, {
-            title: `تحديث ${remoteTag} متاح.`,
-            body: `اضغط الزر بالأسفل للتحديث التلقائي الفوري أو زيارة الموقع.`,
+            title: `تحديث ${latest.tag} متاح.`,
+            body: 'اضغط تحديث الآن للتحديث التلقائي مع حفظ الجلسة والإعدادات.',
             buttons: [
-                quickButton('⬇️ تحديث الآن', '.تحديث الان'),
+                quickButton('تحديث الآن', '.تحديث الان'),
                 SITE_BUTTON,
             ],
+            fallbackHint: 'أرسل `.تحديث الان`',
         });
     } catch (err) {
-        return loader.finish('تعذر فحص التحديثات.', `❌ ${err?.message || err}`);
+        return loader.finish('تعذر فحص التحديثات.', `${err?.message || err}`);
     }
 }
 
