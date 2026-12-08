@@ -27,7 +27,7 @@ import {
     prewarmGroupMetadata,
     isRateLimitError,
 } from '../../engine/waCache.js';
-import { sendInteractiveCard, quickButton, atheerCard } from '../../core/ui.js';
+import { sendInteractiveCard, quickButton, atheerCard, kvRow, statusMark, noteBlock } from '../../core/ui.js';
 
 const Atheer = {
     command:     ['روابط', 'منع_الروابط', 'antilink'],
@@ -474,9 +474,10 @@ async function execute({ sock, msg, args }) {
 
         return sendInteractiveCard(sock, chatId, {
             title: 'حماية الروابط.',
-            body:
-                `الحالة هنا: ${onOff(groupEnabled)}\n` +
-                `الطرد عند الرابط: ${onOff(kickNonAdmins)}`,
+            body: [
+                kvRow('الحماية هنا', `${statusMark(groupEnabled)} ${onOff(groupEnabled)}`),
+                kvRow('الطرد عند الرابط', `${statusMark(kickNonAdmins)} ${onOff(kickNonAdmins)}`),
+            ].join('\n') + noteBlock('استثناء المشرفين والأونر دائمًا.'),
             buttons: [
                 quickButton(groupEnabled ? 'إيقاف الآن' : 'تشغيل الآن', groupEnabled ? '.روابط ايقاف' : '.روابط تشغيل'),
                 quickButton(kickNonAdmins ? 'إيقاف الطرد' : 'تفعيل الطرد', kickNonAdmins ? '.روابط طرد ايقاف' : '.روابط طرد تشغيل'),
@@ -490,7 +491,7 @@ async function execute({ sock, msg, args }) {
     // .روابط تشغيل / .روابط تفعيل / .روابط on
     if (ON_WORDS.has(sub0) && !sub1) {
         setGroupAntiLink(chatId, true);
-        return reply(sock, msg, chatId, '✅ تم تفعيل حماية الروابط في هذه المجموعة.');
+        return reply(sock, msg, chatId, '✓ تم تفعيل حماية الروابط في هذه المجموعة.');
     }
 
     // .روابط ايقاف / .روابط اطفاء / .روابط off
@@ -505,7 +506,7 @@ async function execute({ sock, msg, args }) {
             if (!draft.antiLink || typeof draft.antiLink !== 'object') draft.antiLink = {};
             draft.antiLink.enabled = true;
         });
-        return reply(sock, msg, chatId, '✅ تم تفعيل حماية الروابط عام (لكل المجموعات).');
+        return reply(sock, msg, chatId, '✓ تم تفعيل حماية الروابط عام (لكل المجموعات).');
     }
     if ((sub0 === 'عام' || sub0 === 'global') && OFF_WORDS.has(sub1)) {
         updateProtectionConfig((draft) => {
@@ -521,7 +522,7 @@ async function execute({ sock, msg, args }) {
             if (!draft.antiLink || typeof draft.antiLink !== 'object') draft.antiLink = {};
             draft.antiLink.kickNonAdmins = true;
         });
-        return reply(sock, msg, chatId, '✅ تم تفعيل طرد غير المشرفين عند إرسال رابط.');
+        return reply(sock, msg, chatId, '✓ تم تفعيل طرد غير المشرفين عند إرسال رابط.');
     }
     if (sub0 === 'طرد' && OFF_WORDS.has(sub1)) {
         updateProtectionConfig((draft) => {

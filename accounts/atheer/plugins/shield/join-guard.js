@@ -4,8 +4,8 @@
 //      * رفض تلقائي للقائمة السوداء ومفاتيح الدول المحظورة.
 //      * قبول تلقائي إذا لم يكن الشخص رابط جهاز (autoApproveNoDevice).
 //      * رفض تلقائي لطلبات من لديهم جهاز مرتبط (rejectLinkedRequests).
-//  - فحص فوري عند الدخول المباشر بدون موافقة طلبات + رسالة/أمر دخول تلقائي.
-//  - أوامر سهلة: .طلبات | .حظر | .فك_حظر | .ترحيب | .دخول
+//  - فحص فوري عند الدخول المباشر بدون موافقة طلبات.
+//  - أوامر سهلة: .طلبات | .حظر | .فك_حظر
 // ══════════════════════════════════════════════════════════════════════════════
 
 import chalk from 'chalk';
@@ -28,15 +28,17 @@ import {
     pacedCall,
     normalizePureId,
 } from '../../engine/waCache.js';
-import { sendInteractiveCard, quickButton, selectMenuButton, atheerCard, startAtheerLoader, progressBar, extractMessageInput, waitForUserReply } from '../../core/ui.js';
+import { sendInteractiveCard, quickButton, selectMenuButton, atheerCard, startAtheerLoader, progressBar, extractMessageInput, waitForUserReply, kvRow, statusMark, noteBlock } from '../../core/ui.js';
+import { markNoticed } from '../../core/noticeMark.js';
+import { sendRoutedAlert } from '../../core/notifyRouter.js';
 
 const OWNER_NUMBER = configImport?.owner
     ? String(configImport.owner).replace(/\D/g, '')
     : '';
 
 const Atheer = {
-    command:     ['طلبات', 'حظر', 'فك_حظر', 'فك', 'ترحيب', 'دخول'],
-    description: 'إدارة وفحص طلبات الانضمام والقائمة السوداء ورسالة الدخول',
+    command:     ['طلبات', 'حظر', 'فك_حظر', 'فك'],
+    description: 'إدارة وفحص طلبات الانضمام والقائمة السوداء',
     elite:       'on',
     group:       true,
     prv:         false,
@@ -322,7 +324,7 @@ async function directJoinHandler(sock, event) {
         if (!groupId || !groupId.endsWith('@g.us')) return;
 
         const guard = getJoinGuardForGroup(groupId);
-        if (!guard.enabled && !guard.entryMessageEnabled) return;
+        if (!guard.enabled) return;
 
         const participants = Array.isArray(event.participants) ? event.participants : [];
         if (!participants.length) return;
@@ -338,7 +340,6 @@ async function directJoinHandler(sock, event) {
 
         const toKick = [];
         const kickLogs = [];
-        const welcomeTargets = [];
 
         for (const raw of participants) {
             const info = extractParticipantInfo(raw);
@@ -353,53 +354,29 @@ async function directJoinHandler(sock, event) {
                 }
             }
 
-            if (guard.entryMessageEnabled) {
-                welcomeTargets.push(info);
-            }
         }
 
         if (toKick.length > 0) {
             try {
+                for (const k of kickLogs) markNoticed(groupId, k.pure, k.jid, k.pn);
                 await pacedCall(
                     'groupKick',
                     () => sock.groupParticipantsUpdate(groupId, toKick, 'remove'),
                     { minGapMs: 300 }
                 );
-                const lines = kickLogs.map((k) => `• ${k.pure} — ${k.reason}`).join('\n');
+                const lines = kickLogs.map((k) => `◈ ${k.pure} — ${k.reason}`).join('\n');
                 console.log(chalk.red(`[JOIN GUARD] طرد فوري عند الدخول المباشر (${toKick.length}) في ${groupName}`));
-                await notifyMainGroup(
-                    sock,
-                    `🛡️ *حماية الدخول المباشر — طرد فوري*\n\n` +
-                    `🏷️ القروب: ${groupName}\n` +
-                    `👤 المطرودون:\n${lines}\n` +
-                    `🕒 الوقت: ${new Date().toLocaleString('ar-DZ', { hour12: false })}`
-                );
+                await sendRoutedAlert(sock, groupId, {
+                    text: atheerCard(
+                        'طرد فوري عند الدخول.',
+                        `${kvRow('الـقـروب', groupName)}\n${kvRow('الـوقـت', new Date().toLocaleString('ar-DZ', { hour12: false }))}\n\n${lines}`
+                    ),
+                });
             } catch (err) {
                 console.log(chalk.yellow(`[JOIN GUARD] تعذر الطرد عند الدخول: ${err?.message || err}`));
             }
         }
 
-        if (welcomeTargets.length > 0 && guard.entryText) {
-            const mentions = welcomeTargets
-                .map((t) => (t.pn?.endsWith('@s.whatsapp.net') ? t.pn : (t.jid.endsWith('@s.whatsapp.net') ? t.jid : null)))
-                .filter(Boolean);
-
-            const userTags = welcomeTargets.map((t) => `@${t.pure}`).join(' ، ');
-            const finalText = guard.entryText
-                .replace(/\{user\}/gi, userTags)
-                .replace(/\{group\}/gi, groupName)
-                .replace(/\{count\}/gi, memberCount || '?');
-
-            try {
-                await pacedCall(
-                    'entryMsg',
-                    () => sock.sendMessage(groupId, { text: finalText, mentions }),
-                    { minGapMs: 400 }
-                );
-            } catch (err) {
-                console.log(chalk.yellow(`[JOIN GUARD] تعذر إرسال رسالة الدخول: ${err?.message || err}`));
-            }
-        }
     } catch (err) {
         console.error(chalk.red('[JOIN GUARD ADD ERROR]'), err?.message || err);
     }
@@ -442,7 +419,6 @@ function resolveTargetFromMessage(msg, args) {
 
 const isOnArg = (s) => ['تشغيل', 'تفعيل', 'on', '1'].includes(s);
 const isOffArg = (s) => ['ايقاف', 'اطفاء', 'off', '0'].includes(s);
-
 function botIsAdmin(meta, sock) {
     const self = [normalizePureId(sock.user?.id), normalizePureId(sock.user?.lid)].filter(Boolean);
     return (meta?.participants || []).some((p) => {
@@ -554,10 +530,10 @@ async function handleRequestsCommand(sock, msg, args, chatId) {
     if (sub === 'اعدادات' || sub === 'حالة') {
         return sendInteractiveCard(sock, chatId, {
             title: 'إعدادات الطلبات.',
-            body:
-                `قبول الآمنين تلقائياً: ${guard.autoApproveNoDevice ? 'مفعّل' : 'متوقف'}\n` +
-                `رفض رابطي الأجهزة: ${guard.rejectLinkedRequests ? 'مفعّل' : 'متوقف'}\n` +
-                `رسالة الترحيب: ${guard.entryMessageEnabled ? 'مفعّلة' : 'متوقفة'}`,
+            body: [
+                kvRow('قبول الآمنين تلقائيًا', `${statusMark(guard.autoApproveNoDevice)} ${guard.autoApproveNoDevice ? 'مفعّل' : 'متوقف'}`),
+                kvRow('رفض رابطي الأجهزة', `${statusMark(guard.rejectLinkedRequests)} ${guard.rejectLinkedRequests ? 'مفعّل' : 'متوقف'}`),
+            ].join('\n') + noteBlock('يمكنك تعديل الخيارات من القائمة أدناه.'),
             buttons: [
                 selectMenuButton('تعديل الخيارات', [{
                     title: 'خيارات الطلبات',
@@ -780,65 +756,6 @@ async function handleBlacklistCommand(sock, msg, args, chatId, isUnban) {
     }, { quoted: msg });
 }
 
-async function handleEntryMessageCommand(sock, msg, args, chatId) {
-    const sub = (args[0] || '').trim().toLowerCase();
-    const guard = getJoinGuardForGroup(chatId);
-
-    if (!sub) {
-        return sendInteractiveCard(sock, chatId, {
-            title: 'رسالة الترحيب.',
-            body:
-                `الحالة: ${guard.entryMessageEnabled ? 'مفعّلة' : 'متوقفة'}\n` +
-                `النص: ${guard.entryText}`,
-            buttons: [
-                quickButton(guard.entryMessageEnabled ? 'إيقاف الآن' : 'تشغيل الآن', guard.entryMessageEnabled ? '.ترحيب ايقاف' : '.ترحيب تشغيل'),
-                quickButton('تغيير النص', '.ترحيب تعديل'),
-            ],
-            fallbackHint: '`.ترحيب <النص الجديد>` (يدعم `{user}` و `{group}`)',
-            quoted: msg,
-        });
-    }
-
-    if (sub === 'تعديل') {
-        await sendInteractiveCard(sock, chatId, {
-            title: 'تغيير رسالة الترحيب.',
-            body: 'أرسل نص الترحيب الجديد الآن (يدعم `{user}` و `{group}`).',
-            buttons: [quickButton('إلغاء', 'إلغاء')],
-            quoted: msg,
-        });
-        waitForUserReply(sock, chatId, msg, async (replyMsg, replyText) => {
-            setGroupJoinGuard(chatId, { entryMessageEnabled: true, entryText: replyText });
-            await sock.sendMessage(chatId, { text: `تم حفظ وتفعيل الترحيب:\n\n${replyText}` }, { quoted: replyMsg });
-        });
-        return;
-    }
-
-    if (isOnArg(sub)) {
-        setGroupJoinGuard(chatId, { entryMessageEnabled: true });
-        return sock.sendMessage(chatId, { text: 'تم تفعيل رسالة الترحيب لهذا القروب.' }, { quoted: msg });
-    }
-
-    if (isOffArg(sub)) {
-        setGroupJoinGuard(chatId, { entryMessageEnabled: false });
-        return sock.sendMessage(chatId, { text: 'تم إيقاف رسالة الدخول التلقائية لهذا القروب.' }, { quoted: msg });
-    }
-
-    if (sub === 'عام') {
-        const newText = args.slice(1).join(' ').trim();
-        if (!newText) return sock.sendMessage(chatId, { text: 'مثال: `.ترحيب عام أهلاً {user}`' }, { quoted: msg });
-        updateProtectionConfig((cfg) => {
-            if (!cfg.joinGuard) cfg.joinGuard = {};
-            if (!cfg.joinGuard.entryMessage) cfg.joinGuard.entryMessage = { enabled: true };
-            cfg.joinGuard.entryMessage.text = newText;
-        });
-        return sock.sendMessage(chatId, { text: `تم تحديث الترحيب العام:\n\n${newText}` }, { quoted: msg });
-    }
-
-    const customText = args.join(' ').trim();
-    setGroupJoinGuard(chatId, { entryMessageEnabled: true, entryText: customText });
-    return sock.sendMessage(chatId, { text: `تم حفظ وتفعيل الترحيب:\n\n${customText}` }, { quoted: msg });
-}
-
 async function execute({ sock, msg, args }) {
     const chatId = msg.key.remoteJid;
     const rawText = extractMessageInput(msg);
@@ -849,9 +766,6 @@ async function execute({ sock, msg, args }) {
     }
     if (firstWord === 'فك_حظر' || firstWord === 'فك') {
         return handleBlacklistCommand(sock, msg, args, chatId, true);
-    }
-    if (firstWord === 'ترحيب' || firstWord === 'دخول') {
-        return handleEntryMessageCommand(sock, msg, args, chatId);
     }
     return handleRequestsCommand(sock, msg, args, chatId);
 }

@@ -26,7 +26,8 @@ import {
     normalizePureId,
 } from '../../engine/waCache.js';
 import { checkUsersLinkedDevices } from './join-guard.js';
-import { startAtheerLoader, progressBar, sendInteractiveCard, quickButton } from '../../core/ui.js';
+import { markNoticed } from '../../core/noticeMark.js';
+import { startAtheerLoader, progressBar, sendInteractiveCard, quickButton, kvRow, statusMark } from '../../core/ui.js';
 
 const OWNER_NUMBER = configImport?.owner
     ? String(configImport.owner).replace(/\D/g, '')
@@ -62,6 +63,23 @@ function isBotSelf(sock, candidates) {
     const botPure = normalizePureId(sock?.user?.id);
     if (!botPure) return false;
     return candidates.some((c) => normalizePureId(c) === botPure);
+}
+
+// نوسم هوية المطرود قبل الطرد حتى يتجاهل «مراقب المشرفين» تنبيه الإخراج المكرر.
+function markViolatorNoticed(chatId, violator) {
+    const keys = new Set();
+    const add = (jid) => {
+        if (!jid) return;
+        const raw = String(jid);
+        const pure = normalizePureId(jid);
+        if (!pure) return;
+        keys.add(pure);
+        if (raw.endsWith('@lid')) keys.add(`l${pure}`);
+    };
+    for (const candidate of violator.candidates || []) add(candidate);
+    add(violator.jid);
+    if (violator.pure) keys.add(violator.pure);
+    if (keys.size) markNoticed(chatId, [...keys]);
 }
 
 async function notifyKick(sock, groupId, targets) {
@@ -113,6 +131,9 @@ async function kickLinkedViolators(sock, chatId, violators) {
     }
 
     if (!safeToKick.length) return [];
+
+    // وسم الهوية قبل الطرد حتى لا يكرّر مراقب المشرفين تنبيه الإخراج.
+    for (const violator of safeToKick) markViolatorNoticed(chatId, violator);
 
     try {
         await pacedCall(
@@ -303,8 +324,8 @@ async function execute({ sock, msg, args }) {
         return sendInteractiveCard(sock, chatId, {
             title: 'طرد رابطي البوتات.',
             body:
-                `الحالة هنا: ${enabledHere ? 'مفعّل' : 'متوقف'}\n` +
-                `الحالة العامة: ${cfg.enabled ? 'مفعّل' : 'متوقف'}`,
+                `${kvRow('الحالة هنا', statusMark(enabledHere))}\n` +
+                `${kvRow('الحالة العامة', statusMark(cfg.enabled))}`,
             buttons: [
                 quickButton(enabledHere ? 'إيقاف الآن' : 'تشغيل الآن', enabledHere ? '.بوتات ايقاف' : '.بوتات تشغيل'),
                 quickButton('فحص القروب', '.بوتات فحص'),

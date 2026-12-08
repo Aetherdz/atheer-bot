@@ -17,7 +17,7 @@ import {
     prewarmGroupMetadata,
     normalizePureId,
 } from '../../engine/waCache.js';
-import { atheerCard, quickButton, sendInteractiveCard } from '../../core/ui.js';
+import { atheerCard, quickButton, sendInteractiveCard, kvRow, statusMark, noteBlock } from '../../core/ui.js';
 
 const OWNER_NUMBER = configImport?.owner
     ? String(configImport.owner).replace(/\D/g, '')
@@ -98,7 +98,6 @@ global.messageEvHandlers.push(statusHandler);
 
 const isOn = (s) => ['تشغيل', 'تفعيل', 'on', '1'].includes(s);
 const isOff = (s) => ['ايقاف', 'إيقاف', 'اطفاء', 'off', '0'].includes(s);
-
 async function execute({ sock, msg, args }) {
     const chatId = msg.key.remoteJid;
     const sub = (args[0] || '').trim().toLowerCase();
@@ -109,7 +108,7 @@ async function execute({ sock, msg, args }) {
     if (isOn(sub)) {
         setGroupAntiStatus(chatId, true);
         return sock.sendMessage(chatId, {
-            text: atheerCard('منع حالات القروب.', '✅ *تم تفعيل حذف حالات القروب تلقائياً في هذا القروب* (المشرفون والأونر مستثنون).'),
+            text: atheerCard('منع حالات القروب.', '✓ *تم تفعيل حذف حالات القروب تلقائياً في هذا القروب* (المشرفون والأونر مستثنون).'),
         }, { quoted: msg });
     }
 
@@ -124,15 +123,16 @@ async function execute({ sock, msg, args }) {
         const val = isOn(sub2) ? true : (isOff(sub2) ? false : !cfg.enabled);
         updateProtectionConfig((c) => { c.antiStatus.enabled = val; });
         return sock.sendMessage(chatId, {
-            text: atheerCard('منع حالات القروب.', val ? '✅ *تم تفعيل منع حالات القروب بشكل عام.*' : '⛔ *تم إيقاف منع حالات القروب بشكل عام.*'),
+            text: atheerCard('منع حالات القروب.', val ? '✓ *تم تفعيل منع حالات القروب بشكل عام.*' : '✕ *تم إيقاف منع حالات القروب بشكل عام.*'),
         }, { quoted: msg });
     }
 
     await sendInteractiveCard(sock, chatId, {
         title: 'حذف حالات القروب.',
-        body:
-            `الحالة هنا: ${enabledHere ? 'مفعّل' : 'متوقف'}\n` +
-            `الحالة العامة: ${cfg.enabled ? 'مفعّل' : 'متوقف'}`,
+        body: [
+            kvRow('الحماية هنا', `${statusMark(enabledHere)} ${enabledHere ? 'مفعّل' : 'متوقف'}`),
+            kvRow('الحالة العامة', `${statusMark(cfg.enabled)} ${cfg.enabled ? 'مفعّل' : 'متوقف'}`),
+        ].join('\n') + noteBlock('المشرفون والأونر مستثنون دائمًا.'),
         buttons: [
             quickButton(enabledHere ? 'إيقاف الآن' : 'تشغيل الآن', enabledHere ? '.حالات ايقاف' : '.حالات تشغيل'),
             quickButton('الإعدادات', '.اعدادات'),

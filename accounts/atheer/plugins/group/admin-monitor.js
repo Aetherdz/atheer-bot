@@ -6,20 +6,47 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import chalk from 'chalk';
-import { getCachedGroupMetadata, getCachedInviteCode, pacedCall } from '../../engine/waCache.js';
+import { getCachedGroupMetadata, getCachedInviteCode } from '../../engine/waCache.js';
 import { getProtectionConfig, updateProtectionConfig, getNotifyGroup } from '../../core/protectionConfig.js';
-import { resolveIdentity, isBotIdentity, resolveAlertTarget } from '../../core/identity.js';
-import { sendInteractiveCard, quickButton, atheerCard } from '../../core/ui.js';
+import { resolveIdentityAsync, isBotIdentity } from '../../core/identity.js';
+import { sendRoutedAlert } from '../../core/notifyRouter.js';
+import { wasNoticed } from '../../core/noticeMark.js';
+import { sendInteractiveCard, quickButton, atheerCard, kvRow, statusMark } from '../../core/ui.js';
 
 if (!global.groupEvHandlers) global.groupEvHandlers = [];
+
+const MONITOR_ACTIONS = new Set(['promote', 'demote', 'remove']);
+
+// مفاتيح هوية موحّدة (أرقام/LID/يوزر) لمقارنة العضو بالمنفّذ
+function identityKeySet(info) {
+    const keys = new Set();
+    const add = (value) => {
+        if (!value) return;
+        const pure = String(value).split('@')[0].split(':')[0];
+        if (pure) keys.add(pure);
+    };
+    add(info?.pureId);
+    add(info?.pnJid);
+    add(info?.lidJid);
+    for (const alias of info?.aliases || []) add(alias);
+    for (const digit of info?.digits || []) add(digit);
+    return keys;
+}
+
+function sameIdentity(a, b) {
+    if (!a || !b) return false;
+    const keysA = identityKeySet(a);
+    if (!keysA.size) return false;
+    for (const key of identityKeySet(b)) {
+        if (keysA.has(key)) return true;
+    }
+    return false;
+}
 
 const handler = async (sock, update) => {
     try {
         const prot = getProtectionConfig();
         if (prot?.adminMonitor?.enabled === false) return;
-
-        const notifyJid = resolveAlertTarget(sock);
-        if (!notifyJid) return;
 
         const {
             participants: rawParticipants,
@@ -30,7 +57,9 @@ const handler = async (sock, update) => {
         } = update || {};
         const groupId = update?.id;
         if (!groupId || !String(groupId).endsWith('@g.us')) return;
-        if (action !== 'promote' && action !== 'demote') return;
+
+        const actionLower = String(action || '').toLowerCase();
+        if (!MONITOR_ACTIONS.has(actionLower)) return;
 
         const participants = Array.isArray(rawParticipants) ? rawParticipants : [];
         if (!participants.length) return;
@@ -42,7 +71,7 @@ const handler = async (sock, update) => {
             if (metadata?.subject) groupName = metadata.subject;
         } catch {}
 
-        const authorInfo = resolveIdentity(author, metadata, {
+        const authorInfo = await resolveIdentityAsync(sock, groupId, author, metadata, {
             pn: authorPn,
             username: authorUsername,
         });
@@ -50,31 +79,51 @@ const handler = async (sock, update) => {
         // تجاهل التعديلات التي نفذها البوت نفسه (بالرقم أو بالـ LID)
         if (isBotIdentity(sock, authorInfo)) return;
 
+        const hasAuthor = Boolean(
+            authorInfo?.pureId || authorInfo?.pnJid || authorInfo?.lidJid || authorInfo?.username
+        );
+
         let inviteLine = '';
         try {
             const inviteCode = await getCachedInviteCode(sock, groupId);
-            if (inviteCode) inviteLine = `\nالرابط: https://chat.whatsapp.com/${inviteCode}`;
+            if (inviteCode) inviteLine = kvRow('الرابط', `https://chat.whatsapp.com/${inviteCode}`);
         } catch {}
 
-        const isPromote = action === 'promote';
-        const title = isPromote ? 'ترقية مشرف.' : 'سحب إشراف.';
+        const title = actionLower === 'promote'
+            ? 'ترقية مشرف.'
+            : actionLower === 'demote'
+                ? 'سحب إشراف.'
+                : 'إخراج عضو.';
         const timeStr = new Date().toLocaleString('ar-DZ', { hour12: false });
 
         for (const target of participants) {
-            const targetInfo = resolveIdentity(target, metadata);
+            const targetInfo = await resolveIdentityAsync(sock, groupId, target, metadata);
+            const targetKnown = Boolean(
+                targetInfo?.pureId || targetInfo?.pnJid || targetInfo?.lidJid || targetInfo?.username
+            );
+            if (!targetKnown) continue;
+
+            if (actionLower === 'remove') {
+                // خروج تطوعي: العضو نفسه هو المنفّذ — لا تنبيه
+                if (!hasAuthor || sameIdentity(targetInfo, authorInfo)) continue;
+                // طرد مُعلَن مسبقاً (جهات الاتصال / رابط البوت) — لا نكرّر التنبيه
+                if (wasNoticed(groupId, targetInfo.aliases, targetInfo.digits, targetInfo.pureId)) continue;
+            }
+
             const mentions = [...new Set([targetInfo.mentionJid, authorInfo.mentionJid].filter(Boolean))];
 
-            const body =
-                `القروب: ${groupName}\n` +
-                `العضو: ${targetInfo.label}\n` +
-                `المنفّذ: ${authorInfo.label}\n` +
-                `الوقت: ${timeStr}` +
-                inviteLine;
+            const body = [
+                kvRow('القروب', groupName),
+                kvRow('العضو', targetInfo.label),
+                kvRow('المنفّذ', authorInfo.label),
+                kvRow('الوقت', timeStr),
+                inviteLine,
+            ].filter(Boolean).join('\n');
 
-            await pacedCall('adminAlert', () => sock.sendMessage(notifyJid, {
+            await sendRoutedAlert(sock, groupId, {
                 text: atheerCard(title, body),
                 ...(mentions.length ? { mentions } : {}),
-            }), { minGapMs: 250 });
+            });
         }
     } catch (err) {
         console.error(chalk.red('[ADMIN MONITOR ERROR]'), err?.message);
@@ -91,7 +140,7 @@ console.log(chalk.green('✅ [ADMIN MONITOR] registered successfully'));
 export default {
     Atheer: {
         command: ['مراقب', 'المراقب'],
-        description: 'مراقبة ترقية وسحب المشرفين في كل القروبات',
+        description: 'مراقبة ترقية وسحب المشرفين وإخراج الأعضاء في كل القروبات',
         elite: 'on',
     },
     execute: async ({ sock, msg, args }) => {
@@ -120,9 +169,7 @@ export default {
 
         await sendInteractiveCard(sock, chatId, {
             title: 'مراقب المشرفين.',
-            body:
-                `الحالة: ${enabled ? 'مفعّل (كل القروبات)' : 'متوقف'}\n` +
-                `التنبيهات: ${targetLabel}`,
+            body: `${kvRow('الحالة', statusMark(enabled, 'مفعّل (كل القروبات)'))}\n${kvRow('التنبيهات', targetLabel)}`,
             buttons: [
                 quickButton(enabled ? 'إيقاف الآن' : 'تشغيل الآن', enabled ? '.مراقب ايقاف' : '.مراقب تشغيل'),
                 quickButton('الإعدادات', '.اعدادات'),

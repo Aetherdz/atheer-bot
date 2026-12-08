@@ -32,14 +32,14 @@ import {
     getCachedInviteCode,
     isGroupAdminFast,
     prewarmGroupMetadata,
-    pacedCall,
     isRateLimitError,
 } from '../../engine/waCache.js';
 import {
-    resolveIdentity,
-    resolveAlertTarget,
+    resolveIdentityAsync,
 } from '../../core/identity.js';
-import { atheerCard, sendInteractiveCard, quickButton } from '../../core/ui.js';
+import { sendRoutedAlert } from '../../core/notifyRouter.js';
+import { markNoticed } from '../../core/noticeMark.js';
+import { atheerCard, sendInteractiveCard, quickButton, kvRow, statusMark } from '../../core/ui.js';
 
 const Atheer = {
     command:     ['جهات', 'جهات_الاتصال'],
@@ -141,11 +141,8 @@ function describeContactPayload(msg) {
 const ALERT_DEDUPE_MS = 5_000;
 const recentContactAlerts = new Map();
 
-async function notifyContactDeleted(sock, chatId, msg, senderRaw, actionLabel) {
+async function notifyContactDeleted(sock, chatId, msg, senderRaw, actionLabel, precomputed = null) {
     try {
-        const target = resolveAlertTarget(sock);
-        if (!target || target === chatId) return;
-
         const key = `${chatId}:${normalizeId(senderRaw)}`;
         const now = Date.now();
         const prev = recentContactAlerts.get(key);
@@ -161,7 +158,7 @@ async function notifyContactDeleted(sock, chatId, msg, senderRaw, actionLabel) {
         try { metadata = await getCachedGroupMetadata(sock, chatId); } catch {}
         const groupName = metadata?.subject || chatId;
 
-        const who = resolveIdentity(msg.key, metadata, {
+        const who = precomputed || await resolveIdentityAsync(sock, chatId, msg.key, metadata, {
             alt: msg.key.participantAlt,
             username: msg.key.participantUsername,
             pushName: msg.pushName,
@@ -170,22 +167,23 @@ async function notifyContactDeleted(sock, chatId, msg, senderRaw, actionLabel) {
         let inviteLine = '';
         try {
             const code = await getCachedInviteCode(sock, chatId);
-            if (code) inviteLine = `\nالرابط: https://chat.whatsapp.com/${code}`;
+            if (code) inviteLine = kvRow('الرابط', `https://chat.whatsapp.com/${code}`);
         } catch {}
 
         const kind = describeContactPayload(msg);
         const mentions = who.mentionJid ? [who.mentionJid] : [];
-        const body =
-            `القروب: ${groupName}\n` +
-            `الشخص: ${who.label}\n` +
-            `المحتوى: ${kind}\n` +
-            `الإجراء: ${actionLabel}` +
-            inviteLine;
+        const body = [
+            kvRow('القروب', groupName),
+            kvRow('الشخص', who.label),
+            kvRow('المحتوى', kind),
+            kvRow('الإجراء', actionLabel),
+            inviteLine,
+        ].filter(Boolean).join('\n');
 
-        await pacedCall('contactAlert', () => sock.sendMessage(target, {
+        await sendRoutedAlert(sock, chatId, {
             text: atheerCard('رصد وحذف جهة اتصال.', body),
             ...(mentions.length ? { mentions } : {}),
-        }), { minGapMs: 250 });
+        });
     } catch {}
 }
 
@@ -543,9 +541,21 @@ async function handler(sock, msg) {
     }
 
     // ── الطرد: فوري مبطّل التكرار + دمج الدفعات (JID نظيف) ──
+    // نوسم هوية العضو قبل الطرد حتى يتجاهل «مراقب المشرفين» تنبيه الإخراج المكرر.
     const kickJid = msg.key.participant || msg.key.participantAlt || senderRaw;
+    let offender = null;
+    try {
+        let metadata = null;
+        try { metadata = await getCachedGroupMetadata(sock, chatId); } catch {}
+        offender = await resolveIdentityAsync(sock, chatId, msg.key, metadata, {
+            alt: msg.key.participantAlt,
+            username: msg.key.participantUsername,
+            pushName: msg.pushName,
+        });
+        markNoticed(chatId, offender.aliases, offender.digits, offender.pureId);
+    } catch {}
     scheduleKick(sock, chatId, kickJid, normalizeId(senderRaw));
-    notifyContactDeleted(sock, chatId, msg, senderRaw, 'حذف وطرد').catch(() => {});
+    notifyContactDeleted(sock, chatId, msg, senderRaw, 'حذف وطرد', offender).catch(() => {});
 }
 
 /* ========================================================================== */
@@ -566,11 +576,11 @@ async function execute({ sock, msg, args }) {
 
     if (isOn(sub)) {
         setGroupAntiContact(chatId, true);
-        return sock.sendMessage(chatId, { text: 'تم تشغيل حذف جهات الاتصال في هذا القروب.' }, { quoted: msg });
+        return sock.sendMessage(chatId, { text: `${kvRow('الحالة هنا', statusMark(true))}\nتم تشغيل حذف جهات الاتصال في هذا القروب.` }, { quoted: msg });
     }
     if (isOff(sub)) {
         setGroupAntiContact(chatId, false);
-        return sock.sendMessage(chatId, { text: 'تم إيقاف حذف جهات الاتصال في هذا القروب.' }, { quoted: msg });
+        return sock.sendMessage(chatId, { text: `${kvRow('الحالة هنا', statusMark(false))}\nتم إيقاف حذف جهات الاتصال في هذا القروب.` }, { quoted: msg });
     }
     if (sub === 'طرد') {
         const cur = getProtectionConfig()?.antiContact?.kickNonAdmins !== false;
@@ -579,7 +589,7 @@ async function execute({ sock, msg, args }) {
             if (!c.antiContact) c.antiContact = {};
             c.antiContact.kickNonAdmins = val;
         });
-        return sock.sendMessage(chatId, { text: val ? 'تم تفعيل الطرد عند إرسال جهة اتصال.' : 'تم إيقاف الطرد (حذف فقط).' }, { quoted: msg });
+        return sock.sendMessage(chatId, { text: `${kvRow('الطرد', statusMark(val, 'مفعّل', 'حذف فقط'))}\n${val ? 'تم تفعيل الطرد عند إرسال جهة اتصال.' : 'تم إيقاف الطرد (حذف فقط).'}` }, { quoted: msg });
     }
 
     const enabledHere = isAntiContactEnabledForGroup(chatId);
@@ -589,8 +599,9 @@ async function execute({ sock, msg, args }) {
     return sendInteractiveCard(sock, chatId, {
         title: 'حماية جهات الاتصال.',
         body:
-            `الحالة هنا: ${enabledHere ? 'مفعّل' : 'متوقف'}\n` +
-            `الطرد: ${kickOn ? 'مفعّل' : 'حذف فقط'} · التنبيهات: ${notifyLabel}`,
+            `${kvRow('الحالة هنا', statusMark(enabledHere))}\n` +
+            `${kvRow('الطرد', statusMark(kickOn, 'مفعّل', 'حذف فقط'))}\n` +
+            `${kvRow('التنبيهات', notifyLabel)}`,
         buttons: [
             quickButton(enabledHere ? 'إيقاف الآن' : 'تشغيل الآن', enabledHere ? '.جهات ايقاف' : '.جهات تشغيل'),
             quickButton(kickOn ? 'حذف فقط' : 'تفعيل الطرد', kickOn ? '.جهات طرد ايقاف' : '.جهات طرد تشغيل'),

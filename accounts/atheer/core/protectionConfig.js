@@ -56,7 +56,7 @@ export const DEFAULT_CONFIG = {
     blacklist: [],
     blockedPrefixes: [],
     entryMessage: {
-      enabled: true,
+      enabled: false,
       text: 'أهلاً {user} في *{group}* ✨\nيرجى الالتزام بقوانين القروب (يُمنع إرسال الروابط أو جهات الاتصال).',
     },
     groups: {},
@@ -75,6 +75,11 @@ export const DEFAULT_CONFIG = {
     antiVirtex: true,
     exemptAdmins: true,
     groups: {},
+  },
+  raqib: {
+    enabled: true,
+    intervalMin: 5,
+    watchHours: 12,
   },
   antiStatus: {
     enabled: false,

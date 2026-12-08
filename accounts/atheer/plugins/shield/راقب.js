@@ -1,0 +1,215 @@
+// ══════════════════════════════════════════════════════════════════════════════
+//  راقب.js — رقيب الدخول والأجهزة المرتبطة (Atheer v2.4)
+//  - أول فحص لكل قروب يسجل قاعدة مرجعية بصمت (بدون إشعارات للقدامى)
+//  - يراقب الأعضاء الجدد لمدة 12 ساعة (محفوظة على القرص — تصمد بعد الريستارت)
+//  - ينبه فقط عند دخول عضو بجهاز/بوت مرتبط أو عند ربط جهاز جديد بعد الدخول
+//  - يدعم الأرقام (@s.whatsapp.net) و @lid ويوزرات واتساب (@username)
+// ══════════════════════════════════════════════════════════════════════════════
+
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { getProtectionConfig, updateProtectionConfig } from '../../core/protectionConfig.js';
+import { getCachedGroupMetadata, getCachedInviteCode } from '../../engine/waCache.js';
+import { resolveIdentity, resolveIdentityAsync, getLinkedDevicesBatch, pureId, isBotIdentity } from '../../core/identity.js';
+import { sendRoutedAlert } from '../../core/notifyRouter.js';
+import { kvRow, atheerCard, sendInteractiveCard, quickButton, statusMark, noteBlock } from '../../core/ui.js';
+
+const stateFile = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../core/data/raqib.json');
+let state = {};
+let latestSock = null;
+try { state = JSON.parse(fs.readFileSync(stateFile, 'utf8')); } catch { state = {}; }
+
+let saveTimer;
+function save(immediate = false) {
+    clearTimeout(saveTimer);
+    const write = () => {
+        try {
+            fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+            const tmp = `${stateFile}.tmp`;
+            fs.writeFileSync(tmp, JSON.stringify(state, null, 2));
+            fs.renameSync(tmp, stateFile);
+        } catch {}
+    };
+    if (immediate) write();
+    else { saveTimer = setTimeout(write, 250); saveTimer.unref?.(); }
+}
+
+function formatDeviceCount(n, prev = null) {
+    const label = (c) => (c === 1 ? '1 جهاز مرتبط' : c === 2 ? '2 جهازان مرتبطان' : `${c} أجهزة مرتبطة`);
+    if (prev !== null && prev !== undefined) return `${prev} ⪼ ${label(n)}`;
+    return label(n);
+}
+
+async function scanGroup(sock, groupId, joined = []) {
+    const prot = getProtectionConfig().raqib || {};
+    if (prot.enabled === false) return 0;
+    if (!groupId || !String(groupId).endsWith('@g.us')) return 0;
+
+    let meta;
+    try { meta = await getCachedGroupMetadata(sock, groupId); } catch { return 0; }
+
+    const cutoff = Date.now() - (Number(prot.watchHours) || 12) * 3_600_000;
+    const firstScan = !state[`__baseline|${groupId}`];
+    const joinedIds = new Set(joined.map((j) => pureId(typeof j === 'string' ? j : (j?.phoneNumber || j?.id || j?.lid))));
+
+    const people = (meta?.participants || []).filter((p) => {
+        const info = resolveIdentity(p, meta);
+        const id = pureId(info.pnJid || info.lidJid);
+        if (!id) return false;
+        const record = state[`${groupId}|${id}`];
+        return firstScan || joinedIds.has(id) || (record?.joinedAt >= cutoff);
+    });
+    if (!people.length) {
+        state[`__baseline|${groupId}`] = true;
+        save(firstScan);
+        return 0;
+    }
+
+    const identities = (await Promise.all(people.map((p) => resolveIdentityAsync(sock, groupId, p, meta))))
+        .filter((info) => !isBotIdentity(sock, info));
+
+    const { map } = await getLinkedDevicesBatch(
+        sock,
+        identities.map((i) => i.pnJid || i.lidJid).filter(Boolean),
+        { chunkSize: 35, delayMs: 600 }
+    );
+
+    let inviteLine = '';
+    let alertsSent = 0;
+
+    for (const info of identities) {
+        const id = pureId(info.pnJid || info.lidJid);
+        if (!id || !map.has(id)) continue;
+        const key = `${groupId}|${id}`;
+        const devices = [...(map.get(id) || [])].sort((a, b) => a - b);
+        const old = state[key];
+        const isJoin = joinedIds.has(id);
+
+        if (!old) {
+            state[key] = { joinedAt: isJoin ? Date.now() : 0, devices };
+            if (isJoin && devices.length >= 1) {
+                if (!inviteLine) {
+                    try {
+                        const code = await getCachedInviteCode(sock, groupId);
+                        if (code) inviteLine = kvRow('الـرابـط', `https://chat.whatsapp.com/${code}`);
+                    } catch {}
+                }
+                const body = [
+                    kvRow('الـقـروب', meta?.subject || groupId),
+                    kvRow('الـعـضـو', info.label),
+                    kvRow('الأجـهـزة', formatDeviceCount(devices.length)),
+                    kvRow('الـحـالـة', 'انضم ومعه جهاز مرتبط'),
+                    inviteLine,
+                    kvRow('الـوقـت', new Date().toLocaleString('ar-DZ', { hour12: false })),
+                ].filter(Boolean).join('\n');
+                await sendRoutedAlert(sock, groupId, {
+                    text: atheerCard('رقيب الأجهزة.', body),
+                    mentions: [info.mentionJid].filter(Boolean),
+                });
+                alertsSent++;
+            }
+        } else {
+            const added = devices.filter((d) => !old.devices.includes(d));
+            const shouldAlert = (isJoin && devices.length >= 1) || (!isJoin && added.length > 0 && devices.length > old.devices.length);
+            if (shouldAlert) {
+                if (!inviteLine) {
+                    try {
+                        const code = await getCachedInviteCode(sock, groupId);
+                        if (code) inviteLine = kvRow('الـرابـط', `https://chat.whatsapp.com/${code}`);
+                    } catch {}
+                }
+                const body = [
+                    kvRow('الـقـروب', meta?.subject || groupId),
+                    kvRow('الـعـضـو', info.label),
+                    kvRow('الأجـهـزة', isJoin ? formatDeviceCount(devices.length) : formatDeviceCount(devices.length, old.devices.length)),
+                    kvRow('الـحـالـة', isJoin ? 'انضم ومعه جهاز مرتبط' : 'ربط جهازاً جديداً بعد الدخول'),
+                    inviteLine,
+                    kvRow('الـوقـت', new Date().toLocaleString('ar-DZ', { hour12: false })),
+                ].filter(Boolean).join('\n');
+                await sendRoutedAlert(sock, groupId, {
+                    text: atheerCard('رقيب الأجهزة.', body),
+                    mentions: [info.mentionJid].filter(Boolean),
+                });
+                alertsSent++;
+            }
+            state[key] = { joinedAt: isJoin ? Date.now() : old.joinedAt, devices };
+        }
+    }
+
+    state[`__baseline|${groupId}`] = true;
+    save(joined.length > 0 || firstScan || alertsSent > 0);
+    return alertsSent;
+}
+
+if (global.__raqibTimer) clearInterval(global.__raqibTimer);
+if (global.groupEvHandlers) global.groupEvHandlers = global.groupEvHandlers.filter((h) => h.__pluginTag !== 'raqib');
+
+const evHandler = async (sock, update) => {
+    latestSock = sock;
+    if (update?.action === 'add' && update?.id) {
+        scanGroup(sock, update.id, update.participants || []).catch(() => {});
+    }
+};
+evHandler.__pluginTag = 'raqib';
+global.groupEvHandlers ||= [];
+global.groupEvHandlers.push(evHandler);
+
+global.__raqibTimer = setInterval(async () => {
+    if (getProtectionConfig().raqib?.enabled === false || !latestSock) return;
+    try {
+        const groups = await latestSock.groupFetchAllParticipating();
+        for (const id of Object.keys(groups || {})) {
+            if (id.endsWith('@g.us')) await scanGroup(latestSock, id);
+        }
+    } catch {}
+}, (Number(getProtectionConfig().raqib?.intervalMin) || 5) * 60_000);
+global.__raqibTimer.unref?.();
+
+export default {
+    Atheer: {
+        command: ['راقب', 'رقيب', 'raqib'],
+        description: 'رقيب ربط الأجهزة للأعضاء الجدد (12 ساعة بذاكرة محفوظة)',
+        elite: 'on',
+        group: false,
+        prv: false,
+    },
+    async execute({ sock, msg, args = [] }) {
+        latestSock = sock;
+        const chat = msg.key.remoteJid;
+        const sub = String(args[0] || '').trim().toLowerCase();
+
+        if (['تشغيل', 'تشغيل_الآن', 'on', '1'].includes(sub)) {
+            updateProtectionConfig((c) => { c.raqib ||= {}; c.raqib.enabled = true; });
+        } else if (['إيقاف', 'ايقاف', 'إيقاف_الآن', 'off', '0'].includes(sub)) {
+            updateProtectionConfig((c) => { c.raqib ||= {}; c.raqib.enabled = false; });
+        } else if (sub === 'فحص') {
+            const groups = await sock.groupFetchAllParticipating();
+            const gids = Object.keys(groups || {}).filter((id) => id.endsWith('@g.us'));
+            let totalAlerts = 0;
+            for (const id of gids) totalAlerts += await scanGroup(sock, id);
+            return sock.sendMessage(chat, {
+                text: atheerCard('فحص الرقيب.', `${kvRow('القروبات المفحوصة', gids.length)}\n${kvRow('التنبيهات المرصودة', totalAlerts)}`),
+            }, { quoted: msg });
+        }
+
+        const cfg = getProtectionConfig().raqib || {};
+        const enabled = cfg.enabled !== false;
+        const trackedGroups = Object.keys(state).filter((k) => k.startsWith('__baseline|')).length;
+
+        return sendInteractiveCard(sock, chat, {
+            title: 'رقيب الأجهزة للجدد.',
+            body:
+                `${kvRow('الـحـالـة', statusMark(enabled))}\n` +
+                `${kvRow('نـافـذة الـمـراقـبـة', `${cfg.watchHours || 12} ساعة · كل ${cfg.intervalMin || 5} د`)}\n` +
+                `${kvRow('الـقـروبـات الـمـسـجـلـة', trackedGroups || 'كل القروبات')}\n\n` +
+                noteBlock('ينبّه فقط عند دخول عضو بجهاز مرتبط أو ربط جهاز جديد بعد الدخول.'),
+            buttons: [
+                quickButton(enabled ? 'إيقاف الآن' : 'تشغيل الآن', enabled ? '.راقب ايقاف' : '.راقب تشغيل'),
+                quickButton('فحص الآن', '.راقب فحص'),
+            ],
+            fallbackHint: '`.راقب تشغيل` | `.راقب ايقاف` | `.راقب فحص`',
+            quoted: msg,
+        });
+    },
+};

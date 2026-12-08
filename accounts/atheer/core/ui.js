@@ -7,9 +7,24 @@
 //  - تراجع آمن تلقائي إلى بطاقة نصية مرقّمة عند أي خطأ.
 // ══════════════════════════════════════════════════════════════════════════════
 
-export const ATHEER_LINE   = '⎔⋅• ━ ╼╃ ⌬〔 🪶 〕⌬ ╄╾ ━ •⋅⎔';
+export const SYM_OK = '✓';
+export const SYM_NO = '✕';
+export const SYM_BULLET = '◈';
+export const SYM_ARROW = '⪼';
+export const SYM_NOTE = '*✦ مـلاحـظـة : ⤹*';
+export function kvRow(label, value) { return `*⧉┆◞${label} ⪼〔${value}〕*`; }
+export function kvList(pairs) {
+    return (pairs || []).filter(([, value]) => value !== null && value !== undefined && String(value).trim() !== '')
+        .map(([label, value]) => kvRow(label, value)).join('\n');
+}
+export function statusMark(bool, onText = 'مفعّل', offText = 'متوقف') {
+    return bool ? `✓ ${onText}` : `✕ ${offText}`;
+}
+export function noteBlock(text) { return `${SYM_NOTE}\n${text}`; }
+
+export const ATHEER_LINE   = '⎔⋅• ━ ╼╃ ⌬〔 ✦ 〕⌬ ╄╾ ━ •⋅⎔';
 export const ATHEER_HEADER = `𓄲 ╏ 𝐀.𝐓𝐇𝐄𝐄𝐑-𝑽-𝟐 :\n${ATHEER_LINE}`;
-export const ATHEER_FOOTER = `${ATHEER_LINE}\n> ⸢ 🪶╎𝐀.𝐓𝐇𝐄𝐄𝐑⏤͟͟͞͞𝑽-𝟐 ⸥`;
+export const ATHEER_FOOTER = `${ATHEER_LINE}\n> ⸢ 𝐀.𝐓𝐇𝐄𝐄𝐑 ⸥`;
 
 export const DEV_WHATSAPP_URL = 'https://wa.me/213779502739';
 export const OFFICIAL_SITE_URL = 'https://atheer-bot.vercel.app';
@@ -172,8 +187,20 @@ function normalizeButtons(buttons) {
 export async function sendInteractiveCard(sock, chatId, { title = '', body = '', buttons = [], mentions = [], fallbackHint = '', quoted = null } = {}) {
     const cleanTitle = title ? `◈ ↷ *${title}*\n\n` : '';
     const fullBody = `${ATHEER_HEADER}\n\n${cleanTitle}${body}\n\n${ATHEER_LINE}`;
-    const footerText = '⸢ 🪶╎𝐀.𝐓𝐇𝐄𝐄𝐑⏤͟͟͞͞𝑽-𝟐 ⸥';
-    const cleanButtons = normalizeButtons(buttons);
+    const footerText = '⸢ 𝐀.𝐓𝐇𝐄𝐄𝐑 ⸥';
+    let cleanButtons = normalizeButtons(buttons);
+    if (cleanButtons.length > 3) {
+        const rows = cleanButtons.map((button, index) => {
+            let params = {};
+            try { params = JSON.parse(button.buttonParamsJson || '{}'); } catch {}
+            return {
+                title: String(params.display_text || `إجراء ${index + 1}`).slice(0, 24),
+                description: String(params.url || params.copy_code || ''),
+                id: String(params.id || params.url || params.copy_code || `action_${index + 1}`),
+            };
+        });
+        cleanButtons = [selectMenuButton('اختر إجراء', [{ title: 'الإجراءات', rows }])];
+    }
     const hasMentions = Array.isArray(mentions) && mentions.length > 0;
     const sendOpts = quoted ? { quoted } : {};
 
@@ -207,7 +234,7 @@ export async function sendInteractiveCard(sock, chatId, { title = '', body = '',
 }
 
 export async function startAtheerLoader(sock, chatId, title, detail = '', quotedMsg = null, initialPercent = 28) {
-    const buildLoading = (pct, statusLine = '⏳ جـاري الـشـغـل.', subDetail = detail) => {
+    const buildLoading = (pct, statusLine = 'جـاري الـشـغـل.', subDetail = detail) => {
         const lines = [
             progressBar(pct),
             ...(subDetail ? ['', `_${subDetail}_`] : []),
@@ -229,7 +256,7 @@ export async function startAtheerLoader(sock, chatId, title, detail = '', quoted
 
     return {
         key: msgKey,
-        async update(percent, statusLine = '⏳ جـاري الـشـغـل.', subDetail = detail) {
+        async update(percent, statusLine = 'جـاري الـشـغـل.', subDetail = detail) {
             if (!msgKey) return;
             try {
                 await sock.sendMessage(chatId, {

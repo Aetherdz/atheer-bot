@@ -21,7 +21,7 @@ import {
     pacedCall,
     normalizePureId,
 } from '../../engine/waCache.js';
-import { atheerCard, quickButton, sendInteractiveCard } from '../../core/ui.js';
+import { atheerCard, quickButton, sendInteractiveCard, kvRow, statusMark, noteBlock } from '../../core/ui.js';
 
 const OWNER_NUMBER = configImport?.owner
     ? String(configImport.owner).replace(/\D/g, '')
@@ -203,7 +203,6 @@ global.messageEvHandlers.push(spamHandler);
 
 const isOn = (s) => ['تشغيل', 'تفعيل', 'on', '1'].includes(s);
 const isOff = (s) => ['ايقاف', 'إيقاف', 'اطفاء', 'off', '0'].includes(s);
-
 async function execute({ sock, msg, args }) {
     const chatId = msg.key.remoteJid;
     const sub = (args[0] || '').trim().toLowerCase();
@@ -216,7 +215,7 @@ async function execute({ sock, msg, args }) {
         return sock.sendMessage(chatId, {
             text: atheerCard(
                 'مضاد السبام والإغراق.',
-                `✅ *تم تشغيل مضاد السبام في هذا القروب.*\n✦ الحد: أكثر من \`${cfg.maxMessages || 5}\` رسائل ← قفل الشات \`${cfg.lockSec || 15}\` ثانية تلقائياً.\n✦ المشرفون والأونر مستثنون دائماً.`
+                `✓ *تم تشغيل مضاد السبام في هذا القروب.*\n✦ الحد: أكثر من \`${cfg.maxMessages || 5}\` رسائل ← قفل الشات \`${cfg.lockSec || 15}\` ثانية تلقائياً.\n✦ المشرفون والأونر مستثنون دائماً.`
             ),
         }, { quoted: msg });
     }
@@ -234,7 +233,7 @@ async function execute({ sock, msg, args }) {
             return sock.sendMessage(chatId, { text: atheerCard('ضبط حد السبام.', 'مثال: `.سبام حد 5` (من 3 إلى 20 رسالة).') }, { quoted: msg });
         }
         updateProtectionConfig((c) => { c.antiSpam.maxMessages = n; });
-        return sock.sendMessage(chatId, { text: atheerCard('ضبط حد السبام.', `✅ تم ضبط حد السبام على *أكثر من ${n} رسائل*.`) }, { quoted: msg });
+        return sock.sendMessage(chatId, { text: atheerCard('ضبط حد السبام.', `✓ تم ضبط حد السبام على *أكثر من ${n} رسائل*.`) }, { quoted: msg });
     }
 
     if (sub === 'وقت') {
@@ -243,12 +242,14 @@ async function execute({ sock, msg, args }) {
             return sock.sendMessage(chatId, { text: atheerCard('ضبط مدة القفل.', 'مثال: `.سبام وقت 15` (من 5 إلى 120 ثانية).') }, { quoted: msg });
         }
         updateProtectionConfig((c) => { c.antiSpam.lockSec = s; });
-        return sock.sendMessage(chatId, { text: atheerCard('ضبط مدة القفل.', `✅ تم ضبط مدة القفل المؤقت على *${s} ثانية*.`) }, { quoted: msg });
+        return sock.sendMessage(chatId, { text: atheerCard('ضبط مدة القفل.', `✓ تم ضبط مدة القفل المؤقت على *${s} ثانية*.`) }, { quoted: msg });
     }
 
-    const body =
-        `الحالة هنا: ${enabledHere ? 'مفعّل' : 'متوقف'}\n` +
-        `الحد: +${cfg.maxMessages || 5} رسائل · قفل ${cfg.lockSec || 15}ث`;
+    const body = [
+        kvRow('الحماية هنا', `${statusMark(enabledHere)} ${enabledHere ? 'مفعّل' : 'متوقف'}`),
+        kvRow('حد الرسائل', `${cfg.maxMessages || 5} رسائل`),
+        kvRow('مدة القفل', `${cfg.lockSec || 15} ثانية`),
+    ].join('\n') + noteBlock('المشرفون والأونر مستثنون دائمًا.');
 
     await sendInteractiveCard(sock, chatId, {
         title: 'مضاد السبام.',

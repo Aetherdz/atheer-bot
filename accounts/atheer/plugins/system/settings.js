@@ -37,6 +37,9 @@ import {
     extractMessageInput,
     sendInteractiveCard,
     atheerCard,
+    kvRow,
+    statusMark,
+    noteBlock,
 } from '../../core/ui.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -264,9 +267,12 @@ async function execute({ sock, msg }) {
         const logsOn = isConsoleLogsEnabled();
         const cd = getCommandCooldown();
 
-        const body =
-            `البوت: ${botOn ? 'يعمل' : 'متوقف'} · البريفكس: \`${curPrefix}\`\n` +
-            `اللوق: ${logsOn ? 'ظاهر' : 'مخفي'} · التقييد: ${cd.enabled ? cd.seconds + 'ث' : 'مغلق'}`;
+        const body = [
+            kvRow('البوت', statusMark(botOn, 'يعمل', 'متوقف')),
+            kvRow('البريفكس', `\`${curPrefix}\``),
+            kvRow('اللوق', statusMark(logsOn, 'ظاهر', 'مخفي')),
+            kvRow('التقييد', cd.enabled ? `${cd.seconds}ث` : 'مغلق'),
+        ].join('\n');
 
         await sendInteractiveCard(sock, chatId, {
             title: 'لوحة تحكم أثير.',
@@ -297,12 +303,12 @@ async function execute({ sock, msg }) {
     const showProtectionMenu = async () => {
         state = "PROT_MENU";
         const c = getProtectionConfig();
-        const stateOf = (v) => (v ? 'مفعّل' : 'متوقف');
+        const stateOf = (v) => statusMark(Boolean(v), 'مفعّل', 'متوقف');
         const body =
-            `السبام: ${stateOf(c.antiSpam?.enabled)} · الحالات: ${stateOf(c.antiStatus?.enabled)}\n` +
-            `جهات الاتصال: ${stateOf(c.antiContact?.enabled !== false)} · الروابط: ${stateOf(c.antiLink?.enabled !== false)}\n` +
-            `الطلبات: ${stateOf(c.joinGuard?.enabled !== false)} · البوتات: ${stateOf(c.antiBotLink?.enabled)}\n` +
-            `المراقب: ${stateOf(c.adminMonitor?.enabled !== false)} · الإشعارات: ${getNotifyGroup() ? 'قروب مربوط' : 'الأونر تلقائياً'}`;
+            `${kvRow('السبام', stateOf(c.antiSpam?.enabled))} · ${kvRow('الحالات', stateOf(c.antiStatus?.enabled))}\n` +
+            `${kvRow('جهات الاتصال', stateOf(c.antiContact?.enabled !== false))} · ${kvRow('الروابط', stateOf(c.antiLink?.enabled !== false))}\n` +
+            `${kvRow('الطلبات', stateOf(c.joinGuard?.enabled !== false))} · ${kvRow('البوتات', stateOf(c.antiBotLink?.enabled))}\n` +
+            `${kvRow('المراقب', stateOf(c.adminMonitor?.enabled !== false))} · ${kvRow('الإشعارات', getNotifyGroup() ? 'قروب مربوط' : 'الأونر تلقائياً')}`;
 
         await sendInteractiveCard(sock, chatId, {
             title: 'الحماية الشاملة.',
@@ -348,9 +354,7 @@ async function execute({ sock, msg }) {
         const sp = getProtectionConfig().antiSpam || {};
         await sendInteractiveCard(sock, chatId, {
             title: 'مضاد السبام.',
-            body:
-                `الحالة العامة: ${sp.enabled ? 'مفعّل' : 'متوقف'}\n` +
-                `الحد: +${sp.maxMessages || 5} رسائل · قفل ${sp.lockSec || 15}ث · Virtex: ${sp.antiVirtex !== false ? 'مفعّل' : 'متوقف'}`,
+            body: `${kvRow('الحالة العامة', statusMark(sp.enabled))}\n${kvRow('الحد', `+${sp.maxMessages || 5} رسائل`)}\n${kvRow('القفل', `${sp.lockSec || 15}ث`)} · ${kvRow('Virtex', statusMark(sp.antiVirtex !== false))}`,
             buttons: [
                 quickButton(sp.enabled ? 'إيقاف عام' : 'تشغيل عام', '1'),
                 quickButton(sp.antiVirtex !== false ? 'إيقاف Virtex' : 'تشغيل Virtex', '2'),
@@ -365,9 +369,7 @@ async function execute({ sock, msg }) {
         const st = getProtectionConfig().antiStatus || {};
         await sendInteractiveCard(sock, chatId, {
             title: 'حذف حالات القروب.',
-            body:
-                `الحالة العامة: ${st.enabled ? 'مفعّل' : 'متوقف'}\n` +
-                `استثناء المشرفين: ${st.exemptAdmins !== false ? 'مفعّل' : 'متوقف'}`,
+            body: `${kvRow('الحالة العامة', statusMark(st.enabled))}\n${kvRow('استثناء المشرفين', statusMark(st.exemptAdmins !== false))}`,
             buttons: [
                 quickButton(st.enabled ? 'إيقاف عام' : 'تشغيل عام', '1'),
                 quickButton('استثناء المشرفين', '2'),
@@ -380,25 +382,22 @@ async function execute({ sock, msg }) {
     const showProtJoin = async () => {
         state = "PROT_JOIN";
         const jg = getProtectionConfig().joinGuard || {};
-        const em = jg.entryMessage || {};
         await sendInteractiveCard(sock, chatId, {
             title: 'الطلبات والدخول.',
             body:
-                `قبول الآمنين: ${jg.autoApproveNoDevice ? 'مفعّل' : 'متوقف'} · رفض الرابطين: ${jg.rejectLinkedRequests ? 'مفعّل' : 'متوقف'}\n` +
-                `رسالة الدخول: ${em.enabled !== false ? 'مفعّلة' : 'متوقفة'}`,
+                `${kvRow('قبول الآمنين', statusMark(jg.autoApproveNoDevice))} · ${kvRow('رفض الرابطين', statusMark(jg.rejectLinkedRequests))}\n\n` +
+                noteBlock('الترحيب التلقائي معطل؛ ستبقى حماية القائمة السوداء ومفاتيح الدول فعالة.'),
             buttons: [
                 selectMenuButton('تعديل الخيارات', [{
                     title: 'خيارات الطلبات والدخول',
                     rows: [
                         { title: jg.autoApproveNoDevice ? 'إيقاف قبول الآمنين' : 'تفعيل قبول الآمنين', description: 'قبول من ليس لديه جهاز مرتبط', id: '2' },
                         { title: jg.rejectLinkedRequests ? 'إيقاف رفض الرابطين' : 'تفعيل رفض الرابطين', description: 'رفض رابطي الأجهزة تلقائياً', id: '3' },
-                        { title: em.enabled !== false ? 'إيقاف رسالة الدخول' : 'تفعيل رسالة الدخول', description: 'الترحيب التلقائي عند الدخول', id: '4' },
-                        { title: 'تعديل نص الترحيب', description: 'تغيير رسالة الدخول الافتراضية', id: '5' },
                     ],
                 }]),
                 quickButton('رجوع', '0'),
             ],
-            fallbackHint: '`1` الفحص | `2` آمنين | `3` رفض رابطين | `4` ترحيب | `5` تعديل النص | `0` رجوع',
+            fallbackHint: '`1` الفحص | `2` آمنين | `3` رفض رابطين | `0` رجوع',
         });
     };
 
@@ -715,25 +714,7 @@ async function execute({ sock, msg }) {
                     updateProt((c) => { c.joinGuard.rejectLinkedRequests = !cur; });
                     return showProtJoin();
                 }
-                if (input === "4") {
-                    const cur = getProtectionConfig().joinGuard?.entryMessage?.enabled !== false;
-                    updateProt((c) => { c.joinGuard.entryMessage.enabled = !cur; });
-                    return showProtJoin();
-                }
-                if (input === "5" || input === "نص") {
-                    state = "PROT_JOIN_TEXT";
-                    return sendSimple('تعديل رسالة الدخول.', '✍️ أرسل النص الجديد (يدعم `{user}` و `{group}` و `{count}`) أو `0` للرجوع:');
-                }
                 return;
-            }
-
-            if (state === "PROT_JOIN_TEXT") {
-                if (isBack(input)) return showProtJoin();
-                updateProt((c) => {
-                    c.joinGuard.entryMessage.text = input;
-                    c.joinGuard.entryMessage.enabled = true;
-                });
-                return showProtJoin();
             }
 
             if (state === "PROT_ANTIBOT") {

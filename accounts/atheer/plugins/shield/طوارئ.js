@@ -3,8 +3,8 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { getCachedGroupMetadata, pacedCall } from '../../engine/waCache.js';
-import { resolveAlertTarget } from '../../core/identity.js';
-import { sendInteractiveCard, quickButton, atheerCard, extractMessageInput } from '../../core/ui.js';
+import { sendRoutedAlert } from '../../core/notifyRouter.js';
+import { sendInteractiveCard, quickButton, atheerCard, extractMessageInput, kvRow, statusMark } from '../../core/ui.js';
 
 const Atheer = {
     command:     ['طوارئ', 'قفل', 'فتح'],
@@ -96,22 +96,17 @@ async function execute({ sock, msg, args }) {
     await sendInteractiveCard(sock, chatId, {
         title: 'تم تفعيل الطوارئ.',
         body:
-            `القفل: ${lockedOk ? 'تم' : 'فشل'}\n` +
-            `تجديد الرابط: ${revokedOk ? 'تم' : 'فشل'}`,
+            `${kvRow('القفل', statusMark(lockedOk))}\n` +
+            `${kvRow('تجديد الرابط', statusMark(revokedOk))}`,
         buttons: [quickButton('فتح القروب', '.فتح')],
         quoted: msg,
     });
 
-    const notifyJid = resolveAlertTarget(sock);
-    if (notifyJid && notifyJid !== chatId) {
-        await pacedCall('notifySend', () => sock.sendMessage(notifyJid, {
-            text: atheerCard(
-                'تفعيل الطوارئ.',
-                `القروب: ${groupName}\nالقفل: ${lockedOk ? 'تم' : 'فشل'} · الرابط: ${revokedOk ? 'تم تجديده' : 'فشل'}` +
-                (newCode ? `\nالرابط الجديد: https://chat.whatsapp.com/${newCode}` : '')
-            ),
-        }), { minGapMs: 300 }).catch(() => {});
-    }
+    await sendRoutedAlert(sock, chatId, {
+        text: atheerCard('تفعيل الطوارئ.',
+            `${kvRow('القروب', groupName)}\n${kvRow('القفل', statusMark(lockedOk))}\n${kvRow('الرابط', revokedOk ? 'تم تجديده' : 'فشل')}` +
+            (newCode ? `\n${kvRow('الرابط الجديد', `https://chat.whatsapp.com/${newCode}`)}` : '')),
+    });
 }
 
 export default { Atheer, execute };

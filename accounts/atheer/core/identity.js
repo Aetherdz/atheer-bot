@@ -125,6 +125,75 @@ export function resolveIdentity(input, metadata = null, extra = {}) {
     };
 }
 
+export async function resolveIdentityAsync(sock, groupId, input, metadata = null, extra = {}) {
+    let groupMetadata = metadata;
+    if (!groupMetadata && groupId && typeof sock?.groupMetadata === 'function') {
+        try { groupMetadata = await sock.groupMetadata(groupId); } catch {}
+    }
+    const info = resolveIdentity(input, groupMetadata, extra);
+    if (!info.pnJid && info.lidJid && sock?.signalRepository?.lidMapping?.getPNForLID) {
+        try {
+            const mapped = await sock.signalRepository.lidMapping.getPNForLID(info.lidJid);
+            const pn = typeof mapped === 'string' ? mapped : (mapped?.pn || mapped?.phoneNumber || mapped?.jid);
+            if (typeof pn === 'string' && pn.endsWith('@s.whatsapp.net')) {
+                info.pnJid = `${pureId(pn)}@s.whatsapp.net`;
+                info.mentionJid = info.pnJid;
+                info.pureId = pureId(info.pnJid);
+                info.label = info.username ? `@${pureId(info.pnJid)} (@${info.username})` : `@${pureId(info.pnJid)}`;
+            }
+        } catch {}
+    }
+    const purePn = info.pnJid ? pureId(info.pnJid) : '';
+    const pureLid = info.lidJid ? pureId(info.lidJid) : '';
+    info.aliases = [purePn, pureLid ? `l${pureLid}` : ''].filter(Boolean);
+    info.digits = [purePn, pureLid].filter(Boolean);
+    return info;
+}
+
+export async function getLinkedDevicesBatch(sock, jids, {
+    chunkSize = 35, delayMs = 600, maxDelayMs = 4000, onProgress,
+} = {}) {
+    const unique = [...new Map((jids || []).filter(Boolean).map((jid) => [pureId(jid), jid])).values()];
+    const map = new Map();
+    let failed = 0;
+    let delay = Math.max(0, delayMs);
+    for (let i = 0; i < unique.length; i += Math.max(1, chunkSize)) {
+        const chunk = unique.slice(i, i + Math.max(1, chunkSize));
+        let ok = false;
+        for (let attempt = 0; attempt < 2 && !ok; attempt++) {
+            try {
+                const result = await sock.getUSyncDevices(chunk, false, false);
+                for (const j of chunk) {
+                    const d = pureId(j);
+                    if (d && !map.has(d)) map.set(d, new Set());
+                }
+                for (const item of result || []) {
+                    const digits = pureId(item?.jid || item?.id || item?.user);
+                    if (!digits) continue;
+                    const devices = map.get(digits) || new Set();
+                    const device = Number(item?.device ?? item?.deviceId ?? 0);
+                    // نعدّ فقط الأجهزة المرتبطة الإضافية (device > 0)، وليس الهاتف الرئيسي (0)
+                    if (Number.isFinite(device) && device > 0) devices.add(device);
+                    map.set(digits, devices);
+                }
+                delay = Math.max(0, delayMs);
+                ok = true;
+            } catch (error) {
+                const isRl = /rate|429|too many|limit/i.test(String(error?.message || error));
+                if (isRl) delay = Math.min(maxDelayMs, Math.max(delay * 2, delayMs));
+                if (attempt === 0 && isRl) {
+                    await new Promise((resolve) => setTimeout(resolve, delay));
+                } else {
+                    failed++;
+                }
+            }
+        }
+        onProgress?.(Math.min(100, Math.round(((i + chunk.length) / Math.max(unique.length, 1)) * 100)), i + chunk.length, unique.length);
+        if (i + chunk.length < unique.length && delay) await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+    return { map, failed };
+}
+
 /**
  * التحقق هل الهوية تخص البوت نفسه (بالرقم أو بالـ LID)
  */
@@ -164,6 +233,8 @@ export default {
     pureId,
     normalizeUsername,
     resolveIdentity,
+    resolveIdentityAsync,
+    getLinkedDevicesBatch,
     isBotIdentity,
     resolveAlertTarget,
 };

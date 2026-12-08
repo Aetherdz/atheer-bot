@@ -13,6 +13,8 @@ import {
     quickButton,
     extractMessageInput,
     waitForUserReply,
+    kvRow,
+    noteBlock,
 } from '../../core/ui.js';
 import { addElite, rmElite, getEliteList, eliteReset } from '../../engine/elite-pro.js';
 
@@ -91,9 +93,9 @@ async function showPanel(sock, chatId, msg) {
     return sendInteractiveCard(sock, chatId, {
         title: 'إدارة النخبة.',
         body:
-            `الأعضاء الحاليون: ${list.count}\n` +
+            `${kvRow('الأعضاء الحاليون', list.count)}\n` +
             (sample ? `${sample}${list.count > 5 ? `\n• +${list.count - 5} آخرين` : ''}\n` : '') +
-            `\nالإضافة: \`${p}نخبة اضف\` بالرد أو بالمنشن أو بالرقم\n` +
+            `\n${noteBlock(`الإضافة: \`${p}نخبة اضف\` بالرد أو بالمنشن أو بالرقم`)}\n` +
             `الإزالة: \`${p}نخبة ازل\` بنفس الطريقة`,
         buttons: [
             quickButton('إضافة', `${p}نخبة اضف`),

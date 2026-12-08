@@ -139,6 +139,29 @@ let reconnectTimer = null;
 let reconnectAttempt = 0;
 let isStarting = false;
 
+async function promptSessionRecovery(reasonLabel, sock, printFn = console.log) {
+    process.send?.('pairing');
+    printFn(`\n╭────────────────────────────────╮\n│ Session recovery: ${reasonLabel}\n│ [2] Wipe session & restart\n│ [1] Retry without wiping\n╰────────────────────────────────╯`);
+    if (!process.stdin || process.stdin.destroyed || process.stdin.readableEnded) return false;
+    return new Promise((resolve) => {
+        let done = false;
+        const finish = async (answer) => {
+            if (done) return; done = true;
+            process.stdin.off('data', onData);
+            if (String(answer).trim() !== '2') { resolve(String(answer).trim() === '1'); return; }
+            try { sock?.end?.(undefined); } catch {}
+            await fs.remove(sessionDir).catch(() => {});
+            const alternate = process.env.CONNECTION_FOLDER;
+            if (alternate && path.resolve(alternate) !== path.resolve(sessionDir)) await fs.remove(alternate).catch(() => {});
+            process.send?.('reset');
+            process.exit(0);
+        };
+        const onData = (chunk) => finish(String(chunk).split(/\r?\n/)[0]);
+        process.stdin.on('data', onData);
+        process.stdin.resume();
+    });
+}
+
 async function importFirstAvailable(dirs, fileName) {
     for (const dir of dirs) {
         const filePath = path.join(dir, fileName);
@@ -305,6 +328,11 @@ export async function startBot() {
     if (themeData.asciiArt) rawPrint(themeData.asciiArt);
 
     await fs.ensureDir(sessionDir);
+    const credsPath = path.join(sessionDir, 'creds.json');
+    if (fs.existsSync(credsPath)) {
+        try { JSON.parse(await fs.readFile(credsPath, 'utf8')); }
+        catch { await promptSessionRecovery('Corrupt creds.json', null, rawPrint); }
+    }
     const authResult = (cachedAuthMod && typeof cachedAuthMod.useCachedAuthState === 'function')
         ? await cachedAuthMod.useCachedAuthState(sessionDir)
         : await useMultiFileAuthState(sessionDir);
@@ -645,55 +673,16 @@ export async function startBot() {
 
       if (connection === 'close') {
         const statusCode = lastDisconnect?.error?.output?.statusCode;
-        const isLoggedOut = statusCode === DisconnectReason.loggedOut;
-        const isBanned = statusCode === DisconnectReason.forbidden;
-
         // Stop the monitor and run every registered cleanup immediately.
         runCleanup();
         try { sock.ev?.removeAllListeners?.(); } catch (err) {}
         if (currentSock === sock) currentSock = null;
 
-        if (statusCode === 440) {
-            console.log(chalk.magenta.bold('\n╭──────────────────────────────────────────────────────╮'));
-            console.log(chalk.magenta.bold('│  SECURITY ALERT (440) — Session Conflict Detected    │'));
-            console.log(chalk.magenta('│  Another session tried to access this connection.    │'));
-            console.log(chalk.magenta('│  Revoke linked sessions if this was not you.         │'));
-            console.log(chalk.magenta.bold('╰──────────────────────────────────────────────────────╯\n'));
+        const recoveryCodes = new Set([401, 403, 405, 411, 440, 500, DisconnectReason.loggedOut, DisconnectReason.forbidden]);
+        if (recoveryCodes.has(statusCode) || (reconnectAttempt >= 2 && state?.creds?.registered)) {
+            await promptSessionRecovery(`Connection recovery (${statusCode ?? 'reconnect'})`, sock, console.log);
+            scheduleReconnect(statusCode);
             return;
-        }
-
-        
-        if (isBanned) {
-          console.log(chalk.red.bold('\n[BANNED] Account banned. Send "3" to reset.\n'));
-          const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-          rl.question('', async (answer) => {
-            if (answer.trim() === '3') {
-              rl.close();
-              sock.end(undefined);
-              await delay(1000);
-              await fs.remove(sessionDir);
-              process.send?.('reset');
-              process.exit();
-            } else { process.exit(0); }
-          });
-          return; 
-        }
-
-
-        if (isLoggedOut) {
-          console.log(chalk.red.bold('\n[LOGOUT] Device logged out. Send "2" to reset.\n'));
-          const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-          rl.question('', async (answer) => {
-            if (answer.trim() === '2') {
-              rl.close();
-              sock.end(undefined);
-              await delay(1000);
-              await fs.remove(sessionDir);
-              process.send?.('reset');
-              process.exit();
-            } else { process.exit(0); }
-          });
-          return;
         }
 
         if (statusCode === 408) {
