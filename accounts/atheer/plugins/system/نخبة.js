@@ -15,6 +15,7 @@ import {
     quickButton,
     extractMessageInput,
     waitForUserReply,
+    atheerCard,
     kvRow,
     noteBlock,
 } from '../../core/ui.js';
@@ -172,13 +173,11 @@ async function applyEliteChange(sock, chatId, replyMsg, isAdd, rawTargets) {
         ...(failLines.length ? ['', kvRow('لـم يـتـم', failLines.length), ...failLines] : []),
     ].join('\n');
 
-    return sendInteractiveCard(sock, chatId, {
-        title: isAdd ? 'نتيجة الإضافة.' : 'نتيجة الإزالة.',
-        body,
-        buttons: [quickButton('القائمة', `${p}نخبة قائمة`), quickButton('رجوع', `${p}نخبة`)],
+    // إرسال كرسالة نصية عادية (extendedTextMessage) حتى يفعّل واتساب المنشن الحي باللون الأزرق دائماً
+    return sock.sendMessage(chatId, {
+        text: atheerCard(isAdd ? 'نتيجة الإضافة.' : 'نتيجة الإزالة.', body),
         mentions: [...new Set(mentions)],
-        quoted: replyMsg,
-    });
+    }, { quoted: replyMsg });
 }
 
 async function execute({ sock, msg, args }) {
@@ -215,16 +214,11 @@ async function execute({ sock, msg, args }) {
         const extra = list.count > resolved.length ? `\n◈ +${list.count - resolved.length} آخرين` : '';
         const mentions = [...new Set(resolved.map((i) => i.mentionJid).filter(Boolean))];
 
-        return sendInteractiveCard(sock, chatId, {
-            title: `قائمة النخبة (${list.count}).`,
-            body: `${lines}${extra}`,
-            buttons: [
-                quickButton('إضافة', `${p}نخبة اضف`),
-                quickButton('إزالة', `${p}نخبة ازل`),
-            ],
+        // إرسال القائمة كـ extendedTextMessage لتفعيل المنشن الحي لكل عضو (رقم أو يوزر)
+        return sock.sendMessage(chatId, {
+            text: atheerCard(`قائمة النخبة (${list.count}).`, `${lines}${extra}`),
             mentions,
-            quoted: msg,
-        });
+        }, { quoted: msg });
     }
 
     if (isReset) {

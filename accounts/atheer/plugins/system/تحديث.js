@@ -24,6 +24,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '../../../../');
 
+const RELEASE_WEB_LATEST = 'https://github.com/Aetherdz/atheer-bot/releases/latest';
+const RAW_PACKAGE_URL = 'https://raw.githubusercontent.com/Aetherdz/atheer-bot/main/package.json';
 const RELEASE_API = 'https://api.github.com/repos/Aetherdz/atheer-bot/releases/latest';
 
 // المسارات المحمية التي لا تُستبدل أبداً أثناء التحديث عبر ZIP
@@ -56,12 +58,52 @@ function getLocalVersion() {
 }
 
 async function fetchLatestRelease() {
+    // 1) الطريقة الأساسية: إعادة توجيه صفحة GitHub Releases (بلا حد 60/ساعة ولا خطأ 403 على السيرفرات المشتركة!)
+    try {
+        const res = await axios.get(RELEASE_WEB_LATEST, {
+            timeout: 12_000,
+            maxRedirects: 5,
+            headers: { 'User-Agent': 'Mozilla/5.0 Atheer-Bot' },
+            validateStatus: (s) => s >= 200 && s < 400,
+        });
+        const finalUrl = String(res?.request?.res?.responseUrl || '');
+        const match = finalUrl.match(/\/releases\/tag\/(v?[\d.]+(?:-[\w.]+)?)/i);
+        if (match) {
+            const rawTag = match[1];
+            const tag = rawTag.startsWith('v') ? rawTag : `v${rawTag}`;
+            const ver = tag.replace(/^v/i, '');
+            return {
+                tag,
+                ver,
+                zipUrl: `https://github.com/Aetherdz/atheer-bot/releases/download/${tag}/atheer-bot-${tag}.zip`,
+            };
+        }
+    } catch {}
+
+    // 2) بديل ثانٍ بلا حد API: قراءة package.json الخام مباشرة من GitHub main
+    try {
+        const res = await axios.get(RAW_PACKAGE_URL, {
+            timeout: 10_000,
+            headers: { 'User-Agent': 'Mozilla/5.0 Atheer-Bot' },
+        });
+        const ver = String(res?.data?.version || '').replace(/^v/i, '').trim();
+        if (ver) {
+            const tag = `v${ver}`;
+            return {
+                tag,
+                ver,
+                zipUrl: `https://github.com/Aetherdz/atheer-bot/releases/download/${tag}/atheer-bot-${tag}.zip`,
+            };
+        }
+    } catch {}
+
+    // 3) آخر بديل: GitHub API الرسمي
     const res = await axios.get(RELEASE_API, {
         timeout: 12_000,
         headers: { 'User-Agent': 'Atheer-Bot' },
     });
     const tag = String(res.data?.tag_name || '').trim();
-    const ver = tag.replace(/^v/, '');
+    const ver = tag.replace(/^v/i, '');
     const assets = Array.isArray(res.data?.assets) ? res.data.assets : [];
     const srcAsset = assets.find((a) => /^atheer-bot-v[\d.]+\.zip$/i.test(a.name || ''));
     return {

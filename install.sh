@@ -2,7 +2,7 @@
 set -e
 
 REPO_URL="https://github.com/Aetherdz/atheer-bot.git"
-READY_ZIP_FALLBACK="https://github.com/Aetherdz/atheer-bot/releases/download/v2.4.4/atheer-bot-v2.4.4-ready.zip"
+READY_ZIP_FALLBACK="https://github.com/Aetherdz/atheer-bot/releases/download/v2.4.5/atheer-bot-v2.4.5-ready.zip"
 READY_ZIP_URL="$READY_ZIP_FALLBACK"
 TARGET_DIR="atheer-bot"
 
@@ -19,13 +19,14 @@ RED="\033[38;2;248;113;113m"
 DIM="\033[38;2;100;116;139m"
 TXT="\033[38;2;226;232;240m"
 
-# Prefer the latest release asset; retain a version-pinned fallback for API/network outages.
+# Resolve latest release tag via web redirect (zero api.github.com 403 rate limit on shared VPS IPs).
 if command -v curl >/dev/null 2>&1; then
-  LATEST_READY_URL=$(curl -fsSL --max-time 8 \
-    "https://api.github.com/repos/Aetherdz/atheer-bot/releases/latest" 2>/dev/null \
-    | grep -oE '"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]*-ready\.zip"' \
-    | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
-  [ -n "$LATEST_READY_URL" ] && READY_ZIP_URL="$LATEST_READY_URL"
+  LATEST_TAG=$(curl -fsSLI -o /dev/null --max-time 8 -w '%{url_effective}' \
+    "https://github.com/Aetherdz/atheer-bot/releases/latest" 2>/dev/null \
+    | sed -nE 's|.*/releases/tag/(v[0-9.]+).*|\1|p')
+  if [ -n "$LATEST_TAG" ]; then
+    READY_ZIP_URL="https://github.com/Aetherdz/atheer-bot/releases/download/${LATEST_TAG}/atheer-bot-${LATEST_TAG}-ready.zip"
+  fi
 fi
 
 # Auto-detect terminal width (Termux portrait ~38-45 cols vs Linux >= 60 cols)

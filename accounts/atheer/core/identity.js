@@ -131,17 +131,34 @@ export async function resolveIdentityAsync(sock, groupId, input, metadata = null
         try { groupMetadata = await sock.groupMetadata(groupId); } catch {}
     }
     const info = resolveIdentity(input, groupMetadata, extra);
-    if (!info.pnJid && info.lidJid && sock?.signalRepository?.lidMapping?.getPNForLID) {
-        try {
-            const mapped = await sock.signalRepository.lidMapping.getPNForLID(info.lidJid);
-            const pn = typeof mapped === 'string' ? mapped : (mapped?.pn || mapped?.phoneNumber || mapped?.jid);
-            if (typeof pn === 'string' && pn.endsWith('@s.whatsapp.net')) {
-                info.pnJid = `${pureId(pn)}@s.whatsapp.net`;
+    if (!info.pnJid && info.lidJid) {
+        let resolvedPn = '';
+        if (sock?.signalRepository?.lidMapping?.getPNForLID) {
+            try {
+                const mapped = await sock.signalRepository.lidMapping.getPNForLID(info.lidJid);
+                const pn = typeof mapped === 'string' ? mapped : (mapped?.pn || mapped?.phoneNumber || mapped?.jid);
+                if (typeof pn === 'string' && pn.trim()) resolvedPn = pn.trim();
+            } catch {}
+        }
+        if (!resolvedPn && sock?.authState?.keys?.get) {
+            try {
+                const revKey = `${pureId(info.lidJid)}_reverse`;
+                const data = await sock.authState.keys.get('lid-mapping', [revKey]);
+                const val = data?.[revKey];
+                if (typeof val === 'string' && val.trim()) {
+                    resolvedPn = val.includes('@') ? val.trim() : `${pureId(val)}@s.whatsapp.net`;
+                }
+            } catch {}
+        }
+        if (resolvedPn && (resolvedPn.endsWith('@s.whatsapp.net') || /^\d{6,}$/.test(pureId(resolvedPn)))) {
+            const digits = pureId(resolvedPn);
+            if (digits) {
+                info.pnJid = `${digits}@s.whatsapp.net`;
                 info.mentionJid = info.pnJid;
-                info.pureId = pureId(info.pnJid);
-                info.label = info.username ? `@${pureId(info.pnJid)} (@${info.username})` : `@${pureId(info.pnJid)}`;
+                info.pureId = digits;
+                info.label = info.username ? `@${digits} (@${info.username})` : `@${digits}`;
             }
-        } catch {}
+        }
     }
     const purePn = info.pnJid ? pureId(info.pnJid) : '';
     const pureLid = info.lidJid ? pureId(info.lidJid) : '';

@@ -12,7 +12,7 @@ export const SYM_NO = '✕';
 export const SYM_BULLET = '◈';
 export const SYM_ARROW = '⪼';
 export const SYM_NOTE = '*✦ مـلاحـظـة : ⤹*';
-export function kvRow(label, value) { return `*⧉┆◞${label} ⪼〔${value}〕*`; }
+export function kvRow(label, value) { return `*⧉┆◞${label} ⪼〔 ${value} 〕*`; }
 export function kvList(pairs) {
     return (pairs || []).filter(([, value]) => value !== null && value !== undefined && String(value).trim() !== '')
         .map(([label, value]) => kvRow(label, value)).join('\n');
