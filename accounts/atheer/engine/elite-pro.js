@@ -344,23 +344,34 @@ function getElites() {
 }
 
 /**
- * Snapshot of the elite list for display.
- * Returns phone JIDs when known, with lids kept as fallback.
+ * Snapshot of the elite list for display & mentions.
+ * Combines mapped phone JIDs and unmapped @lid accounts without duplicates.
  */
 function getEliteList() {
   ensureLoaded();
-  const jids = [...cache.jids];
-  const lids = [...cache.lids];
-  // Prefer the human-readable phone JID for each mapped lid.
-  const mapped = new Set(jids);
-  for (const lid of lids) {
-    const jid = cache.twice[lid];
-    if (typeof jid === "string" && jid.endsWith("@s.whatsapp.net")) mapped.add(jid);
+  const entries = [];
+  const seenLids = new Set();
+
+  for (const jid of cache.jids) {
+    entries.push(jid);
+    const mappedLid = cache.twice[jid];
+    if (mappedLid) seenLids.add(mappedLid);
   }
+  for (const lid of cache.lids) {
+    if (seenLids.has(lid)) continue;
+    const mappedJid = cache.twice[lid];
+    if (typeof mappedJid === "string" && mappedJid.endsWith("@s.whatsapp.net")) {
+      if (!entries.includes(mappedJid)) entries.push(mappedJid);
+    } else {
+      entries.push(lid);
+    }
+  }
+
   return {
-    jids: [...mapped],
-    lids,
-    count: lids.length,
+    entries,
+    jids: entries.filter((e) => e.endsWith("@s.whatsapp.net")),
+    lids: [...cache.lids],
+    count: entries.length,
   };
 }
 
@@ -421,7 +432,18 @@ function clearCache() {
   onWaInFlight.clear();
 }
 
-const elitePro = { addElite, rmElite, isElite, getElites, getEliteList, eliteReset, clearCache };
+function linkEliteAlias(pnJid, lidJid) {
+  ensureLoaded();
+  if (!pnJid?.endsWith("@s.whatsapp.net") || !lidJid?.endsWith("@lid")) return false;
+  cache.jids.add(pnJid);
+  cache.lids.add(lidJid);
+  cache.twice[pnJid] = lidJid;
+  cache.twice[lidJid] = pnJid;
+  persist();
+  return true;
+}
 
-export { addElite, rmElite, isElite, getElites, getEliteList, eliteReset, clearCache };
+const elitePro = { addElite, rmElite, isElite, getElites, getEliteList, linkEliteAlias, eliteReset, clearCache };
+
+export { addElite, rmElite, isElite, getElites, getEliteList, linkEliteAlias, eliteReset, clearCache };
 export default elitePro;

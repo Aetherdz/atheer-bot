@@ -1,13 +1,15 @@
 // ══════════════════════════════════════════════════════════════════════════════
-//  نخبة.js — إدارة قائمة النخبة (Atheer v2.2)
+//  نخبة.js — إدارة قائمة النخبة مع دعم المنشن للأرقام واليوزرات (Atheer v2.4)
 //  - .نخبة            عرض لوحة الإدارة والأزرار
-//  - .نخبة اضف 213...  أو بالرد / بالمنشن  → إضافة عضو
+//  - .نخبة اضف 213...  أو بالرد / بالمنشن  → إضافة عضو (رقم أو يوزر @lid)
 //  - .نخبة ازل ...     أو بالرد / بالمنشن  → إزالة عضو
-//  - .نخبة قائمة       عرض الأعضاء الحاليين
+//  - .نخبة قائمة       عرض الأعضاء مع منشن حقيقي
 //  - .نخبة مسح تاكيد   تفريغ القائمة (يبقي البوت نفسه)
 // ══════════════════════════════════════════════════════════════════════════════
 
 import config from '../../core/config.js';
+import { getCachedGroupMetadata } from '../../engine/waCache.js';
+import { resolveIdentityAsync } from '../../core/identity.js';
 import {
     sendInteractiveCard,
     quickButton,
@@ -16,7 +18,7 @@ import {
     kvRow,
     noteBlock,
 } from '../../core/ui.js';
-import { addElite, rmElite, getEliteList, eliteReset } from '../../engine/elite-pro.js';
+import { addElite, rmElite, getEliteList, linkEliteAlias, eliteReset } from '../../engine/elite-pro.js';
 
 const Atheer = {
     command: ['نخبة', 'النخبة', 'نخبه', 'elite'],
@@ -64,7 +66,10 @@ function digitsOnly(value) {
     return String(value || '').replace(/\D/g, '');
 }
 
-/** جمع الأهداف من: الرد + المنشن + الأرقام المكتوبة */
+/**
+ * جمع الأهداف من: الرد + المنشن + الأرقام المكتوبة يدوياً.
+ * يتجاهل الرموز التي تبدأ بـ @ في النص حتى لا يحوّل أرقام الـ @lid إلى أرقام هاتف وهمية!
+ */
 function collectTargets(msg, args) {
     const ctx = getContext(msg?.message);
     const out = [];
@@ -73,64 +78,106 @@ function collectTargets(msg, args) {
     if (Array.isArray(ctx?.mentionedJid)) {
         for (const jid of ctx.mentionedJid) if (jid) out.push(String(jid));
     }
+
     for (const token of args.slice(1)) {
-        const d = digitsOnly(token);
+        const raw = String(token || '').trim();
+        if (!raw || raw.startsWith('@')) continue; // المنشن يُؤخذ من mentionedJid فقط
+        const d = digitsOnly(raw);
         if (d.length >= 6) out.push(`${d}@s.whatsapp.net`);
     }
 
     return [...new Set(out.filter(Boolean))];
 }
 
-function prettyId(id) {
-    return String(id).replace(/@s\.whatsapp\.net$/, '').replace(/@lid$/, '');
+async function resolveDisplayList(sock, chatId, entries) {
+    let metadata = null;
+    if (chatId.endsWith('@g.us')) {
+        try { metadata = await getCachedGroupMetadata(sock, chatId); } catch {}
+    }
+    return Promise.all(entries.map((entry) => resolveIdentityAsync(sock, chatId, entry, metadata)));
 }
 
 async function showPanel(sock, chatId, msg) {
     const p = config.prefix || '.';
     const list = getEliteList();
-    const sample = list.jids.slice(0, 5).map((j) => `• ${prettyId(j)}`).join('\n');
+    const resolved = await resolveDisplayList(sock, chatId, list.entries.slice(0, 5));
+    const sample = resolved.map((info) => `◈ ${info.label}`).join('\n');
+    const mentions = [...new Set(resolved.map((i) => i.mentionJid).filter(Boolean))];
 
     return sendInteractiveCard(sock, chatId, {
         title: 'إدارة النخبة.',
         body:
-            `${kvRow('الأعضاء الحاليون', list.count)}\n` +
-            (sample ? `${sample}${list.count > 5 ? `\n• +${list.count - 5} آخرين` : ''}\n` : '') +
-            `\n${noteBlock(`الإضافة: \`${p}نخبة اضف\` بالرد أو بالمنشن أو بالرقم`)}\n` +
-            `الإزالة: \`${p}نخبة ازل\` بنفس الطريقة`,
+            `${kvRow('الأعـضـاء الـحـالـيـون', list.count)}\n` +
+            (sample ? `${sample}${list.count > 5 ? `\n◈ +${list.count - 5} آخرين` : ''}\n` : '') +
+            `\n${noteBlock(`الإضافة: \`${p}نخبة اضف\` بالرد أو المنشن أو الرقم`)}`,
         buttons: [
             quickButton('إضافة', `${p}نخبة اضف`),
             quickButton('إزالة', `${p}نخبة ازل`),
             quickButton('القائمة', `${p}نخبة قائمة`),
         ],
-        fallbackHint: `\`${p}نخبة اضف 213xxxxxxxxx\` أو بالرد على العضو.`,
+        mentions,
+        fallbackHint: `\`${p}نخبة اضف 213xxxxxxxxx\` أو بالرد/المنشن.`,
         quoted: msg,
     });
 }
 
-async function applyEliteChange(sock, chatId, replyMsg, isAdd, targets) {
+async function applyEliteChange(sock, chatId, replyMsg, isAdd, rawTargets) {
     const p = config.prefix || '.';
-    const result = isAdd
-        ? await addElite({ sock, ids: targets })
-        : await rmElite({ sock, ids: targets });
+    let metadata = null;
+    if (chatId.endsWith('@g.us')) {
+        try { metadata = await getCachedGroupMetadata(sock, chatId); } catch {}
+    }
 
-    const okLines = (result.success || []).map((r) => `• ${prettyId(r.id)}`);
-    const failLines = (result.fail || []).map((r) => {
-        const reason = r.error === 'exist_already' ? 'موجود مسبقاً'
-            : r.error === 'not_exist' ? 'غير موجود'
-            : (r.error || 'فشل');
-        return `• ${prettyId(r.id)} — ${reason}`;
-    });
+    // حل كل هدف عبر الهوية الموحدة (رقم حقيقي + @lid + يوزر) قبل الإضافة أو الإزالة
+    const resolvedTargets = await Promise.all(
+        rawTargets.map((t) => resolveIdentityAsync(sock, chatId, t, metadata))
+    );
+
+    const okLines = [];
+    const failLines = [];
+    const mentions = [];
+
+    for (const info of resolvedTargets) {
+        const primaryId = info.pnJid || info.lidJid;
+        if (!primaryId) continue;
+
+        const idsToProcess = isAdd
+            ? [primaryId]
+            : [...new Set([info.pnJid, info.lidJid].filter(Boolean))];
+
+        const res = isAdd
+            ? await addElite({ sock, ids: idsToProcess })
+            : await rmElite({ sock, ids: idsToProcess });
+
+        // لو أُضيف بالـ pnJid وكان له lidJid معروف من القروب نربط الزوجين بدون أي تكرار في العدّ
+        if (isAdd && info.pnJid && info.lidJid) {
+            linkEliteAlias(info.pnJid, info.lidJid);
+        }
+
+        if (info.mentionJid) mentions.push(info.mentionJid);
+
+        if ((res.success || []).length > 0) {
+            okLines.push(`✓ ${info.label}`);
+        } else {
+            const firstErr = res.fail?.[0]?.error;
+            const reason = firstErr === 'exist_already' ? 'موجود مسبقاً'
+                : firstErr === 'not_exist' ? 'غير موجود'
+                : (firstErr || 'فشل');
+            failLines.push(`✕ ${info.label} ⪼〔${reason}〕`);
+        }
+    }
 
     const body = [
-        isAdd ? `تمت الإضافة: ${okLines.length}` : `تمت الإزالة: ${okLines.length}`,
+        kvRow(isAdd ? 'تـمـت الإضـافـة' : 'تـمـت الإزالـة', okLines.length),
         ...okLines,
-        ...(failLines.length ? ['', `لم يتم (${failLines.length}):`, ...failLines] : []),
+        ...(failLines.length ? ['', kvRow('لـم يـتـم', failLines.length), ...failLines] : []),
     ].join('\n');
 
     return sendInteractiveCard(sock, chatId, {
         title: isAdd ? 'نتيجة الإضافة.' : 'نتيجة الإزالة.',
         body,
         buttons: [quickButton('القائمة', `${p}نخبة قائمة`), quickButton('رجوع', `${p}نخبة`)],
+        mentions: [...new Set(mentions)],
         quoted: replyMsg,
     });
 }
@@ -139,7 +186,6 @@ async function execute({ sock, msg, args }) {
     const chatId = msg.key.remoteJid;
     const p = config.prefix || '.';
 
-    // استخراج الأمر الفرعي (يدعم الأزرار عبر extractMessageInput)
     let sub = (args[0] || '').trim().toLowerCase();
     if (!sub) {
         const raw = extractMessageInput(msg);
@@ -165,15 +211,19 @@ async function execute({ sock, msg, args }) {
                 quoted: msg,
             });
         }
-        const lines = list.jids.map((j, i) => `${i + 1}. ${prettyId(j)}`).join('\n');
-        const body = `${lines}${list.count > list.jids.length ? `\n(+${list.count - list.jids.length} بدون رقم معروف)` : ''}`;
+        const resolved = await resolveDisplayList(sock, chatId, list.entries.slice(0, 30));
+        const lines = resolved.map((info, i) => `${i + 1}. ${info.label}`).join('\n');
+        const extra = list.count > resolved.length ? `\n◈ +${list.count - resolved.length} آخرين` : '';
+        const mentions = [...new Set(resolved.map((i) => i.mentionJid).filter(Boolean))];
+
         return sendInteractiveCard(sock, chatId, {
             title: `قائمة النخبة (${list.count}).`,
-            body,
+            body: `${lines}${extra}`,
             buttons: [
                 quickButton('إضافة', `${p}نخبة اضف`),
                 quickButton('إزالة', `${p}نخبة ازل`),
             ],
+            mentions,
             quoted: msg,
         });
     }
@@ -183,7 +233,7 @@ async function execute({ sock, msg, args }) {
         if (!['تاكيد', 'تأكيد', 'نعم', 'yes'].includes(confirm)) {
             return sendInteractiveCard(sock, chatId, {
                 title: 'تفريغ قائمة النخبة.',
-                body: `سيتم حذف كل الأعضاء (يبقي البوت نفسه).\nللتأكيد أرسل: \`${p}نخبة مسح تاكيد\``,
+                body: `${noteBlock(`سيتم حذف كل الأعضاء مع الإبقاء على البوت.\nللتأكيد أرسل: \`${p}نخبة مسح تاكيد\``)}`,
                 buttons: [quickButton('إلغاء', `${p}نخبة`)],
                 quoted: msg,
             });
@@ -191,18 +241,17 @@ async function execute({ sock, msg, args }) {
         await eliteReset({ sock });
         return sendInteractiveCard(sock, chatId, {
             title: 'تم التفريغ.',
-            body: 'أُفرغت قائمة النخبة مع الإبقاء على البوت.',
+            body: '✓ أُفرغت قائمة النخبة مع الإبقاء على البوت.',
             buttons: [quickButton('رجوع', `${p}نخبة`)],
             quoted: msg,
         });
     }
 
-    // إضافة أو إزالة
     const targets = collectTargets(msg, args);
     if (!targets.length) {
         await sendInteractiveCard(sock, chatId, {
             title: isAdd ? 'إضافة عضو للنخبة.' : 'إزالة عضو من النخبة.',
-            body: 'أرسل الرقم الآن، أو رُد على العضو، أو أشر إليه بمنشن (خلال 30 ثانية).',
+            body: noteBlock('أرسل الرقم الآن، أو رُد على العضو، أو أشر إليه بمنشن (خلال 30 ثانية).'),
             buttons: [quickButton('إلغاء', 'إلغاء')],
             fallbackHint: `مثال: \`${p}نخبة ${isAdd ? 'اضف' : 'ازل'} 213xxxxxxxxx\``,
             quoted: msg,
