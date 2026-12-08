@@ -1,17 +1,13 @@
 // ══════════════════════════════════════════════════════════════════════════════
-//  لوق.js — التحكم الفوري بإخفاء وإظهار لوق التيرمنال بأزرار حديثة (Atheer v2.1)
+//  لوق.js — إخفاء وإظهار لوق التيرمنال (Atheer v2.4)
 // ══════════════════════════════════════════════════════════════════════════════
 
-import {
-    isConsoleLogsEnabled,
-    setConsoleLogs,
-    clearTerminal,
-} from '../../core/logControl.js';
-import { sendInteractiveCard, quickButton } from '../../core/ui.js';
+import { isConsoleLogsEnabled, setConsoleLogs, clearTerminal } from '../../core/logControl.js';
+import { sendInteractiveCard, quickButton, kvRow, statusMark } from '../../core/ui.js';
 
 const Atheer = {
     command:     ['لوق', 'لوقز', 'سجل', 'logs', 'log'],
-    description: 'إخفاء أو إظهار سجلات (Log) التيرمنال فورياً بدون إعادة تشغيل',
+    description: 'لوق التيرمنال',
     elite:       'on',
     group:       false,
     prv:         false,
@@ -27,33 +23,28 @@ async function execute({ sock, msg, args }) {
 
     if (sub === 'مسح' || sub === 'تنظيف' || sub === 'clear') {
         clearTerminal();
+        const on = isConsoleLogsEnabled();
         return sendInteractiveCard(sock, chatId, {
-            title: 'تنظيف التيرمنال.',
-            body: '✅ تم مسح شاشة التيرمنال بنجاح.',
-            buttons: [
-                quickButton(isConsoleLogsEnabled() ? '🔕 إخفاء اللوق' : '📜 إظهار اللوق', isConsoleLogsEnabled() ? '.لوق اخفاء' : '.لوق اظهار'),
-            ],
+            title: 'لوق التيرمنال.',
+            body: kvRow('الـشـاشـة', '✓ تم المسح'),
+            buttons: [quickButton(on ? 'إخفاء الآن' : 'إظهار الآن', on ? '.لوق اخفاء' : '.لوق اظهار')],
             quoted: msg,
         });
     }
 
     let nextState = isConsoleLogsEnabled();
-    if (ON_WORDS.includes(sub)) {
-        nextState = setConsoleLogs(true);
-    } else if (OFF_WORDS.includes(sub)) {
-        nextState = setConsoleLogs(false);
-    } else if (sub === 'تبديل') {
-        nextState = setConsoleLogs(!nextState);
-    }
+    if (ON_WORDS.includes(sub)) nextState = setConsoleLogs(true);
+    else if (OFF_WORDS.includes(sub)) nextState = setConsoleLogs(false);
+    else if (sub === 'تبديل') nextState = setConsoleLogs(!nextState);
 
     await sendInteractiveCard(sock, chatId, {
         title: 'لوق التيرمنال.',
-        body: `✦ الحالة الآن  ┊  ${nextState ? '✅ ظاهر (Live Logs)' : '🔕 مخفي (وضع صامت نظيف)'}`,
+        body: kvRow('الـحـالـة', statusMark(nextState, 'ظاهر', 'مخفي')),
         buttons: [
-            quickButton(nextState ? '🔕 إخفاء اللوق' : '📜 إظهار اللوق', nextState ? '.لوق اخفاء' : '.لوق اظهار'),
-            quickButton('🧹 مسح الشاشة', '.لوق مسح'),
+            quickButton(nextState ? 'إخفاء الآن' : 'إظهار الآن', nextState ? '.لوق اخفاء' : '.لوق اظهار'),
+            quickButton('مسح الشاشة', '.لوق مسح'),
         ],
-        fallbackHint: '• `.لوق اخفاء` | `.لوق اظهار` | `.لوق مسح`',
+        fallbackHint: '`.لوق اخفاء` | `.لوق اظهار` | `.لوق مسح`',
         quoted: msg,
     });
 }

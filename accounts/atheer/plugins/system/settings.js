@@ -383,21 +383,19 @@ async function execute({ sock, msg }) {
         state = "PROT_JOIN";
         const jg = getProtectionConfig().joinGuard || {};
         await sendInteractiveCard(sock, chatId, {
-            title: 'الطلبات والدخول.',
-            body:
-                `${kvRow('قبول الآمنين', statusMark(jg.autoApproveNoDevice))} · ${kvRow('رفض الرابطين', statusMark(jg.rejectLinkedRequests))}\n\n` +
-                noteBlock('الترحيب التلقائي معطل؛ ستبقى حماية القائمة السوداء ومفاتيح الدول فعالة.'),
+            title: 'الطلبات.',
+            body: `${kvRow('قـبـول الآمـنـيـن', statusMark(jg.autoApproveNoDevice))}\n${kvRow('رفـض الـرابـطـيـن', statusMark(jg.rejectLinkedRequests))}`,
             buttons: [
-                selectMenuButton('تعديل الخيارات', [{
-                    title: 'خيارات الطلبات والدخول',
+                selectMenuButton('تعديل', [{
+                    title: 'الطلبات',
                     rows: [
-                        { title: jg.autoApproveNoDevice ? 'إيقاف قبول الآمنين' : 'تفعيل قبول الآمنين', description: 'قبول من ليس لديه جهاز مرتبط', id: '2' },
-                        { title: jg.rejectLinkedRequests ? 'إيقاف رفض الرابطين' : 'تفعيل رفض الرابطين', description: 'رفض رابطي الأجهزة تلقائياً', id: '3' },
+                        { title: jg.autoApproveNoDevice ? 'إيقاف قبول الآمنين' : 'تفعيل قبول الآمنين', description: 'بدون جهاز مرتبط', id: '2' },
+                        { title: jg.rejectLinkedRequests ? 'إيقاف رفض الرابطين' : 'تفعيل رفض الرابطين', description: 'رفض رابطي الأجهزة', id: '3' },
                     ],
                 }]),
                 quickButton('رجوع', '0'),
             ],
-            fallbackHint: '`1` الفحص | `2` آمنين | `3` رفض رابطين | `0` رجوع',
+            fallbackHint: '`2` آمنين | `3` رفض رابطين | `0` رجوع',
         });
     };
 

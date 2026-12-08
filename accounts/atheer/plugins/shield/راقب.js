@@ -198,12 +198,11 @@ export default {
         const trackedGroups = Object.keys(state).filter((k) => k.startsWith('__baseline|')).length;
 
         return sendInteractiveCard(sock, chat, {
-            title: 'رقيب الأجهزة للجدد.',
+            title: 'رقيب الأجهزة.',
             body:
                 `${kvRow('الـحـالـة', statusMark(enabled))}\n` +
-                `${kvRow('نـافـذة الـمـراقـبـة', `${cfg.watchHours || 12} ساعة · كل ${cfg.intervalMin || 5} د`)}\n` +
-                `${kvRow('الـقـروبـات الـمـسـجـلـة', trackedGroups || 'كل القروبات')}\n\n` +
-                noteBlock('ينبّه فقط عند دخول عضو بجهاز مرتبط أو ربط جهاز جديد بعد الدخول.'),
+                `${kvRow('الـمـراقـبـة', `${cfg.watchHours || 12}س · كل ${cfg.intervalMin || 5}د`)}\n` +
+                `${kvRow('الـقـروبـات', trackedGroups || 'الكل')}`,
             buttons: [
                 quickButton(enabled ? 'إيقاف الآن' : 'تشغيل الآن', enabled ? '.راقب ايقاف' : '.راقب تشغيل'),
                 quickButton('فحص الآن', '.راقب فحص'),

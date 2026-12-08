@@ -473,17 +473,17 @@ async function execute({ sock, msg, args }) {
         const kickNonAdmins = antiLink.kickNonAdmins === true;
 
         return sendInteractiveCard(sock, chatId, {
-            title: 'حماية الروابط.',
+            title: 'الروابط.',
             body: [
-                kvRow('الحماية هنا', `${statusMark(groupEnabled)} ${onOff(groupEnabled)}`),
-                kvRow('الطرد عند الرابط', `${statusMark(kickNonAdmins)} ${onOff(kickNonAdmins)}`),
-            ].join('\n') + noteBlock('استثناء المشرفين والأونر دائمًا.'),
+                kvRow('هـنـا', statusMark(groupEnabled)),
+                kvRow('الـطـرد', statusMark(kickNonAdmins)),
+            ].join('\n'),
             buttons: [
                 quickButton(groupEnabled ? 'إيقاف الآن' : 'تشغيل الآن', groupEnabled ? '.روابط ايقاف' : '.روابط تشغيل'),
                 quickButton(kickNonAdmins ? 'إيقاف الطرد' : 'تفعيل الطرد', kickNonAdmins ? '.روابط طرد ايقاف' : '.روابط طرد تشغيل'),
                 quickButton('الإعدادات', '.اعدادات'),
             ],
-            fallbackHint: '`.روابط تشغيل` | `.روابط ايقاف` | `.روابط طرد تشغيل`',
+            fallbackHint: '`.روابط تشغيل` | `.روابط ايقاف`',
             quoted: msg,
         });
     }

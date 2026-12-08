@@ -246,19 +246,18 @@ async function execute({ sock, msg, args }) {
     }
 
     const body = [
-        kvRow('الحماية هنا', `${statusMark(enabledHere)} ${enabledHere ? 'مفعّل' : 'متوقف'}`),
-        kvRow('حد الرسائل', `${cfg.maxMessages || 5} رسائل`),
-        kvRow('مدة القفل', `${cfg.lockSec || 15} ثانية`),
-    ].join('\n') + noteBlock('المشرفون والأونر مستثنون دائمًا.');
+        kvRow('هـنـا', statusMark(enabledHere)),
+        kvRow('الـحـد', `+${cfg.maxMessages || 5} · قفل ${cfg.lockSec || 15}ث`),
+    ].join('\n');
 
     await sendInteractiveCard(sock, chatId, {
-        title: 'مضاد السبام.',
+        title: 'السبام.',
         body,
         buttons: [
             quickButton(enabledHere ? 'إيقاف الآن' : 'تشغيل الآن', enabledHere ? '.سبام ايقاف' : '.سبام تشغيل'),
             quickButton('الإعدادات', '.اعدادات'),
         ],
-        fallbackHint: '`.سبام تشغيل` | `.سبام ايقاف` | `.سبام حد 5` | `.سبام وقت 15`',
+        fallbackHint: '`.سبام تشغيل` | `.سبام ايقاف`',
         quoted: msg,
     });
 }

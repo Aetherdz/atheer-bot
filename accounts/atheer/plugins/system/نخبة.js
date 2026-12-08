@@ -105,18 +105,17 @@ async function showPanel(sock, chatId, msg) {
     const mentions = [...new Set(resolved.map((i) => i.mentionJid).filter(Boolean))];
 
     return sendInteractiveCard(sock, chatId, {
-        title: 'إدارة النخبة.',
+        title: 'النخبة.',
         body:
-            `${kvRow('الأعـضـاء الـحـالـيـون', list.count)}\n` +
-            (sample ? `${sample}${list.count > 5 ? `\n◈ +${list.count - 5} آخرين` : ''}\n` : '') +
-            `\n${noteBlock(`الإضافة: \`${p}نخبة اضف\` بالرد أو المنشن أو الرقم`)}`,
+            `${kvRow('الـعـدد', list.count)}` +
+            (sample ? `\n${sample}${list.count > 5 ? `\n◈ +${list.count - 5}` : ''}` : ''),
         buttons: [
             quickButton('إضافة', `${p}نخبة اضف`),
             quickButton('إزالة', `${p}نخبة ازل`),
             quickButton('القائمة', `${p}نخبة قائمة`),
         ],
         mentions,
-        fallbackHint: `\`${p}نخبة اضف 213xxxxxxxxx\` أو بالرد/المنشن.`,
+        fallbackHint: `\`${p}نخبة اضف @عضو\``,
         quoted: msg,
     });
 }

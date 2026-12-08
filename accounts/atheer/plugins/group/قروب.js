@@ -131,18 +131,16 @@ const handler = {
         const rows = Object.entries(slots).map(([n, jid]) => kvRow(`الـخـانـة ${n}`, `${groupsOfSlot(n).length} قروب ⪼ ${jid.split('@')[0]}`));
         const mainNotify = getNotifyGroup();
         const body = [
-            ...(rows.length ? rows : [kvRow('الـخـانـات', 'لا توجد خانات مضبوطة')]),
-            kvRow('الـقـروب الـرئـيـسـي', mainNotify ? mainNotify.split('@')[0] : 'الأونر تلقائياً'),
-            '',
-            noteBlock('استخدم `.قروب ضبط 1` داخل قروب الإشعارات، ثم `.قروب 1` لاختيار القروبات.'),
+            ...(rows.length ? rows : [kvRow('الـخـانـات', 'غير مضبوطة')]),
+            kvRow('الـرئـيـسـي', mainNotify ? mainNotify.split('@')[0] : 'الأونر'),
         ].join('\n');
 
         return sendInteractiveCard(sock, chat, {
             title: 'توزيع الإشعارات.',
             body,
             buttons: [
-                ...(chat.endsWith('@g.us') ? [quickButton('ضبط الخانة 1 هنا', '.قروب ضبط 1')] : []),
-                quickButton('اختيار قروبات 1', '.قروب 1'),
+                ...(chat.endsWith('@g.us') ? [quickButton('ضبط الخانة 1', '.قروب ضبط 1')] : []),
+                quickButton('قروبات الخانة 1', '.قروب 1'),
                 quickButton('الإعدادات', '.اعدادات'),
             ],
             fallbackHint: '`.قروب ضبط 1` | `.قروب 1`',

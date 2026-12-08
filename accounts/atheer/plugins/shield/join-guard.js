@@ -531,23 +531,23 @@ async function handleRequestsCommand(sock, msg, args, chatId) {
         return sendInteractiveCard(sock, chatId, {
             title: 'إعدادات الطلبات.',
             body: [
-                kvRow('قبول الآمنين تلقائيًا', `${statusMark(guard.autoApproveNoDevice)} ${guard.autoApproveNoDevice ? 'مفعّل' : 'متوقف'}`),
-                kvRow('رفض رابطي الأجهزة', `${statusMark(guard.rejectLinkedRequests)} ${guard.rejectLinkedRequests ? 'مفعّل' : 'متوقف'}`),
-            ].join('\n') + noteBlock('يمكنك تعديل الخيارات من القائمة أدناه.'),
+                kvRow('قـبـول الآمـنـيـن', statusMark(guard.autoApproveNoDevice)),
+                kvRow('رفـض الـرابـطـيـن', statusMark(guard.rejectLinkedRequests)),
+            ].join('\n'),
             buttons: [
-                selectMenuButton('تعديل الخيارات', [{
-                    title: 'خيارات الطلبات',
+                selectMenuButton('تعديل', [{
+                    title: 'الطلبات',
                     rows: [
-                        { title: guard.autoApproveNoDevice ? 'إيقاف قبول الآمنين' : 'تفعيل قبول الآمنين', description: 'قبول تلقائي لمن ليس لديه جهاز مرتبط', id: '.طلبات امنين' },
-                        { title: guard.rejectLinkedRequests ? 'إيقاف رفض الرابطين' : 'تفعيل رفض الرابطين', description: 'رفض تلقائي لرابطي البوتات والأجهزة', id: '.طلبات رابطين' },
-                        { title: 'فحص هذا القروب', description: 'رفض المحظورين والمشبوهين الآن', id: '.طلبات فحص' },
-                        { title: 'فحص كل القروبات', description: 'عرض الطلبات المعلقة في كل قروباتك', id: '.طلبات كل' },
+                        { title: guard.autoApproveNoDevice ? 'إيقاف قبول الآمنين' : 'تفعيل قبول الآمنين', description: 'بدون جهاز مرتبط', id: '.طلبات امنين' },
+                        { title: guard.rejectLinkedRequests ? 'إيقاف رفض الرابطين' : 'تفعيل رفض الرابطين', description: 'رفض رابطي الأجهزة', id: '.طلبات رابطين' },
+                        { title: 'فحص هنا', description: 'رفض المشبوهين', id: '.طلبات فحص' },
+                        { title: 'كل القروبات', description: 'فحص شامل', id: '.طلبات كل' },
                     ],
                 }]),
                 quickButton('فحص الآن', '.طلبات فحص'),
                 quickButton('كل القروبات', '.طلبات كل'),
             ],
-            fallbackHint: '`.طلبات امنين` | `.طلبات رابطين` | `.طلبات فحص` | `.طلبات كل`',
+            fallbackHint: '`.طلبات امنين` | `.طلبات رابطين` | `.طلبات فحص`',
             quoted: msg,
         });
     }
