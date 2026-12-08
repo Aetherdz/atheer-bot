@@ -33,7 +33,7 @@ const OWNER_NUMBER = configImport?.owner
     : '';
 
 const Atheer = {
-    command:     ['طرد_بوت', 'مضاد_البوت', 'رابط_جهاز'],
+    command:     ['طرد_بوت', 'بوتات', 'مضاد_البوت', 'رابط_جهاز'],
     description: 'يطرد تلقائياً أي عضو غير مشرف يربط بوت أو جهاز بعد دخوله القروب',
     elite:       'on',
     group:       true,
@@ -301,14 +301,16 @@ async function execute({ sock, msg, args }) {
 
     if (!sub) {
         return sendInteractiveCard(sock, chatId, {
-            title: 'طرد رابطي البوتات بعد الدخول.',
-            body: `القروب: ${enabledHere ? '✅ مفعّل' : '⛔ متوقف'}\nعام: ${cfg.enabled ? '✅ مفعّل' : '⛔ متوقف'}\nاستثناء المشرفين والأونر: ✅ إلزامي`,
+            title: 'طرد رابطي البوتات.',
+            body:
+                `الحالة هنا: ${enabledHere ? 'مفعّل' : 'متوقف'}\n` +
+                `الحالة العامة: ${cfg.enabled ? 'مفعّل' : 'متوقف'}`,
             buttons: [
-                quickButton(enabledHere ? '⛔ إيقاف الطرد' : '✅ تشغيل الطرد', enabledHere ? '.طرد_بوت ايقاف' : '.طرد_بوت تشغيل'),
-                quickButton('🔍 فحص هذا القروب', '.طرد_بوت فحص'),
-                quickButton('🌐 فحص كل القروبات', '.طرد_بوت كل'),
+                quickButton(enabledHere ? 'إيقاف الآن' : 'تشغيل الآن', enabledHere ? '.بوتات ايقاف' : '.بوتات تشغيل'),
+                quickButton('فحص القروب', '.بوتات فحص'),
+                quickButton('كل القروبات', '.بوتات كل'),
             ],
-            fallbackHint: '`.طرد_بوت فحص` لفحص القروب الحالي.',
+            fallbackHint: '`.بوتات فحص` | `.بوتات كل`',
             quoted: msg,
         });
     }

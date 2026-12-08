@@ -17,7 +17,7 @@ export const OFFICIAL_SITE_URL = 'https://atheer-bot.vercel.app';
 export const DEV_BUTTON = {
     name: 'cta_url',
     buttonParamsJson: JSON.stringify({
-        display_text: '👨‍💻 Dev',
+        display_text: 'Dev',
         url: DEV_WHATSAPP_URL,
         landing_page_url: DEV_WHATSAPP_URL,
         merchant_url: DEV_WHATSAPP_URL,
@@ -27,7 +27,7 @@ export const DEV_BUTTON = {
 export const SITE_BUTTON = {
     name: 'cta_url',
     buttonParamsJson: JSON.stringify({
-        display_text: '🌐 الموقع',
+        display_text: 'الموقع',
         url: OFFICIAL_SITE_URL,
         landing_page_url: OFFICIAL_SITE_URL,
         merchant_url: OFFICIAL_SITE_URL,
@@ -253,6 +253,65 @@ export async function startAtheerLoader(sock, chatId, title, detail = '', quoted
     };
 }
 
+const pendingInputWaiters = new Map(); // `${chatId}:${senderPure}` -> cleanup()
+
+function senderPureOf(msg, sock) {
+    if (msg?.key?.fromMe) {
+        return String(sock?.user?.id || 'me').split('@')[0].split(':')[0];
+    }
+    const raw = msg?.key?.participant || msg?.key?.participantAlt || msg?.key?.remoteJid || '';
+    return String(raw).split('@')[0].split(':')[0];
+}
+
+/**
+ * انتظار رد المستخدم التالي لمدة 30 ثانية بعد الضغط على زر يحتاج إدخالاً
+ * (مثل رقم عضو في .نخبة أو نص ترحيب جديد) — يلغي نفسه تلقائياً عند الإلغاء أو انتهاء الوقت.
+ */
+export function waitForUserReply(sock, chatId, triggerMsg, onReply, timeoutMs = 30_000) {
+    if (!sock?.ev) return () => {};
+    const targetPure = senderPureOf(triggerMsg, sock);
+    const key = `${chatId}:${targetPure}`;
+
+    const prev = pendingInputWaiters.get(key);
+    if (prev) prev();
+
+    let timer = null;
+    const cleanup = () => {
+        if (timer) clearTimeout(timer);
+        try { sock.ev.off('messages.upsert', listener); } catch {}
+        if (pendingInputWaiters.get(key) === cleanup) {
+            pendingInputWaiters.delete(key);
+        }
+    };
+
+    const listener = async ({ messages }) => {
+        for (const m of messages || []) {
+            if (!m?.message || m.key?.remoteJid !== chatId) continue;
+            if (m.key?.id && m.key.id === triggerMsg?.key?.id) continue;
+            if (senderPureOf(m, sock) !== targetPure) continue;
+
+            const text = extractMessageInput(m);
+            if (!text) continue;
+
+            cleanup();
+            if (['0', 'الغاء', 'إلغاء', 'cancel'].includes(text.toLowerCase())) {
+                await sock.sendMessage(chatId, { text: 'تم الإلغاء.' }, { quoted: m }).catch(() => {});
+                return;
+            }
+            try {
+                await onReply(m, text);
+            } catch {}
+            return;
+        }
+    };
+
+    pendingInputWaiters.set(key, cleanup);
+    sock.ev.on('messages.upsert', listener);
+    timer = setTimeout(cleanup, timeoutMs);
+    timer.unref?.();
+    return cleanup;
+}
+
 export default {
     ATHEER_LINE,
     ATHEER_HEADER,
@@ -270,4 +329,5 @@ export default {
     atheerCard,
     sendInteractiveCard,
     startAtheerLoader,
+    waitForUserReply,
 };

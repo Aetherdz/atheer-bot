@@ -28,15 +28,15 @@ import {
     pacedCall,
     normalizePureId,
 } from '../../engine/waCache.js';
-import { sendInteractiveCard, quickButton, atheerCard, startAtheerLoader, progressBar, extractMessageInput } from '../../core/ui.js';
+import { sendInteractiveCard, quickButton, selectMenuButton, atheerCard, startAtheerLoader, progressBar, extractMessageInput, waitForUserReply } from '../../core/ui.js';
 
 const OWNER_NUMBER = configImport?.owner
     ? String(configImport.owner).replace(/\D/g, '')
     : '';
 
 const Atheer = {
-    command:     ['طلبات', 'حظر', 'فك_حظر', 'ترحيب', 'دخول'],
-    description: 'إدارة وفحص طلبات الانضمام (مع فحص ربط الأجهزة) والقائمة السوداء ورسالة الدخول',
+    command:     ['طلبات', 'حظر', 'فك_حظر', 'فك', 'ترحيب', 'دخول'],
+    description: 'إدارة وفحص طلبات الانضمام والقائمة السوداء ورسالة الدخول',
     elite:       'on',
     group:       true,
     prv:         false,
@@ -528,40 +528,50 @@ async function handleRequestsCommand(sock, msg, args, chatId) {
         }
     }
 
-    // أمر سهل: قبول تلقائي فقط لمن ليس رابط جهاز!
-    if (sub === 'بدون_جهاز' || sub === 'قبول_نظيف' || sub === 'تلقائي') {
+    // أمر سهل: قبول تلقائي فقط لمن ليس رابط جهاز
+    if (sub === 'بدون_جهاز' || sub === 'امنين' || sub === 'آمنين' || sub === 'قبول_نظيف' || sub === 'تلقائي') {
         const nextVal = isOnArg(sub2) ? true : (isOffArg(sub2) ? false : !guard.autoApproveNoDevice);
         setGroupJoinGuard(chatId, { enabled: true, autoApproveNoDevice: nextVal });
         return sock.sendMessage(chatId, {
             text: nextVal
-                ? '✅ تم تفعيل *القبول التلقائي لغير رابطي الأجهزة* في هذا القروب.\n(أي شخص غير رابط بوت/جهاز يُقبل تلقائياً، ومن لديه جهاز مرتبط لا يُقبل تلقائياً).'
-                : '⛔ تم إيقاف *القبول التلقائي لغير رابطي الأجهزة*.',
+                ? 'تم تفعيل القبول التلقائي للحسابات الآمنة (بدون جهاز مرتبط).'
+                : 'تم إيقاف القبول التلقائي للحسابات الآمنة.',
         }, { quoted: msg });
     }
 
     // أمر سهل: رفض تلقائي لطلبات رابطي الأجهزة/البوتات
-    if (sub === 'رفض_رابطين' || sub === 'رفض_بوت') {
+    if (sub === 'رفض_رابطين' || sub === 'رابطين' || sub === 'رفض_بوت') {
         const nextVal = isOnArg(sub2) ? true : (isOffArg(sub2) ? false : !guard.rejectLinkedRequests);
         setGroupJoinGuard(chatId, { enabled: true, rejectLinkedRequests: nextVal });
         return sock.sendMessage(chatId, {
             text: nextVal
-                ? '✅ تم تفعيل *الرفض التلقائي لطلبات رابطي الأجهزة/البوتات* في هذا القروب.'
-                : '⛔ تم إيقاف *الرفض التلقائي لطلبات رابطي الأجهزة*.',
+                ? 'تم تفعيل رفض طلبات رابطي الأجهزة تلقائياً.'
+                : 'تم إيقاف رفض طلبات رابطي الأجهزة.',
         }, { quoted: msg });
     }
 
-    // إعدادات الطلبات السريعة بأزرار تفاعلية
+    // إعدادات الطلبات السريعة بقائمة واضحة
     if (sub === 'اعدادات' || sub === 'حالة') {
         return sendInteractiveCard(sock, chatId, {
-            title: 'إعدادات الطلبات لهذا القروب.',
-            body: `الفحص التلقائي: ${guard.enabled ? '✅' : '⛔'}\nقبول النظيفين: ${guard.autoApproveNoDevice ? '✅' : '⛔'} | رفض الرابطين: ${guard.rejectLinkedRequests ? '✅' : '⛔'}\nالترحيب: ${guard.entryMessageEnabled ? '✅' : '⛔'}`,
+            title: 'إعدادات الطلبات.',
+            body:
+                `قبول الآمنين تلقائياً: ${guard.autoApproveNoDevice ? 'مفعّل' : 'متوقف'}\n` +
+                `رفض رابطي الأجهزة: ${guard.rejectLinkedRequests ? 'مفعّل' : 'متوقف'}\n` +
+                `رسالة الترحيب: ${guard.entryMessageEnabled ? 'مفعّلة' : 'متوقفة'}`,
             buttons: [
-                quickButton(guard.autoApproveNoDevice ? '⛔ إيقاف بدون جهاز' : '✅ قبول بدون جهاز', '.طلبات بدون_جهاز'),
-                quickButton(guard.rejectLinkedRequests ? '⛔ إيقاف رفض رابطين' : '🚫 رفض الرابطين', '.طلبات رفض_رابطين'),
-                quickButton('🌐 فحص كل القروبات', '.طلبات كل'),
-                quickButton('🔍 فحص الآن', '.طلبات فحص'),
+                selectMenuButton('تعديل الخيارات', [{
+                    title: 'خيارات الطلبات',
+                    rows: [
+                        { title: guard.autoApproveNoDevice ? 'إيقاف قبول الآمنين' : 'تفعيل قبول الآمنين', description: 'قبول تلقائي لمن ليس لديه جهاز مرتبط', id: '.طلبات امنين' },
+                        { title: guard.rejectLinkedRequests ? 'إيقاف رفض الرابطين' : 'تفعيل رفض الرابطين', description: 'رفض تلقائي لرابطي البوتات والأجهزة', id: '.طلبات رابطين' },
+                        { title: 'فحص هذا القروب', description: 'رفض المحظورين والمشبوهين الآن', id: '.طلبات فحص' },
+                        { title: 'فحص كل القروبات', description: 'عرض الطلبات المعلقة في كل قروباتك', id: '.طلبات كل' },
+                    ],
+                }]),
+                quickButton('فحص الآن', '.طلبات فحص'),
+                quickButton('كل القروبات', '.طلبات كل'),
             ],
-            fallbackHint: '`.طلبات فحص` أو `.طلبات كل`',
+            fallbackHint: '`.طلبات امنين` | `.طلبات رابطين` | `.طلبات فحص` | `.طلبات كل`',
             quoted: msg,
         });
     }
@@ -571,21 +581,21 @@ async function handleRequestsCommand(sock, msg, args, chatId) {
     try {
         list = await pacedCall('joinRequestList', () => sock.groupRequestParticipantsList(chatId), { minGapMs: 300 });
     } catch (e) {
-        return sock.sendMessage(chatId, { text: atheerCard('تعذر جلب الطلبات.', `❌ تأكد أن البوت مشرف:\n${e?.message}`) }, { quoted: msg });
+        return sock.sendMessage(chatId, { text: atheerCard('تعذر جلب الطلبات.', `تأكد أن البوت مشرف:\n${e?.message}`) }, { quoted: msg });
     }
 
     const items = Array.isArray(list) ? list : [];
     if (!items.length) {
         return sendInteractiveCard(sock, chatId, {
-            title: 'طلبات الانضمام المعلقة.',
-            body: `📋 لا توجد طلبات معلقة.\nقبول النظيفين: ${guard.autoApproveNoDevice ? '✅' : '⛔'} | رفض الرابطين: ${guard.rejectLinkedRequests ? '✅' : '⛔'}`,
+            title: 'طلبات الانضمام.',
+            body:
+                `لا توجد طلبات معلقة هنا.\n` +
+                `قبول الآمنين: ${guard.autoApproveNoDevice ? 'مفعّل' : 'متوقف'} · رفض الرابطين: ${guard.rejectLinkedRequests ? 'مفعّل' : 'متوقف'}`,
             buttons: [
-                quickButton(guard.autoApproveNoDevice ? '⛔ إيقاف بدون جهاز' : '✅ قبول بدون جهاز', '.طلبات بدون_جهاز'),
-                quickButton(guard.rejectLinkedRequests ? '⛔ إيقاف رفض رابطين' : '🚫 رفض الرابطين', '.طلبات رفض_رابطين'),
-                quickButton('⚙️ إعدادات الطلبات', '.طلبات اعدادات'),
-                quickButton('🌐 فحص كل القروبات', '.طلبات كل'),
+                quickButton('إعدادات الطلبات', '.طلبات اعدادات'),
+                quickButton('كل القروبات', '.طلبات كل'),
             ],
-            fallbackHint: '`.طلبات اعدادات` لخيارات الحماية.',
+            fallbackHint: '`.طلبات اعدادات` | `.طلبات كل`',
             quoted: msg,
         });
     }
@@ -666,25 +676,44 @@ async function handleRequestsCommand(sock, msg, args, chatId) {
         }, { quoted: msg });
     }
 
+    if (sub === 'رفض_سؤال') {
+        return sendInteractiveCard(sock, chatId, {
+            title: 'تأكيد رفض الكل.',
+            body: `سيتم رفض جميع الطلبات المعلقة (${parsed.length}).`,
+            buttons: [
+                quickButton('تأكيد الرفض', '.طلبات رفض'),
+                quickButton('إلغاء', '.طلبات'),
+            ],
+            quoted: msg,
+        });
+    }
+
     if (sub === 'رفض' || sub === 'رفض_الكل') {
         await pacedCall(
             'joinRequest',
             () => sock.groupRequestParticipantsUpdate(chatId, parsed.map((p) => p.jid), 'reject'),
             { minGapMs: 300 }
         );
-        return sock.sendMessage(chatId, { text: `⛔ تم رفض جميع الطلبات المعلقة (${parsed.length}).` }, { quoted: msg });
+        return sock.sendMessage(chatId, { text: `تم رفض جميع الطلبات المعلقة (${parsed.length}).` }, { quoted: msg });
     }
 
     return sendInteractiveCard(sock, chatId, {
-        title: `طلبات الانضمام المعلقة (${parsed.length}).`,
-        body: `✅ نظيفون: ${cleanNoDevice.length} | 🔗 أجهزة: ${linkedUsers.length} | ⛔ محظورون: ${blocked.length}\nاستخدم الأزرار لاتخاذ إجراء آمن على الطلبات.`,
+        title: `طلبات الانضمام (${parsed.length}).`,
+        body: `آمنون: ${cleanNoDevice.length} · رابطو أجهزة: ${linkedUsers.length} · محظورون: ${blocked.length}`,
         buttons: [
-            quickButton('✅ قبول النظيفين', '.طلبات قبول'),
-            quickButton('🔍 فحص ورفض المشبوهين', '.طلبات فحص'),
-            quickButton('⛔ رفض الكل', '.طلبات رفض'),
-            quickButton('🌐 فحص كل القروبات', '.طلبات كل'),
+            quickButton('قبول الآمنين', '.طلبات قبول'),
+            selectMenuButton('إجراءات أخرى', [{
+                title: 'إدارة الطلبات',
+                rows: [
+                    { title: 'فحص ورفض المشبوهين', description: 'رفض المحظورين والرابطين فقط', id: '.طلبات فحص' },
+                    { title: 'رفض الكل (مع تأكيد)', description: 'رفض جميع الطلبات المعلقة', id: '.طلبات رفض_سؤال' },
+                    { title: 'إعدادات الطلبات', description: 'تفعيل القبول/الرفض التلقائي', id: '.طلبات اعدادات' },
+                    { title: 'فحص كل القروبات', description: 'عرض الطلبات في باقي القروبات', id: '.طلبات كل' },
+                ],
+            }]),
+            quickButton('كل القروبات', '.طلبات كل'),
         ],
-        fallbackHint: '• `.طلبات قبول` | `.طلبات فحص` | `.طلبات رفض` | `.طلبات اعدادات`',
+        fallbackHint: '`.طلبات قبول` | `.طلبات فحص` | `.طلبات رفض` | `.طلبات اعدادات`',
         quoted: msg,
     });
 }
@@ -757,24 +786,41 @@ async function handleEntryMessageCommand(sock, msg, args, chatId) {
 
     if (!sub) {
         return sendInteractiveCard(sock, chatId, {
-            title: 'رسالة الدخول التلقائية.',
-            body: `الحالة: ${guard.entryMessageEnabled ? '✅ مفعّلة' : '⛔ متوقفة'}\nالنص: ${guard.entryText}`,
+            title: 'رسالة الترحيب.',
+            body:
+                `الحالة: ${guard.entryMessageEnabled ? 'مفعّلة' : 'متوقفة'}\n` +
+                `النص: ${guard.entryText}`,
             buttons: [
-                quickButton(guard.entryMessageEnabled ? '⛔ إيقاف الترحيب' : '✅ تشغيل الترحيب', guard.entryMessageEnabled ? '.ترحيب ايقاف' : '.ترحيب تشغيل'),
+                quickButton(guard.entryMessageEnabled ? 'إيقاف الآن' : 'تشغيل الآن', guard.entryMessageEnabled ? '.ترحيب ايقاف' : '.ترحيب تشغيل'),
+                quickButton('تغيير النص', '.ترحيب تعديل'),
             ],
-            fallbackHint: 'لتغيير النص أرسل: `.ترحيب <النص الجديد>` (يدعم `{user}` و `{group}`)',
+            fallbackHint: '`.ترحيب <النص الجديد>` (يدعم `{user}` و `{group}`)',
             quoted: msg,
         });
     }
 
+    if (sub === 'تعديل') {
+        await sendInteractiveCard(sock, chatId, {
+            title: 'تغيير رسالة الترحيب.',
+            body: 'أرسل نص الترحيب الجديد الآن (يدعم `{user}` و `{group}`).',
+            buttons: [quickButton('إلغاء', 'إلغاء')],
+            quoted: msg,
+        });
+        waitForUserReply(sock, chatId, msg, async (replyMsg, replyText) => {
+            setGroupJoinGuard(chatId, { entryMessageEnabled: true, entryText: replyText });
+            await sock.sendMessage(chatId, { text: `تم حفظ وتفعيل الترحيب:\n\n${replyText}` }, { quoted: replyMsg });
+        });
+        return;
+    }
+
     if (isOnArg(sub)) {
         setGroupJoinGuard(chatId, { entryMessageEnabled: true });
-        return sock.sendMessage(chatId, { text: '✅ تم تفعيل رسالة الدخول التلقائية لهذا القروب.' }, { quoted: msg });
+        return sock.sendMessage(chatId, { text: 'تم تفعيل رسالة الترحيب لهذا القروب.' }, { quoted: msg });
     }
 
     if (isOffArg(sub)) {
         setGroupJoinGuard(chatId, { entryMessageEnabled: false });
-        return sock.sendMessage(chatId, { text: '⛔ تم إيقاف رسالة الدخول التلقائية لهذا القروب.' }, { quoted: msg });
+        return sock.sendMessage(chatId, { text: 'تم إيقاف رسالة الدخول التلقائية لهذا القروب.' }, { quoted: msg });
     }
 
     if (sub === 'عام') {
@@ -785,12 +831,12 @@ async function handleEntryMessageCommand(sock, msg, args, chatId) {
             if (!cfg.joinGuard.entryMessage) cfg.joinGuard.entryMessage = { enabled: true };
             cfg.joinGuard.entryMessage.text = newText;
         });
-        return sock.sendMessage(chatId, { text: `✅ تم تحديث نص رسالة الدخول الافتراضي لكل القروبات:\n\n${newText}` }, { quoted: msg });
+        return sock.sendMessage(chatId, { text: `تم تحديث الترحيب العام:\n\n${newText}` }, { quoted: msg });
     }
 
     const customText = args.join(' ').trim();
     setGroupJoinGuard(chatId, { entryMessageEnabled: true, entryText: customText });
-    return sock.sendMessage(chatId, { text: `✅ تم حفظ وتفعيل رسالة الدخول التلقائية لهذا القروب:\n\n${customText}` }, { quoted: msg });
+    return sock.sendMessage(chatId, { text: `تم حفظ وتفعيل الترحيب:\n\n${customText}` }, { quoted: msg });
 }
 
 async function execute({ sock, msg, args }) {
@@ -801,7 +847,7 @@ async function execute({ sock, msg, args }) {
     if (firstWord === 'حظر') {
         return handleBlacklistCommand(sock, msg, args, chatId, false);
     }
-    if (firstWord === 'فك_حظر') {
+    if (firstWord === 'فك_حظر' || firstWord === 'فك') {
         return handleBlacklistCommand(sock, msg, args, chatId, true);
     }
     if (firstWord === 'ترحيب' || firstWord === 'دخول') {

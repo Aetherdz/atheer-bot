@@ -131,13 +131,13 @@ async function execute({ sock, msg, args }) {
     await sendInteractiveCard(sock, chatId, {
         title: 'حذف حالات القروب.',
         body:
-            `✦ حالة القروب الحالي  ┊  ${enabledHere ? '✅ مفعّل' : '⛔ متوقف'}\n` +
-            `✦ الحالة العامة  ┊  ${cfg.enabled ? '✅ مفعّل' : '⛔ متوقف'}\n` +
-            `✦ استثناء المشرفين  ┊  ${cfg.exemptAdmins !== false ? '✅ مفعّل' : '⛔ معطل'}`,
+            `الحالة هنا: ${enabledHere ? 'مفعّل' : 'متوقف'}\n` +
+            `الحالة العامة: ${cfg.enabled ? 'مفعّل' : 'متوقف'}`,
         buttons: [
-            quickButton(enabledHere ? '⛔ إيقاف الحالات' : '✅ تشغيل الحالات', enabledHere ? '.حالات ايقاف' : '.حالات تشغيل'),
+            quickButton(enabledHere ? 'إيقاف الآن' : 'تشغيل الآن', enabledHere ? '.حالات ايقاف' : '.حالات تشغيل'),
+            quickButton('الإعدادات', '.اعدادات'),
         ],
-        fallbackHint: '• `.حالات تشغيل` / `.حالات ايقاف`\n• `.حالات عام تشغيل` / `.حالات عام ايقاف`',
+        fallbackHint: '`.حالات تشغيل` | `.حالات ايقاف` | `.حالات عام`',
         quoted: msg,
     });
 }

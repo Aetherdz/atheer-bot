@@ -1,174 +1,134 @@
-// ========== مراقب صلاحيات المشرفين ==========
+// ══════════════════════════════════════════════════════════════════════════════
+//  admin-monitor.js — مراقب صلاحيات المشرفين في كل القروبات (Atheer v2.2)
+//  - يرصد أي ترقية أو سحب إشراف في أي قروب يتواجد فيه البوت (حتى لو لم يكن مشرفاً)
+//  - يدعم الأرقام (@s.whatsapp.net) و @lid ويوزرات واتساب (@username) للمنفّذ والعضو
+//  - يرسل تنبيهاً مختصراً لقروب الإشعارات (أو للأونر تلقائياً إن لم يُحدد قروب)
+// ══════════════════════════════════════════════════════════════════════════════
 
 import chalk from 'chalk';
-import { getCachedGroupMetadata, getCachedInviteCode } from '../../engine/waCache.js';
-import { getProtectionConfig, getNotifyGroup } from '../../core/protectionConfig.js';
-import { sendInteractiveCard, quickButton } from '../../core/ui.js';
-
-let warnedMissingNotifyGroup = false;
+import { getCachedGroupMetadata, getCachedInviteCode, pacedCall } from '../../engine/waCache.js';
+import { getProtectionConfig, updateProtectionConfig, getNotifyGroup } from '../../core/protectionConfig.js';
+import { resolveIdentity, isBotIdentity, resolveAlertTarget } from '../../core/identity.js';
+import { sendInteractiveCard, quickButton, atheerCard } from '../../core/ui.js';
 
 if (!global.groupEvHandlers) global.groupEvHandlers = [];
 
-// استخراج JID آمن من string أو object
-const rawOf = (value) => {
-    if (!value) return "غير معروف";
-    if (typeof value === "string") return value;
-    return value.phoneNumber || value.id || value.jid || value.lid || "غير معروف";
-};
-
 const handler = async (sock, update) => {
     try {
-        // احترام الإعدادات الحيّة
         const prot = getProtectionConfig();
         if (prot?.adminMonitor?.enabled === false) return;
 
-        // مجموعة الإشعارات الديناميكية (من protection.json — بدون hardcode)
-        const notifyJid = getNotifyGroup();
-        if (!notifyJid) {
-            if (!warnedMissingNotifyGroup) {
-                warnedMissingNotifyGroup = true;
-                console.log(chalk.yellow(
-                    "[ADMIN MONITOR] ⚠️ لم يتم تحديد مجموعة إشعارات (notifyGroup). الإشعارات معطلة حتى يتم ضبطها."
-                ));
-            }
-            return;
-        }
+        const notifyJid = resolveAlertTarget(sock);
+        if (!notifyJid) return;
 
-        console.log(chalk.bgYellow.black(" [ADMIN MONITOR] "), "update:", JSON.stringify(update));
-
-        const { participants: rawParticipants, action, author } = update || {};
+        const {
+            participants: rawParticipants,
+            action,
+            author,
+            authorPn,
+            authorUsername,
+        } = update || {};
         const groupId = update?.id;
+        if (!groupId || !String(groupId).endsWith('@g.us')) return;
+        if (action !== 'promote' && action !== 'demote') return;
+
         const participants = Array.isArray(rawParticipants) ? rawParticipants : [];
+        if (!participants.length) return;
 
-        if (action !== "promote" && action !== "demote") {
-            console.log(chalk.gray(`[ADMIN MONITOR] action ignored: ${action}`));
-            return;
-        }
-
-        const botNum = (sock.user?.id || "").split(":")[0];
-
-        // ✅ author قد يكون object أو string أو null
-        const authorRaw = rawOf(author);
-
-        // جلب اسم الجروب + رابطه + حل lid للـ author (من الكاش — بدون طلبات متكررة)
-        let groupName = groupId;
-        let authorPn = authorRaw;
         let metadata = null;
-
+        let groupName = groupId;
         try {
             metadata = await getCachedGroupMetadata(sock, groupId);
             if (metadata?.subject) groupName = metadata.subject;
-        } catch (e) {
-            console.log(chalk.gray(`[ADMIN MONITOR] metadata unavailable: ${e?.message}`));
-        }
+        } catch {}
 
-        // لو author جاء @lid — دور عليه في participants
-        if (authorRaw.endsWith("@lid") && Array.isArray(metadata?.participants)) {
-            const found = metadata.participants.find(
-                (p) => p?.id === authorRaw || p?.lidJid === authorRaw || p?.lid === authorRaw
-            );
-            if (found?.id?.endsWith("@s.whatsapp.net")) {
-                authorPn = found.id;
-            } else if (found?.phoneNumber) {
-                authorPn = found.phoneNumber;
-            }
-        }
+        const authorInfo = resolveIdentity(author, metadata, {
+            pn: authorPn,
+            username: authorUsername,
+        });
 
-        // رابط الجروب من الكاش — بدون أي رابط وهمي
-        let inviteCode = null;
+        // تجاهل التعديلات التي نفذها البوت نفسه (بالرقم أو بالـ LID)
+        if (isBotIdentity(sock, authorInfo)) return;
+
+        let inviteLine = '';
         try {
-            inviteCode = await getCachedInviteCode(sock, groupId);
-        } catch (e) {
-            console.log(chalk.gray(`[ADMIN MONITOR] invite code unavailable: ${e?.message}`));
-        }
+            const inviteCode = await getCachedInviteCode(sock, groupId);
+            if (inviteCode) inviteLine = `\nالرابط: https://chat.whatsapp.com/${inviteCode}`;
+        } catch {}
 
-        const groupLink = inviteCode
-            ? `https://chat.whatsapp.com/${inviteCode}`
-            : `غير متاح (البوت ليس مشرفاً) - ID: ${groupId}`;
-
-        const authorNum = String(authorPn).split("@")[0];
-
-        // لو البوت هو المنفذ → تجاهل
-        if (botNum && authorNum === botNum) return;
-
-        const isPromote  = action === "promote";
-        const emoji      = isPromote ? "⬆️" : "⬇️";
-        const actionText = isPromote ? "تمت ترقيته مشرفاً" : "تم سحب إشرافه";
-        const label      = isPromote ? "🟢 ترقية مشرف" : "🔴 إزالة إشراف";
+        const isPromote = action === 'promote';
+        const title = isPromote ? 'ترقية مشرف.' : 'سحب إشراف.';
+        const timeStr = new Date().toLocaleString('ar-DZ', { hour12: false });
 
         for (const target of participants) {
-            // ✅ target قد يكون object أو string
-            const targetPn = rawOf(target);
-            const targetNum = String(targetPn).split("@")[0];
+            const targetInfo = resolveIdentity(target, metadata);
+            const mentions = [...new Set([targetInfo.mentionJid, authorInfo.mentionJid].filter(Boolean))];
 
-            // ✅ mentions لازم تكون @s.whatsapp.net فقط — ما يقبل @lid
-            const toMention = (jid) => {
-                if (!jid || jid === "غير معروف") return null;
-                if (jid.endsWith("@s.whatsapp.net")) return jid;
-                if (jid.endsWith("@lid")) return null; // تجاهل lid
-                return null;
-            };
+            const body =
+                `القروب: ${groupName}\n` +
+                `العضو: ${targetInfo.label}\n` +
+                `المنفّذ: ${authorInfo.label}\n` +
+                `الوقت: ${timeStr}` +
+                inviteLine;
 
-            const mentions = [toMention(targetPn), toMention(authorPn)].filter(Boolean);
-
-            const msgText =
-`${emoji} ${label}
-
-🏷️ الجروب  : ${groupName}
-👤 العضو   : @${targetNum}  ← ${actionText}
-🧩 المنفّذ  : @${authorNum}
-🕐 الوقت   : ${new Date().toLocaleString('ar-DZ', { hour12: false })}
-
-🌿 .ৎ˚₊‧ *⏤͟͟͞͞✧⸾ ⁽ 🜸 ₎ رابــط الجـروب 🗞️𓏲 ࣪₊*
-\`\`\`『 ${groupLink} 』\`\`\``;
-
-            console.log(chalk.green(`[ADMIN MONITOR] sending... mentions: ${JSON.stringify(mentions)}`));
-
-            await sock.sendMessage(notifyJid, {
-                text: msgText,
-                mentions
-            });
-
-            console.log(chalk.green(`[ADMIN MONITOR] ✅ sent!`));
+            await pacedCall('adminAlert', () => sock.sendMessage(notifyJid, {
+                text: atheerCard(title, body),
+                ...(mentions.length ? { mentions } : {}),
+            }), { minGapMs: 250 });
         }
-
     } catch (err) {
-        console.error(chalk.red("[ADMIN MONITOR ERROR]"), err?.message, err?.stack);
+        console.error(chalk.red('[ADMIN MONITOR ERROR]'), err?.message);
     }
 };
 
-// ✅ تسجيل بنظام الوسم — يصمد أمام أمر "حدث" ويعيد التحميل بدون تكرار
+// تسجيل آمن بالوسم — يصمد أمام أمر .حدث بدون تكرار
 handler.__pluginTag = 'admin-monitor';
-global.groupEvHandlers = global.groupEvHandlers.filter(h => h.__pluginTag !== 'admin-monitor');
+global.groupEvHandlers = global.groupEvHandlers.filter((h) => h.__pluginTag !== 'admin-monitor');
 global.groupEvHandlers.push(handler);
 
-console.log(chalk.green("✅ [ADMIN MONITOR] registered successfully"));
+console.log(chalk.green('✅ [ADMIN MONITOR] registered successfully'));
 
 export default {
     Atheer: {
-        command: "مراقب",
-        description: "يعرض حالة مراقبة صلاحيات المشرفين",
-        elite: "on",
+        command: ['مراقب', 'المراقب'],
+        description: 'مراقبة ترقية وسحب المشرفين في كل القروبات',
+        elite: 'on',
     },
-    execute: async ({ sock, msg }) => {
+    execute: async ({ sock, msg, args }) => {
         const chatId = msg.key.remoteJid;
-        const count  = global.groupEvHandlers?.length ?? 0;
+        const sub = (args?.[0] || '').trim().toLowerCase();
+
+        if (['تشغيل', 'تفعيل', 'on', '1'].includes(sub)) {
+            updateProtectionConfig((c) => {
+                if (!c.adminMonitor) c.adminMonitor = {};
+                c.adminMonitor.enabled = true;
+            });
+            return sock.sendMessage(chatId, { text: atheerCard('مراقب المشرفين.', 'تم تشغيل مراقبة الإشراف في كل القروبات.') }, { quoted: msg });
+        }
+        if (['ايقاف', 'اطفاء', 'off', '0'].includes(sub)) {
+            updateProtectionConfig((c) => {
+                if (!c.adminMonitor) c.adminMonitor = {};
+                c.adminMonitor.enabled = false;
+            });
+            return sock.sendMessage(chatId, { text: atheerCard('مراقب المشرفين.', 'تم إيقاف مراقبة الإشراف.') }, { quoted: msg });
+        }
+
         const prot = getProtectionConfig();
-        const monitorEnabled = prot?.adminMonitor?.enabled !== false;
-        const notifyJid = getNotifyGroup();
+        const enabled = prot?.adminMonitor?.enabled !== false;
+        const notifyGroup = getNotifyGroup();
+        const targetLabel = notifyGroup ? 'قروب الإشعارات' : 'الأونر (تلقائي)';
 
         await sendInteractiveCard(sock, chatId, {
-            title: 'مراقب صلاحيات المشرفين.',
+            title: 'مراقب المشرفين.',
             body:
-                `✦ الحالة  ┊  ${monitorEnabled ? '✅ مفعّل' : '⛔ متوقف'}\n` +
-                `✦ ترقية وسحب المشرفين  ┊  ✅ نشط\n` +
-                `✦ معالجات مسجّلة  ┊  \`${count}\`\n` +
-                `✦ قروب الإشعارات  ┊  \`${notifyJid || 'غير محدد'}\``,
+                `الحالة: ${enabled ? 'مفعّل (كل القروبات)' : 'متوقف'}\n` +
+                `التنبيهات: ${targetLabel}`,
             buttons: [
-                quickButton('⚙️ الإعدادات', '.اعدادات'),
-                quickButton('⚡ فحص النظام', '.فحص'),
+                quickButton(enabled ? 'إيقاف الآن' : 'تشغيل الآن', enabled ? '.مراقب ايقاف' : '.مراقب تشغيل'),
+                quickButton('الإعدادات', '.اعدادات'),
             ],
+            fallbackHint: '`.مراقب تشغيل` | `.مراقب ايقاف`',
             quoted: msg,
         });
-    }
+    },
 };

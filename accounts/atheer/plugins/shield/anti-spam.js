@@ -247,18 +247,17 @@ async function execute({ sock, msg, args }) {
     }
 
     const body =
-`✦ حالة القروب الحالي  ┊  ${enabledHere ? '✅ مفعّل' : '⛔ متوقف'}
-✦ حد الرسائل  ┊  أكثر من \`${cfg.maxMessages || 5}\` رسائل خلال \`${cfg.windowSec || 5}\`ث
-✦ مدة القفل المؤقت  ┊  \`${cfg.lockSec || 15}\` ثانية
-✦ منع رسائل التعليق  ┊  ${cfg.antiVirtex !== false ? '✅ مفعّل' : '⛔ متوقف'}`;
+        `الحالة هنا: ${enabledHere ? 'مفعّل' : 'متوقف'}\n` +
+        `الحد: +${cfg.maxMessages || 5} رسائل · قفل ${cfg.lockSec || 15}ث`;
 
     await sendInteractiveCard(sock, chatId, {
-        title: 'مضاد السبام والإغراق.',
+        title: 'مضاد السبام.',
         body,
         buttons: [
-            quickButton(enabledHere ? '⛔ إيقاف السبام' : '✅ تشغيل السبام', enabledHere ? '.سبام ايقاف' : '.سبام تشغيل'),
+            quickButton(enabledHere ? 'إيقاف الآن' : 'تشغيل الآن', enabledHere ? '.سبام ايقاف' : '.سبام تشغيل'),
+            quickButton('الإعدادات', '.اعدادات'),
         ],
-        fallbackHint: '• `.سبام تشغيل` / `.سبام ايقاف`\n• `.سبام حد 5` / `.سبام وقت 15`',
+        fallbackHint: '`.سبام تشغيل` | `.سبام ايقاف` | `.سبام حد 5` | `.سبام وقت 15`',
         quoted: msg,
     });
 }

@@ -1,9 +1,9 @@
 // ══════════════════════════════════════════════════════════════════════════════
-//  طوارئ.js — قفل الطوارئ الفوري وإغلاق/فتح القروب بأزرار تفاعلية (Atheer v2.1)
+//  طوارئ.js — قفل الطوارئ الفوري وإغلاق/فتح القروب بأزرار واضحة (Atheer v2.2)
 // ══════════════════════════════════════════════════════════════════════════════
 
-import { getNotifyGroup } from '../../core/protectionConfig.js';
 import { getCachedGroupMetadata, pacedCall } from '../../engine/waCache.js';
+import { resolveAlertTarget } from '../../core/identity.js';
 import { sendInteractiveCard, quickButton, atheerCard, extractMessageInput } from '../../core/ui.js';
 
 const Atheer = {
@@ -15,22 +15,26 @@ const Atheer = {
     lock:        'off',
 };
 
-async function execute({ sock, msg }) {
+async function execute({ sock, msg, args }) {
     const chatId = msg.key.remoteJid;
     const raw = extractMessageInput(msg);
     const cmd = raw.split(/\s+/)[0]?.replace(/^[^\u0600-\u06FFa-zA-Z0-9_]+/, '').toLowerCase() || '';
+    const sub = (args?.[0] || raw.split(/\s+/)[1] || '').trim().toLowerCase();
 
     if (cmd === 'فتح') {
         try {
             await pacedCall('groupSetting', () => sock.groupSettingUpdate(chatId, 'not_announcement'), { minGapMs: 250 });
             return sendInteractiveCard(sock, chatId, {
                 title: 'فتح القروب.',
-                body: '🔓 *تم فتح الدردشة لجميع الأعضاء.*',
-                buttons: [quickButton('🔒 قفل القروب', '.قفل'), quickButton('🚨 طوارئ', '.طوارئ')],
+                body: 'الحالة: الدردشة مفتوحة للجميع.',
+                buttons: [
+                    quickButton('قفل القروب', '.قفل'),
+                    quickButton('طوارئ', '.طوارئ سؤال'),
+                ],
                 quoted: msg,
             });
         } catch (err) {
-            return sock.sendMessage(chatId, { text: atheerCard('تعذر الفتح.', `❌ تأكد أن البوت مشرف:\n${err?.message}`) }, { quoted: msg });
+            return sock.sendMessage(chatId, { text: atheerCard('تعذر الفتح.', `تأكد أن البوت مشرف:\n${err?.message}`) }, { quoted: msg });
         }
     }
 
@@ -39,13 +43,29 @@ async function execute({ sock, msg }) {
             await pacedCall('groupSetting', () => sock.groupSettingUpdate(chatId, 'announcement'), { minGapMs: 250 });
             return sendInteractiveCard(sock, chatId, {
                 title: 'قفل القروب.',
-                body: '🔒 *تم إغلاق الدردشة على المشرفين فقط.*',
-                buttons: [quickButton('🔓 فتح القروب الآن', '.فتح')],
+                body: 'الحالة: الدردشة للمشرفين فقط.',
+                buttons: [quickButton('فتح القروب', '.فتح')],
                 quoted: msg,
             });
         } catch (err) {
-            return sock.sendMessage(chatId, { text: atheerCard('تعذر القفل.', `❌ تأكد أن البوت مشرف:\n${err?.message}`) }, { quoted: msg });
+            return sock.sendMessage(chatId, { text: atheerCard('تعذر القفل.', `تأكد أن البوت مشرف:\n${err?.message}`) }, { quoted: msg });
         }
+    }
+
+    // تأكيد عند الضغط من زر لتجنب إلغاء الرابط بالخطأ
+    if (sub === 'سؤال') {
+        return sendInteractiveCard(sock, chatId, {
+            title: 'تأكيد وضع الطوارئ.',
+            body: 'سيتم قفل القروب وتغيير رابط الدعوة فوراً.',
+            buttons: [
+                quickButton('تأكيد الطوارئ', '.طوارئ تاكيد'),
+                quickButton('إلغاء', '.طوارئ الغاء'),
+            ],
+            quoted: msg,
+        });
+    }
+    if (sub === 'الغاء' || sub === 'إلغاء') {
+        return sock.sendMessage(chatId, { text: 'تم إلغاء الطوارئ.' }, { quoted: msg });
     }
 
     let lockedOk = false;
@@ -63,7 +83,7 @@ async function execute({ sock, msg }) {
 
     if (!lockedOk && !revokedOk) {
         return sock.sendMessage(chatId, {
-            text: atheerCard('فشل الطوارئ.', '❌ تأكد أن البوت مشرف في هذا القروب.'),
+            text: atheerCard('فشل الطوارئ.', 'تأكد أن البوت مشرف في هذا القروب.'),
         }, { quoted: msg });
     }
 
@@ -74,22 +94,21 @@ async function execute({ sock, msg }) {
     } catch {}
 
     await sendInteractiveCard(sock, chatId, {
-        title: 'وضع الطوارئ مفعّل.',
+        title: 'تم تفعيل الطوارئ.',
         body:
-            `✦ قفل الدردشة للمشرفين  ┊  ${lockedOk ? '✅ تم' : '❌ فشل'}\n` +
-            `✦ إبطال وتجديد رابط الدعوة  ┊  ${revokedOk ? '✅ تم' : '❌ فشل'}`,
-        buttons: [quickButton('🔓 فتح القروب الآن', '.فتح')],
+            `القفل: ${lockedOk ? 'تم' : 'فشل'}\n` +
+            `تجديد الرابط: ${revokedOk ? 'تم' : 'فشل'}`,
+        buttons: [quickButton('فتح القروب', '.فتح')],
         quoted: msg,
     });
 
-    const notifyJid = getNotifyGroup();
-    if (notifyJid && notifyJid.endsWith('@g.us') && notifyJid !== chatId) {
+    const notifyJid = resolveAlertTarget(sock);
+    if (notifyJid && notifyJid !== chatId) {
         await pacedCall('notifySend', () => sock.sendMessage(notifyJid, {
             text: atheerCard(
-                'تفعيل وضع الطوارئ.',
-                `🏷️ القروب: ${groupName}\n🔒 القفل: ${lockedOk ? 'مغلق للمشرفين ✅' : 'فشل ❌'}\n🔗 تجديد الرابط: ${revokedOk ? 'تم إبطال القديم ✅' : 'فشل ❌'}` +
-                (newCode ? `\n🆕 الرابط الجديد: https://chat.whatsapp.com/${newCode}` : '') +
-                `\n🕒 الوقت: ${new Date().toLocaleString('ar-DZ', { hour12: false })}`
+                'تفعيل الطوارئ.',
+                `القروب: ${groupName}\nالقفل: ${lockedOk ? 'تم' : 'فشل'} · الرابط: ${revokedOk ? 'تم تجديده' : 'فشل'}` +
+                (newCode ? `\nالرابط الجديد: https://chat.whatsapp.com/${newCode}` : '')
             ),
         }), { minGapMs: 300 }).catch(() => {});
     }

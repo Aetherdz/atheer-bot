@@ -12,6 +12,7 @@ import {
     sendInteractiveCard,
     quickButton,
     extractMessageInput,
+    waitForUserReply,
 } from '../../core/ui.js';
 import { addElite, rmElite, getEliteList, eliteReset } from '../../engine/elite-pro.js';
 
@@ -104,6 +105,34 @@ async function showPanel(sock, chatId, msg) {
     });
 }
 
+async function applyEliteChange(sock, chatId, replyMsg, isAdd, targets) {
+    const p = config.prefix || '.';
+    const result = isAdd
+        ? await addElite({ sock, ids: targets })
+        : await rmElite({ sock, ids: targets });
+
+    const okLines = (result.success || []).map((r) => `• ${prettyId(r.id)}`);
+    const failLines = (result.fail || []).map((r) => {
+        const reason = r.error === 'exist_already' ? 'موجود مسبقاً'
+            : r.error === 'not_exist' ? 'غير موجود'
+            : (r.error || 'فشل');
+        return `• ${prettyId(r.id)} — ${reason}`;
+    });
+
+    const body = [
+        isAdd ? `تمت الإضافة: ${okLines.length}` : `تمت الإزالة: ${okLines.length}`,
+        ...okLines,
+        ...(failLines.length ? ['', `لم يتم (${failLines.length}):`, ...failLines] : []),
+    ].join('\n');
+
+    return sendInteractiveCard(sock, chatId, {
+        title: isAdd ? 'نتيجة الإضافة.' : 'نتيجة الإزالة.',
+        body,
+        buttons: [quickButton('القائمة', `${p}نخبة قائمة`), quickButton('رجوع', `${p}نخبة`)],
+        quoted: replyMsg,
+    });
+}
+
 async function execute({ sock, msg, args }) {
     const chatId = msg.key.remoteJid;
     const p = config.prefix || '.';
@@ -169,40 +198,26 @@ async function execute({ sock, msg, args }) {
     // إضافة أو إزالة
     const targets = collectTargets(msg, args);
     if (!targets.length) {
-        return sendInteractiveCard(sock, chatId, {
+        await sendInteractiveCard(sock, chatId, {
             title: isAdd ? 'إضافة عضو للنخبة.' : 'إزالة عضو من النخبة.',
-            body:
-                'أرسل الرقم بعد الأمر، أو رُد على رسالة العضو، أو أشر إليه بمنشن.\n' +
-                `مثال: \`${p}نخبة ${isAdd ? 'اضف' : 'ازل'} 213xxxxxxxxx\``,
-            buttons: [quickButton('رجوع', `${p}نخبة`)],
+            body: 'أرسل الرقم الآن، أو رُد على العضو، أو أشر إليه بمنشن (خلال 30 ثانية).',
+            buttons: [quickButton('إلغاء', 'إلغاء')],
+            fallbackHint: `مثال: \`${p}نخبة ${isAdd ? 'اضف' : 'ازل'} 213xxxxxxxxx\``,
             quoted: msg,
         });
+        waitForUserReply(sock, chatId, msg, async (replyMsg, replyText) => {
+            const tokens = ['_', ...replyText.trim().split(/\s+/)];
+            const found = collectTargets(replyMsg, tokens);
+            if (!found.length) {
+                await sock.sendMessage(chatId, { text: 'لم يُتعرف على رقم أو منشن.' }, { quoted: replyMsg });
+                return;
+            }
+            await applyEliteChange(sock, chatId, replyMsg, isAdd, found);
+        });
+        return;
     }
 
-    const result = isAdd
-        ? await addElite({ sock, ids: targets })
-        : await rmElite({ sock, ids: targets });
-
-    const okLines = (result.success || []).map((r) => `• ${prettyId(r.id)}`);
-    const failLines = (result.fail || []).map((r) => {
-        const reason = r.error === 'exist_already' ? 'موجود مسبقاً'
-            : r.error === 'not_exist' ? 'غير موجود'
-            : (r.error || 'فشل');
-        return `• ${prettyId(r.id)} — ${reason}`;
-    });
-
-    const body = [
-        isAdd ? `تمت الإضافة: ${okLines.length}` : `تمت الإزالة: ${okLines.length}`,
-        ...okLines,
-        ...(failLines.length ? ['', `لم يتم (${failLines.length}):`, ...failLines] : []),
-    ].join('\n');
-
-    return sendInteractiveCard(sock, chatId, {
-        title: isAdd ? 'نتيجة الإضافة.' : 'نتيجة الإزالة.',
-        body,
-        buttons: [quickButton('القائمة', `${p}نخبة قائمة`), quickButton('رجوع', `${p}نخبة`)],
-        quoted: msg,
-    });
+    return applyEliteChange(sock, chatId, msg, isAdd, targets);
 }
 
 export default { Atheer, execute };

@@ -265,32 +265,29 @@ async function execute({ sock, msg }) {
         const cd = getCommandCooldown();
 
         const body =
-`✦ الحساب: \`${getCurrentAccountName() || 'atheer'}\`  ┊  البريفكس: \`${curPrefix}\`
-✦ البوت: ${botOn ? '🟢 يعمل' : '🔴 متوقف'}  ┊  اللوق: ${logsOn ? 'ظاهر' : 'مخفي'}  ┊  التقييد: ${cd.enabled ? cd.seconds + 'ث' : 'مغلق'}
-
-_اختر من القائمة بالأسفل أو أرسل الرقم (1-7)_`;
+            `البوت: ${botOn ? 'يعمل' : 'متوقف'} · البريفكس: \`${curPrefix}\`\n` +
+            `اللوق: ${logsOn ? 'ظاهر' : 'مخفي'} · التقييد: ${cd.enabled ? cd.seconds + 'ث' : 'مغلق'}`;
 
         await sendInteractiveCard(sock, chatId, {
             title: 'لوحة تحكم أثير.',
             body,
             buttons: [
-                selectMenuButton('⚙️ فتح قائمة الإعدادات', [
+                selectMenuButton('فتح الإعدادات', [
                     {
                         title: 'أقسام أثير',
                         rows: [
-                            { title: '🛡️ الحماية الشاملة', description: 'السبام، الحالات، الروابط، الطلبات، البوتات، الإشعارات', id: '1' },
-                            { title: '♻️ تحكم البوت واللوق', description: 'تشغيل/إيقاف، النخبة، اللوق، التقييد، ريستارت', id: '2' },
-                            { title: '⛓️ صلاحيات الأوامر', description: 'تخصيص نخبة / قفل / قروب / خاص لأي أمر', id: '3' },
-                            { title: '❗️ تغيير البريفكس', description: `الرمز الحالي: ${curPrefix}`, id: '4' },
-                            { title: '🔑 كلمة سر القفل', description: 'عرض وتغيير كلمة المرور', id: '5' },
-                            { title: '🎨 ثيمات التيرمنال', description: '5 ثيمات ATHEER احترافية', id: '6' },
-                            { title: '👤 إدارة الحساب', description: 'تغيير الاسم، تسجيل خروج، حذف', id: '7' },
+                            { title: 'الحماية الشاملة', description: 'السبام، الحالات، الروابط، الطلبات، البوتات، الإشعارات', id: '1' },
+                            { title: 'تحكم البوت واللوق', description: 'تشغيل/إيقاف، النخبة، اللوق، التقييد، ريستارت', id: '2' },
+                            { title: 'صلاحيات الأوامر', description: 'تخصيص نخبة / قفل / قروب / خاص لأي أمر', id: '3' },
+                            { title: 'تغيير البريفكس', description: `الرمز الحالي: ${curPrefix}`, id: '4' },
+                            { title: 'كلمة سر القفل', description: 'عرض وتغيير كلمة المرور', id: '5' },
+                            { title: 'ثيمات التيرمنال', description: '5 ثيمات ATHEER', id: '6' },
+                            { title: 'إدارة الحساب', description: 'تغيير الاسم، تسجيل خروج، حذف', id: '7' },
                         ],
                     },
                 ]),
-                quickButton('🛡️ الحماية', '1'),
+                quickButton('الحماية', '1'),
                 DEV_BUTTON,
-                SITE_BUTTON,
             ],
             fallbackHint: '`1` الحماية | `2` البوت | `3` الأوامر | `4` البريفكس | `5` الباسوورد | `6` الثيم | `7` الحساب',
             quoted,
@@ -300,32 +297,33 @@ _اختر من القائمة بالأسفل أو أرسل الرقم (1-7)_`;
     const showProtectionMenu = async () => {
         state = "PROT_MENU";
         const c = getProtectionConfig();
+        const stateOf = (v) => (v ? 'مفعّل' : 'متوقف');
         const body =
-`${dot(c.antiSpam?.enabled)} السبام (قفل ${c.antiSpam?.lockSec || 15}ث)  ┊  ${dot(c.antiStatus?.enabled)} حالات القروب
-${dot(c.antiContact?.enabled !== false)} جهات الاتصال  ┊  ${dot(c.antiLink?.enabled !== false)} الروابط
-${dot(c.joinGuard?.enabled !== false)} الطلبات والدخول  ┊  ${dot(c.antiBotLink?.enabled)} طرد البوتات
-${dot(c.adminMonitor?.enabled !== false)} المراقب  ┊  🔔 \`${getNotifyGroup() ? 'قروب مربوط' : 'غير محدد'}\``;
+            `السبام: ${stateOf(c.antiSpam?.enabled)} · الحالات: ${stateOf(c.antiStatus?.enabled)}\n` +
+            `جهات الاتصال: ${stateOf(c.antiContact?.enabled !== false)} · الروابط: ${stateOf(c.antiLink?.enabled !== false)}\n` +
+            `الطلبات: ${stateOf(c.joinGuard?.enabled !== false)} · البوتات: ${stateOf(c.antiBotLink?.enabled)}\n` +
+            `المراقب: ${stateOf(c.adminMonitor?.enabled !== false)} · الإشعارات: ${getNotifyGroup() ? 'قروب مربوط' : 'الأونر تلقائياً'}`;
 
         await sendInteractiveCard(sock, chatId, {
-            title: 'لوحة الحماية الشاملة.',
+            title: 'الحماية الشاملة.',
             body,
             buttons: [
-                selectMenuButton('🛡️ اختر قسم الحماية', [
+                selectMenuButton('اختر قسم الحماية', [
                     {
                         title: 'دروع الحماية',
                         rows: [
-                            { title: '🔔 قروب الإشعارات الرئيسي', description: getNotifyGroup() || 'غير محدد', id: '1' },
-                            { title: '⚡ مضاد السبام والتعليق', description: `قفل ${c.antiSpam?.lockSec || 15}ث عند +${c.antiSpam?.maxMessages || 5} رسائل`, id: '2' },
-                            { title: '🖼️ حذف حالات القروب', description: badge(c.antiStatus?.enabled), id: '3' },
-                            { title: '📋 الطلبات والدخول', description: `قبول بدون جهاز: ${badge(c.joinGuard?.autoApproveNoDevice)}`, id: '4' },
-                            { title: '🤖 طرد رابطي البوتات', description: badge(c.antiBotLink?.enabled), id: '5' },
-                            { title: '📇 حماية جهات الاتصال', description: badge(c.antiContact?.enabled !== false), id: '6' },
-                            { title: '🔗 حذف الروابط تلقائياً', description: badge(c.antiLink?.enabled !== false), id: '7' },
-                            { title: '📡 مراقب المشرفين والأجهزة', description: badge(c.adminMonitor?.enabled !== false), id: '8' },
+                            { title: 'قروب الإشعارات الرئيسي', description: getNotifyGroup() || 'تلقائي للأونر', id: '1' },
+                            { title: 'مضاد السبام والتعليق', description: `قفل ${c.antiSpam?.lockSec || 15}ث عند +${c.antiSpam?.maxMessages || 5} رسائل`, id: '2' },
+                            { title: 'حذف حالات القروب', description: stateOf(c.antiStatus?.enabled), id: '3' },
+                            { title: 'الطلبات والدخول', description: `قبول الآمنين: ${stateOf(c.joinGuard?.autoApproveNoDevice)}`, id: '4' },
+                            { title: 'طرد رابطي البوتات', description: stateOf(c.antiBotLink?.enabled), id: '5' },
+                            { title: 'حماية جهات الاتصال', description: stateOf(c.antiContact?.enabled !== false), id: '6' },
+                            { title: 'حذف الروابط تلقائياً', description: stateOf(c.antiLink?.enabled !== false), id: '7' },
+                            { title: 'مراقب المشرفين والأجهزة', description: stateOf(c.adminMonitor?.enabled !== false), id: '8' },
                         ],
                     },
                 ]),
-                quickButton('🔙 رجوع', '0'),
+                quickButton('رجوع', '0'),
             ],
             fallbackHint: '`1` إشعارات | `2` سبام | `3` حالات | `4` طلبات | `5` بوتات | `6` جهات | `7` روابط | `8` مراقب | `0` رجوع',
         });
@@ -334,12 +332,12 @@ ${dot(c.adminMonitor?.enabled !== false)} المراقب  ┊  🔔 \`${getNotif
     const showProtNotify = async () => {
         state = "PROT_NOTIFY";
         await sendInteractiveCard(sock, chatId, {
-            title: 'قروب الإشعارات الرئيسي.',
-            body: `📍 الحالي: \`${getNotifyGroup() || 'غير محدد'}\`\nأرسل *ID القروب* أو اضغط زر التعيين هنا.`,
+            title: 'قروب الإشعارات.',
+            body: `الحالي: \`${getNotifyGroup() || 'تلقائي للأونر'}\`\nأرسل ID القروب أو اضغط تعيين هذا القروب.`,
             buttons: [
-                ...(chatId.endsWith('@g.us') ? [quickButton('📍 تعيين هذا القروب', 'هنا')] : []),
-                quickButton('⛔ إزالة القروب', 'ايقاف'),
-                quickButton('🔙 رجوع', '0'),
+                ...(chatId.endsWith('@g.us') ? [quickButton('تعيين هذا القروب', 'هنا')] : []),
+                quickButton('إزالة القروب', 'ايقاف'),
+                quickButton('رجوع', '0'),
             ],
             fallbackHint: 'اكتب *هنا* (داخل قروب) أو ID القروب أو `0` للرجوع',
         });
@@ -349,16 +347,14 @@ ${dot(c.adminMonitor?.enabled !== false)} المراقب  ┊  🔔 \`${getNotif
         state = "PROT_SPAM";
         const sp = getProtectionConfig().antiSpam || {};
         await sendInteractiveCard(sock, chatId, {
-            title: 'مضاد السبام والإغراق.',
+            title: 'مضاد السبام.',
             body:
-                `✦ الحالة العامة: ${badge(sp.enabled)}\n` +
-                `✦ الحد: +${sp.maxMessages || 5} رسائل ← قفل ${sp.lockSec || 15}ث\n` +
-                `✦ منع رسائل التعليق (Virtex): ${badge(sp.antiVirtex !== false)}\n` +
-                `_للقروب الحالي فقط: \`.سبام تشغيل\` / \`.سبام ايقاف\`_`,
+                `الحالة العامة: ${sp.enabled ? 'مفعّل' : 'متوقف'}\n` +
+                `الحد: +${sp.maxMessages || 5} رسائل · قفل ${sp.lockSec || 15}ث · Virtex: ${sp.antiVirtex !== false ? 'مفعّل' : 'متوقف'}`,
             buttons: [
-                quickButton(sp.enabled ? '⛔ إيقاف عام' : '✅ تشغيل عام', '1'),
-                quickButton(sp.antiVirtex !== false ? '⛔ إيقاف Virtex' : '✅ تشغيل Virtex', '2'),
-                quickButton('🔙 رجوع', '0'),
+                quickButton(sp.enabled ? 'إيقاف عام' : 'تشغيل عام', '1'),
+                quickButton(sp.antiVirtex !== false ? 'إيقاف Virtex' : 'تشغيل Virtex', '2'),
+                quickButton('رجوع', '0'),
             ],
             fallbackHint: '`1` تشغيل/إيقاف | `2` Virtex | `0` رجوع',
         });
@@ -370,13 +366,12 @@ ${dot(c.adminMonitor?.enabled !== false)} المراقب  ┊  🔔 \`${getNotif
         await sendInteractiveCard(sock, chatId, {
             title: 'حذف حالات القروب.',
             body:
-                `✦ الحالة العامة: ${badge(st.enabled)}\n` +
-                `✦ استثناء المشرفين والأونر: ${badge(st.exemptAdmins !== false)}\n` +
-                `_للقروب الحالي فقط: \`.حالات تشغيل\` / \`.حالات ايقاف\`_`,
+                `الحالة العامة: ${st.enabled ? 'مفعّل' : 'متوقف'}\n` +
+                `استثناء المشرفين: ${st.exemptAdmins !== false ? 'مفعّل' : 'متوقف'}`,
             buttons: [
-                quickButton(st.enabled ? '⛔ إيقاف عام' : '✅ تشغيل عام', '1'),
-                quickButton('👮 تبديل استثناء المشرفين', '2'),
-                quickButton('🔙 رجوع', '0'),
+                quickButton(st.enabled ? 'إيقاف عام' : 'تشغيل عام', '1'),
+                quickButton('استثناء المشرفين', '2'),
+                quickButton('رجوع', '0'),
             ],
             fallbackHint: '`1` تشغيل/إيقاف | `2` مشرفين | `0` رجوع',
         });
@@ -387,17 +382,23 @@ ${dot(c.adminMonitor?.enabled !== false)} المراقب  ┊  🔔 \`${getNotif
         const jg = getProtectionConfig().joinGuard || {};
         const em = jg.entryMessage || {};
         await sendInteractiveCard(sock, chatId, {
-            title: 'الطلبات والدخول التلقائي.',
+            title: 'الطلبات والدخول.',
             body:
-                `✦ الفحص: ${badge(jg.enabled !== false)}  ┊  رسالة دخول: ${badge(em.enabled !== false)}\n` +
-                `✦ قبول بدون جهاز: ${badge(jg.autoApproveNoDevice)}  ┊  رفض رابطين: ${badge(jg.rejectLinkedRequests)}`,
+                `قبول الآمنين: ${jg.autoApproveNoDevice ? 'مفعّل' : 'متوقف'} · رفض الرابطين: ${jg.rejectLinkedRequests ? 'مفعّل' : 'متوقف'}\n` +
+                `رسالة الدخول: ${em.enabled !== false ? 'مفعّلة' : 'متوقفة'}`,
             buttons: [
-                quickButton(jg.autoApproveNoDevice ? '⛔ إيقاف قبول بدون جهاز' : '✅ تفعيل قبول بدون جهاز', '2'),
-                quickButton(jg.rejectLinkedRequests ? '⛔ إيقاف رفض الرابطين' : '✅ تفعيل رفض الرابطين', '3'),
-                quickButton(em.enabled !== false ? '⛔ إيقاف رسالة الدخول' : '✅ تفعيل رسالة الدخول', '4'),
-                quickButton('🔙 رجوع', '0'),
+                selectMenuButton('تعديل الخيارات', [{
+                    title: 'خيارات الطلبات والدخول',
+                    rows: [
+                        { title: jg.autoApproveNoDevice ? 'إيقاف قبول الآمنين' : 'تفعيل قبول الآمنين', description: 'قبول من ليس لديه جهاز مرتبط', id: '2' },
+                        { title: jg.rejectLinkedRequests ? 'إيقاف رفض الرابطين' : 'تفعيل رفض الرابطين', description: 'رفض رابطي الأجهزة تلقائياً', id: '3' },
+                        { title: em.enabled !== false ? 'إيقاف رسالة الدخول' : 'تفعيل رسالة الدخول', description: 'الترحيب التلقائي عند الدخول', id: '4' },
+                        { title: 'تعديل نص الترحيب', description: 'تغيير رسالة الدخول الافتراضية', id: '5' },
+                    ],
+                }]),
+                quickButton('رجوع', '0'),
             ],
-            fallbackHint: '`1` الفحص | `2` بدون جهاز | `3` رفض رابطين | `4` ترحيب | `5` تعديل النص | `0` رجوع',
+            fallbackHint: '`1` الفحص | `2` آمنين | `3` رفض رابطين | `4` ترحيب | `5` تعديل النص | `0` رجوع',
         });
     };
 
@@ -405,15 +406,14 @@ ${dot(c.adminMonitor?.enabled !== false)} المراقب  ┊  🔔 \`${getNotif
         state = "PROT_ANTIBOT";
         const ab = getProtectionConfig().antiBotLink || {};
         await sendInteractiveCard(sock, chatId, {
-            title: 'طرد رابطي البوتات بعد الدخول.',
+            title: 'طرد رابطي البوتات.',
             body:
-                `✦ الحالة العامة: ${badge(ab.enabled)}\n` +
-                `✦ استثناء المشرفين والأونر: ${badge(ab.exemptAdmins !== false)}\n` +
-                `_للقروب الحالي: \`.طرد_بوت تشغيل\`_`,
+                `الحالة العامة: ${ab.enabled ? 'مفعّل' : 'متوقف'}\n` +
+                `استثناء المشرفين: ${ab.exemptAdmins !== false ? 'مفعّل' : 'متوقف'}`,
             buttons: [
-                quickButton(ab.enabled ? '⛔ إيقاف عام' : '✅ تشغيل عام', '1'),
-                quickButton('👮 تبديل استثناء المشرفين', '2'),
-                quickButton('🔙 رجوع', '0'),
+                quickButton(ab.enabled ? 'إيقاف عام' : 'تشغيل عام', '1'),
+                quickButton('استثناء المشرفين', '2'),
+                quickButton('رجوع', '0'),
             ],
             fallbackHint: '`1` تشغيل/إيقاف | `2` مشرفين | `0` رجوع',
         });
@@ -425,13 +425,18 @@ ${dot(c.adminMonitor?.enabled !== false)} المراقب  ┊  🔔 \`${getNotif
         await sendInteractiveCard(sock, chatId, {
             title: 'حماية جهات الاتصال.',
             body:
-                `✦ الحماية: ${badge(ac.enabled !== false)}\n` +
-                `✦ استثناء المشرفين: ${badge(ac.exemptAdmins !== false)}  ┊  الطرد: ${badge(ac.kickNonAdmins !== false)}`,
+                `الحالة: ${ac.enabled !== false ? 'مفعّل' : 'متوقف'}\n` +
+                `استثناء المشرفين: ${ac.exemptAdmins !== false ? 'مفعّل' : 'متوقف'} · الطرد: ${ac.kickNonAdmins !== false ? 'مفعّل' : 'متوقف'}`,
             buttons: [
-                quickButton(ac.enabled !== false ? '⛔ إيقاف' : '✅ تشغيل', '1'),
-                quickButton('👮 استثناء المشرفين', '2'),
-                quickButton('🚫 تبديل الطرد', '3'),
-                quickButton('🔙 رجوع', '0'),
+                selectMenuButton('تعديل الخيارات', [{
+                    title: 'خيارات جهات الاتصال',
+                    rows: [
+                        { title: ac.enabled !== false ? 'إيقاف الحماية' : 'تشغيل الحماية', description: 'تشغيل أو إيقاف حذف جهات الاتصال', id: '1' },
+                        { title: 'تبديل استثناء المشرفين', description: ac.exemptAdmins !== false ? 'مفعّل حالياً' : 'متوقف حالياً', id: '2' },
+                        { title: ac.kickNonAdmins !== false ? 'حذف فقط (إيقاف الطرد)' : 'تفعيل الطرد', description: 'طرد مرسل جهة الاتصال غير المشرف', id: '3' },
+                    ],
+                }]),
+                quickButton('رجوع', '0'),
             ],
             fallbackHint: '`1` تشغيل/إيقاف | `2` مشرفين | `3` طرد | `0` رجوع',
         });
@@ -441,15 +446,20 @@ ${dot(c.adminMonitor?.enabled !== false)} المراقب  ┊  🔔 \`${getNotif
         state = "PROT_LINKS";
         const al = getProtectionConfig().antiLink || {};
         await sendInteractiveCard(sock, chatId, {
-            title: 'حذف الروابط تلقائياً.',
+            title: 'حذف الروابط.',
             body:
-                `✦ الحماية: ${badge(al.enabled !== false)}\n` +
-                `✦ استثناء المشرفين: ${badge(al.exemptAdmins !== false)}  ┊  الطرد: ${badge(al.kickNonAdmins)}`,
+                `الحالة: ${al.enabled !== false ? 'مفعّل' : 'متوقف'}\n` +
+                `استثناء المشرفين: ${al.exemptAdmins !== false ? 'مفعّل' : 'متوقف'} · الطرد: ${al.kickNonAdmins ? 'مفعّل' : 'متوقف'}`,
             buttons: [
-                quickButton(al.enabled !== false ? '⛔ إيقاف' : '✅ تشغيل', '1'),
-                quickButton('👮 استثناء المشرفين', '2'),
-                quickButton('🚫 تبديل الطرد', '3'),
-                quickButton('🔙 رجوع', '0'),
+                selectMenuButton('تعديل الخيارات', [{
+                    title: 'خيارات الروابط',
+                    rows: [
+                        { title: al.enabled !== false ? 'إيقاف الحماية' : 'تشغيل الحماية', description: 'تشغيل أو إيقاف حذف الروابط', id: '1' },
+                        { title: 'تبديل استثناء المشرفين', description: al.exemptAdmins !== false ? 'مفعّل حالياً' : 'متوقف حالياً', id: '2' },
+                        { title: al.kickNonAdmins ? 'حذف فقط (إيقاف الطرد)' : 'تفعيل الطرد', description: 'طرد مرسل الرابط غير المشرف', id: '3' },
+                    ],
+                }]),
+                quickButton('رجوع', '0'),
             ],
             fallbackHint: '`1` تشغيل/إيقاف | `2` مشرفين | `3` طرد | `0` رجوع',
         });
@@ -463,14 +473,18 @@ ${dot(c.adminMonitor?.enabled !== false)} المراقب  ┊  🔔 \`${getNotif
         await sendInteractiveCard(sock, chatId, {
             title: 'مراقب المشرفين والأجهزة.',
             body:
-                `✦ مراقب المشرفين: ${badge(am.enabled !== false)}\n` +
-                `✦ مراقب الأجهزة (${dm.intervalSec || 10}ث): ${badge(dm.enabled !== false)}\n` +
-                `✦ تنبيه بالقروب الرئيسي: ${badge(dm.notifyInGroup !== false)}`,
+                `مراقب المشرفين: ${am.enabled !== false ? 'مفعّل' : 'متوقف'}\n` +
+                `مراقب الأجهزة (${dm.intervalSec || 10}ث): ${dm.enabled !== false ? 'مفعّل' : 'متوقف'}`,
             buttons: [
-                quickButton('🛡️ تبديل مراقب المشرفين', '1'),
-                quickButton('📱 تبديل مراقب الأجهزة', '2'),
-                quickButton('🔔 تبديل تنبيه القروب', '3'),
-                quickButton('🔙 رجوع', '0'),
+                selectMenuButton('تعديل المراقبة', [{
+                    title: 'خيارات المراقبة',
+                    rows: [
+                        { title: am.enabled !== false ? 'إيقاف مراقب المشرفين' : 'تشغيل مراقب المشرفين', description: 'رصد الترقية والسحب في كل القروبات', id: '1' },
+                        { title: dm.enabled !== false ? 'إيقاف مراقب الأجهزة' : 'تشغيل مراقب الأجهزة', description: 'فحص الأجهزة المرتبطة بالحساب', id: '2' },
+                        { title: 'تبديل التنبيه بالقروب الرئيسي', description: dm.notifyInGroup !== false ? 'مفعّل حالياً' : 'متوقف حالياً', id: '3' },
+                    ],
+                }]),
+                quickButton('رجوع', '0'),
             ],
             fallbackHint: '`1` مشرفين | `2` أجهزة | `3` قروب | `0` رجوع',
         });
@@ -486,23 +500,23 @@ ${dot(c.adminMonitor?.enabled !== false)} المراقب  ┊  🔔 \`${getNotif
         await sendInteractiveCard(sock, chatId, {
             title: 'تحكم البوت واللوق.',
             body:
-                `✦ البوت: ${botOn ? '✅ يعمل' : '⛔ متوقف'}  ┊  وضع النخبة: ${modeOn ? '✅' : '⛔'}\n` +
-                `✦ اللوق: ${logsOn ? '✅ ظاهر' : '🔕 مخفي'}  ┊  التقييد: ${cd.enabled ? '✅ ' + cd.seconds + 'ث' : '⛔'}`,
+                `البوت: ${botOn ? 'يعمل' : 'متوقف'} · وضع النخبة: ${modeOn ? 'مفعّل' : 'للجميع'}\n` +
+                `اللوق: ${logsOn ? 'ظاهر' : 'مخفي'} · التقييد: ${cd.enabled ? cd.seconds + 'ث' : 'مغلق'}`,
             buttons: [
-                selectMenuButton('♻️ خيارات البوت', [
+                selectMenuButton('خيارات البوت', [
                     {
                         title: 'تحكم النظام',
                         rows: [
-                            { title: botOn ? '⛔ إيقاف البوت' : '✅ تشغيل البوت', description: 'تشغيل أو إيقاف استجابة البوت', id: '1' },
-                            { title: modeOn ? '🌐 وضع الجميع' : '👑 وضع النخبة فقط', description: 'تقييد البوت على النخبة أو فتحه للجميع', id: '2' },
-                            { title: logsOn ? '🔕 إخفاء لوق التيرمنال' : '📜 إظهار لوق التيرمنال', description: 'تبديل عرض السجلات في التيرمنال', id: '4' },
-                            { title: cd.enabled ? '⛔ إيقاف تقييد الردود' : '⏱️ تشغيل تقييد الردود', description: `المهلة الحالية: ${cd.seconds} ثوانٍ`, id: '5' },
-                            { title: '🔄 إعادة تشغيل البوت (ريستارت)', description: 'إعادة تشغيل آمنة مع حفظ الجلسة', id: '3' },
+                            { title: botOn ? 'إيقاف البوت' : 'تشغيل البوت', description: 'تشغيل أو إيقاف استجابة البوت', id: '1' },
+                            { title: modeOn ? 'فتح للجميع' : 'وضع النخبة فقط', description: 'تقييد البوت على النخبة أو فتحه للجميع', id: '2' },
+                            { title: logsOn ? 'إخفاء اللوق' : 'إظهار اللوق', description: 'تبديل عرض سجلات التيرمنال', id: '4' },
+                            { title: cd.enabled ? 'إيقاف تقييد الردود' : 'تشغيل تقييد الردود', description: `المهلة: ${cd.seconds}ث`, id: '5' },
+                            { title: 'إعادة تشغيل (ريستارت)', description: 'إعادة تشغيل آمنة مع حفظ الجلسة', id: '3' },
                         ],
                     },
                 ]),
-                quickButton(logsOn ? '🔕 إخفاء اللوق' : '📜 إظهار اللوق', '4'),
-                quickButton('🔙 رجوع', '0'),
+                quickButton(logsOn ? 'إخفاء اللوق' : 'إظهار اللوق', '4'),
+                quickButton('رجوع', '0'),
             ],
             fallbackHint: '`1` البوت | `2` نخبة | `3` ريستارت | `4` اللوق | `5` التقييد | `0` رجوع',
         });
@@ -511,17 +525,17 @@ ${dot(c.adminMonitor?.enabled !== false)} المراقب  ┊  🔔 \`${getNotif
     const showThemeMenu = async () => {
         state = "THEME_MENU";
         const folders = getThemes();
-        if (!folders.length) return sendSimple('الثيمات.', '⚠️ لا توجد ثيمات مثبتة.');
+        if (!folders.length) return sendSimple('الثيمات.', 'لا توجد ثيمات مثبتة.');
         const settingsPath = join(themesDir, "settings.txt");
         const current = fs.existsSync(settingsPath)
             ? fs.readFileSync(settingsPath, "utf8").trim().replace(/[\[\]]/g, '')
             : '1';
 
         await sendInteractiveCard(sock, chatId, {
-            title: 'ثيمات التيرمنال — ATHEER.',
-            body: `🎨 الثيم الحالي: \`${THEME_LABELS[current] || current}\``,
+            title: 'ثيمات التيرمنال.',
+            body: `الثيم الحالي: \`${THEME_LABELS[current] || current}\``,
             buttons: [
-                selectMenuButton('🎨 اختر الثيم', [
+                selectMenuButton('اختر الثيم', [
                     {
                         title: 'ثيمات ATHEER',
                         rows: folders.map((f) => ({
@@ -531,7 +545,7 @@ ${dot(c.adminMonitor?.enabled !== false)} المراقب  ┊  🔔 \`${getNotif
                         })),
                     },
                 ]),
-                quickButton('🔙 رجوع', '0'),
+                quickButton('رجوع', '0'),
             ],
             fallbackHint: folders.map((f) => `\`${f}\` ${THEME_LABELS[f] || f}`).join('\n') + '\n`0` رجوع',
         });
@@ -542,12 +556,17 @@ ${dot(c.adminMonitor?.enabled !== false)} المراقب  ┊  🔔 \`${getNotif
         const accName = getCurrentAccountName() || "atheer";
         await sendInteractiveCard(sock, chatId, {
             title: 'إدارة الحساب.',
-            body: `👤 الحساب النشط: \`${accName}\``,
+            body: `الحساب النشط: \`${accName}\``,
             buttons: [
-                quickButton('✏️ تغيير الاسم', '1'),
-                quickButton('👋 تسجيل خروج', '2'),
-                quickButton('🗑️ حذف الحساب', '3'),
-                quickButton('🔙 رجوع', '0'),
+                selectMenuButton('خيارات الحساب', [{
+                    title: 'إدارة الحساب',
+                    rows: [
+                        { title: 'تغيير اسم الحساب', description: 'إعادة تسمية مجلد الحساب', id: '1' },
+                        { title: 'تسجيل خروج', description: 'فصل جلسة واتساب الحالية', id: '2' },
+                        { title: 'حذف الحساب', description: 'حذف الحساب نهائياً', id: '3' },
+                    ],
+                }]),
+                quickButton('رجوع', '0'),
             ],
             fallbackHint: '`1` تغيير الاسم | `2` تسجيل خروج | `3` حذف | `0` رجوع',
         });
@@ -559,16 +578,22 @@ ${dot(c.adminMonitor?.enabled !== false)} المراقب  ┊  🔔 \`${getNotif
         await sendInteractiveCard(sock, chatId, {
             title: `صلاحيات الأمر: ${temp.targetCmd}.`,
             body:
-                `✦ نخبة: ${s.elite === "on" ? "✅" : "❌"}  ┊  قفل: ${s.lock === "on" ? "✅" : "❌"}\n` +
-                `✦ مجموعات: ${s.group ? "✅" : "❌"}  ┊  خاص: ${s.prv ? "✅" : "❌"}`,
+                `نخبة: ${s.elite === "on" ? "مفعّل" : "لا"} · قفل: ${s.lock === "on" ? "مفعّل" : "لا"}\n` +
+                `مجموعات: ${s.group ? "نعم" : "لا"} · خاص: ${s.prv ? "نعم" : "لا"}`,
             buttons: [
-                quickButton('👑 تبديل نخبة', '1'),
-                quickButton('🔐 تبديل قفل', '2'),
-                quickButton('👥 مجموعات فقط', '3'),
-                quickButton('🔄 كل مكان', '5'),
-                quickButton('🔙 رجوع', '0'),
+                selectMenuButton('تعديل الصلاحيات', [{
+                    title: 'صلاحيات الأمر',
+                    rows: [
+                        { title: 'تبديل وضع النخبة', description: s.elite === "on" ? 'مفعّل حالياً' : 'للجميع حالياً', id: '1' },
+                        { title: 'تبديل كلمة السر (القفل)', description: s.lock === "on" ? 'مقفول حالياً' : 'مفتوح حالياً', id: '2' },
+                        { title: 'قروبات فقط', description: 'تشغيل الأمر في القروبات فقط', id: '3' },
+                        { title: 'خاص فقط', description: 'تشغيل الأمر في الخاص فقط', id: '4' },
+                        { title: 'في كل مكان', description: 'القروبات والخاص معاً', id: '5' },
+                    ],
+                }]),
+                quickButton('رجوع', '0'),
             ],
-            fallbackHint: '`1` نخبة | `2` قفل | `3` مجموعات | `4` خاص | `5` ضبط | `0` رجوع',
+            fallbackHint: '`1` نخبة | `2` قفل | `3` مجموعات | `4` خاص | `5` كل مكان | `0` رجوع',
         });
     };
 

@@ -453,7 +453,7 @@ const ON_WORDS  = new Set(['تشغيل', 'تفعيل', 'on']);
 const OFF_WORDS = new Set(['ايقاف', 'إيقاف', 'اطفاء', 'إطفاء', 'off']);
 
 function onOff(value) {
-    return value ? 'مفعّل ✅' : 'متوقف ⛔';
+    return value ? 'مفعّل' : 'متوقف';
 }
 
 async function reply(sock, msg, chatId, text) {
@@ -468,26 +468,21 @@ async function execute({ sock, msg, args }) {
     const sub0 = String(args?.[0] || '').toLowerCase().trim();
     const sub1 = String(args?.[1] || '').toLowerCase().trim();
 
-    // .روابط (بلا وسيط) → بطاقة حديثة بأزرار تفاعلية
     if (!sub0) {
         const groupEnabled  = isAntiLinkEnabledForGroup(chatId);
-        const globalEnabled = antiLink.enabled !== false;
-        const exemptAdmins  = antiLink.exemptAdmins !== false;
         const kickNonAdmins = antiLink.kickNonAdmins === true;
 
         return sendInteractiveCard(sock, chatId, {
-            title: 'حماية الروابط التلقائية.',
+            title: 'حماية الروابط.',
             body:
-                `✦ هذه المجموعة  ┊  ${onOff(groupEnabled)}\n` +
-                `✦ الحالة العامة  ┊  ${onOff(globalEnabled)}\n` +
-                `✦ استثناء المشرفين  ┊  ${onOff(exemptAdmins)}\n` +
-                `✦ طرد مرسل الرابط  ┊  ${onOff(kickNonAdmins)}`,
+                `الحالة هنا: ${onOff(groupEnabled)}\n` +
+                `الطرد عند الرابط: ${onOff(kickNonAdmins)}`,
             buttons: [
-                quickButton(groupEnabled ? '⛔ إيقاف الروابط' : '✅ تشغيل الروابط', groupEnabled ? '.روابط ايقاف' : '.روابط تشغيل'),
-                quickButton(kickNonAdmins ? '⛔ إيقاف الطرد' : '🚫 تفعيل الطرد', kickNonAdmins ? '.روابط طرد ايقاف' : '.روابط طرد تشغيل'),
-                quickButton('⚙️ الإعدادات', '.اعدادات'),
+                quickButton(groupEnabled ? 'إيقاف الآن' : 'تشغيل الآن', groupEnabled ? '.روابط ايقاف' : '.روابط تشغيل'),
+                quickButton(kickNonAdmins ? 'إيقاف الطرد' : 'تفعيل الطرد', kickNonAdmins ? '.روابط طرد ايقاف' : '.روابط طرد تشغيل'),
+                quickButton('الإعدادات', '.اعدادات'),
             ],
-            fallbackHint: '• `.روابط تشغيل` / `.روابط ايقاف`\n• `.روابط طرد تشغيل` / `.روابط طرد ايقاف`',
+            fallbackHint: '`.روابط تشغيل` | `.روابط ايقاف` | `.روابط طرد تشغيل`',
             quoted: msg,
         });
     }
