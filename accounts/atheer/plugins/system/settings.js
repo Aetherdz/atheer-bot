@@ -8,9 +8,7 @@ import fs from "fs";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
 import { jidDecode } from "@whiskeysockets/baileys";
-import { loadPlugins } from '../../engine/plugins.js';
 import chalk from 'chalk';
-import crypto from 'crypto';
 import configObj from '../../core/config.js';
 import {
     getProtectionConfig,
@@ -32,7 +30,6 @@ import {
     getJoinGuardForGroup,
     setGroupJoinGuard,
 } from '../../core/protectionConfig.js';
-import { updateEncryptionPassword } from '../../core/dataUtils.js';
 import { getBotLinkGroupSettings, setBotLinkGroupSetting, activateGroup, deactivateGroup } from '../../core/botLinkProtection.js';
 import {
     deleteAccount,
@@ -52,36 +49,10 @@ import {
     atheerCard,
     kvRow,
     statusMark,
-    noteBlock,
 } from '../../core/ui.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
-
-const SECRET_KEY = crypto.createHash('sha256').update(process.env.ATHEER_SESSION_SECRET || 'atheer_secure_session_v2').digest();
-
-function encryptText(text) {
-    try {
-        const iv = crypto.randomBytes(16);
-        const cipher = crypto.createCipheriv('aes-256-cbc', SECRET_KEY, iv);
-        let encrypted = cipher.update(text, 'utf8', 'base64');
-        encrypted += cipher.final('base64');
-        return iv.toString('base64') + ':' + encrypted;
-    } catch { return null; }
-}
-
-function decryptTextSafe(text) {
-    try {
-        const index = text.indexOf(':');
-        if (index === -1) return null;
-        const iv = Buffer.from(text.slice(0, index), 'base64');
-        const data = text.slice(index + 1);
-        const decipher = crypto.createDecipheriv('aes-256-cbc', SECRET_KEY, iv);
-        let decrypted = decipher.update(data, 'base64', 'utf8');
-        decrypted += decipher.final('utf8');
-        return decrypted;
-    } catch { return null; }
-}
 
 const Atheer = {
     command: "اعدادات",
@@ -89,15 +60,13 @@ const Atheer = {
     elite: "off",
     group: false,
     prv: false,
-    lock: "on",
+    lock: "off",
 };
 
 const botDir = join(__dirname, "../../");
 const rootDir = join(__dirname, "../../../../");
 const themesDir = join(botDir, "core", "themes");
-const passwordPath = join(rootDir, "ملف_الاتصال", "Password.txt");
 const configPath = join(botDir, "core", "config.js");
-const pluginsDir = join(botDir, "plugins");
 
 const activeSessions = new Map();
 const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
@@ -152,29 +121,6 @@ function setTheme(themeName) {
     } catch { return false; }
 }
 
-function getPassword() {
-    if (!fs.existsSync(passwordPath)) return "غير محددة";
-    try {
-        const decrypted = decryptTextSafe(fs.readFileSync(passwordPath, "utf-8"));
-        if (decrypted) return JSON.parse(decrypted).password || "غير محددة";
-        return "خطأ";
-    } catch { return "خطأ"; }
-}
-
-function setPassword(newPass) {
-    let existingData = { password: newPass, fingerprint: "" };
-    if (fs.existsSync(passwordPath)) {
-        try {
-            const decrypted = decryptTextSafe(fs.readFileSync(passwordPath, "utf-8"));
-            if (decrypted) {
-                const oldData = JSON.parse(decrypted);
-                if (oldData.fingerprint) existingData.fingerprint = oldData.fingerprint;
-            }
-        } catch {}
-    }
-    fs.writeFileSync(passwordPath, encryptText(JSON.stringify(existingData)), "utf-8");
-}
-
 async function performRestart(sock, msg) {
     const decode = (jid) => (jidDecode(jid)?.user || jid.split('@')[0]) + '@s.whatsapp.net';
     const sender = decode(msg.key.participant || msg.participant || msg.key.remoteJid);
@@ -186,63 +132,7 @@ async function performRestart(sock, msg) {
     process.exit(0);
 }
 
-function getAllPluginFiles(dir, fileList = []) {
-    if (!fs.existsSync(dir)) return [];
-    for (const file of fs.readdirSync(dir)) {
-        const filePath = join(dir, file);
-        if (fs.statSync(filePath).isDirectory()) getAllPluginFiles(filePath, fileList);
-        else if (file.endsWith(".js")) fileList.push(filePath);
-    }
-    return fileList;
-}
-
-async function findFileByCommand(cmdName) {
-    const escaped = cmdName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const files = getAllPluginFiles(pluginsDir);
-    for (const file of files) {
-        const content = fs.readFileSync(file, "utf8");
-        if (new RegExp(`command:\\s*(?:['"\`]${escaped}['"\`]|\\[[^\\]]*['"\`]${escaped}['"\`])`, 'i').test(content)) {
-            return file;
-        }
-    }
-    return null;
-}
-
-function readCommandSettings(filePath) {
-    const code = fs.readFileSync(filePath, "utf8");
-    const eliteMatch = code.match(/elite:\s*['"](on|off)['"]/i);
-    const lockMatch = code.match(/lock:\s*['"](on|off)['"]/i);
-    const groupMatch = code.match(/group:\s*(true|false)/i);
-    const prvMatch = code.match(/prv:\s*(true|false)/i);
-    return {
-        elite: eliteMatch ? eliteMatch[1].toLowerCase() : null,
-        lock: lockMatch ? lockMatch[1].toLowerCase() : null,
-        group: groupMatch ? groupMatch[1].toLowerCase() === 'true' : null,
-        prv: prvMatch ? prvMatch[1].toLowerCase() === 'true' : null,
-    };
-}
-
-function updateCommandSetting(filePath, setting, value) {
-    let code = fs.readFileSync(filePath, "utf8");
-    let regex, replacement;
-    if (setting === 'elite' || setting === 'lock') {
-        regex = new RegExp(`(${setting}:\\s*['"])(on|off)(['"]\\s*,?)`, 'i');
-        replacement = `$1${value}$3`;
-    } else if (setting === 'group' || setting === 'prv') {
-        regex = new RegExp(`(${setting}:\\s*)(true|false)(\\s*,?)`, 'i');
-        replacement = `$1${value}$3`;
-    }
-    if (regex && regex.test(code)) {
-        code = code.replace(regex, replacement);
-        fs.writeFileSync(filePath, code, "utf8");
-        return true;
-    }
-    return false;
-}
-
 const isBack = (s) => ['0', 'رجوع', 'عودة', 'الغاء', 'set_back'].includes(s);
-const badge = (v) => (v ? '✅ مفعّل' : '⛔ متوقف');
-const dot = (v) => (v ? '🟢' : '🔴');
 
 async function execute({ sock, msg }) {
     const chatId = msg.key.remoteJid;
@@ -256,7 +146,7 @@ async function execute({ sock, msg }) {
     }
 
     let state = "MAIN";
-    const temp = { password: "", targetFile: "", targetCmd: "", groupId: "", botLinkGroups: [] };
+    const temp = { groupId: "", botLinkGroups: [] };
     let timeoutId = null;
 
     const cleanupSession = () => {
@@ -277,11 +167,13 @@ async function execute({ sock, msg }) {
         state = "MAIN";
         const curPrefix = getConfigValue('prefix') || 'فارغ';
         const botOn = getConfigValue('bot') === 'on';
+        const modeOn = getConfigValue('mode') === 'on';
         const logsOn = isConsoleLogsEnabled();
         const cd = getCommandCooldown();
 
         const body = [
             kvRow('البوت', statusMark(botOn, 'يعمل', 'متوقف')),
+            kvRow('وضع النخبة', statusMark(modeOn, 'مفعّل (النخبة فقط)', 'مفتوح للجميع')),
             kvRow('البريفكس', `\`${curPrefix}\``),
             kvRow('اللوق', statusMark(logsOn, 'ظاهر', 'مخفي')),
             kvRow('التقييد', cd.enabled ? `${cd.seconds}ث` : 'مغلق'),
@@ -297,18 +189,18 @@ async function execute({ sock, msg }) {
                         rows: [
                             { title: 'الحماية', id: '1' },
                             { title: 'البوت واللوق', id: '2' },
-                            { title: 'صلاحيات الأوامر', id: '3' },
+                            { title: modeOn ? 'وضع النخبة: إيقاف' : 'وضع النخبة: تشغيل', id: '3' },
                             { title: 'البريفكس', id: '4' },
-                            { title: 'كلمة السر', id: '5' },
-                            { title: 'الثيمات', id: '6' },
-                            { title: 'الحساب', id: '7' },
+                            { title: 'الثيمات', id: '5' },
+                            { title: 'الحساب', id: '6' },
                         ],
                     },
                 ]),
                 quickButton('الحماية', '1'),
+                quickButton(modeOn ? 'فتح للجميع' : 'للنخبة فقط', '3'),
                 DEV_BUTTON,
             ],
-            fallbackHint: '`1` الحماية | `2` البوت | `3` الأوامر | `4` البريفكس | `5` الباسوورد | `6` الثيم | `7` الحساب',
+            fallbackHint: '`1` الحماية | `2` البوت | `3` وضع النخبة | `4` البريفكس | `5` الثيم | `6` الحساب',
             quoted,
         });
     };
@@ -663,31 +555,6 @@ async function execute({ sock, msg }) {
         });
     };
 
-    const showCmdSettingsMenu = async () => {
-        state = "CMD_EDIT";
-        const s = readCommandSettings(temp.targetFile);
-        await sendInteractiveCard(sock, chatId, {
-            title: `صلاحيات الأمر: ${temp.targetCmd}.`,
-            body:
-                `نخبة: ${s.elite === "on" ? "مفعّل" : "لا"} · قفل: ${s.lock === "on" ? "مفعّل" : "لا"}\n` +
-                `مجموعات: ${s.group ? "نعم" : "لا"} · خاص: ${s.prv ? "نعم" : "لا"}`,
-            buttons: [
-                selectMenuButton('تعديل الصلاحيات', [{
-                    title: 'صلاحيات الأمر',
-                    rows: [
-                        { title: 'تبديل النخبة', id: '1' },
-                        { title: 'تبديل القفل', id: '2' },
-                        { title: 'قروبات فقط', id: '3' },
-                        { title: 'خاص فقط', id: '4' },
-                        { title: 'كل مكان', id: '5' },
-                    ],
-                }]),
-                quickButton('رجوع', '0'),
-            ],
-            fallbackHint: '`1` نخبة | `2` قفل | `3` مجموعات | `4` خاص | `5` كل مكان | `0` رجوع',
-        });
-    };
-
     /* ======================== معالج الضغط والرسائل ======================== */
 
     const listener = async ({ messages }) => {
@@ -702,25 +569,23 @@ async function execute({ sock, msg }) {
             if (state === "MAIN") {
                 if (input === "1" || input === "حماية" || input === "الحماية") return showProtectionMenu();
                 if (input === "2" || input === "بوت" || input === "البوت") return showBotMenu();
-                if (input === "3" || input === "اوامر" || input === "الأوامر") {
-                    state = "CMD_WAIT";
-                    return sendSimple('تخصيص أمر.', '✍️ أرسل *اسم الأمر* المراد تعديله (أو `0` للرجوع):');
+                if (input === "3" || input === "نخبة" || input === "وضع" || input.includes("وضع النخبة")) {
+                    const next = getConfigValue('mode') === 'on' ? 'off' : 'on';
+                    updateConfigFile('mode', next);
+                    await sendSimple(
+                        'وضع النخبة.',
+                        next === 'on'
+                            ? `${kvRow('الحالة', statusMark(true))}\nالبوت يتجاهل أوامر غير النخبة الآن.`
+                            : `${kvRow('الحالة', statusMark(false))}\nالكل يستطيع استخدام الأوامر الآن (عدا أوامر النخبة).`
+                    );
+                    return showMainMenu();
                 }
                 if (input === "4" || input === "بريفكس" || input === "البريفكس") {
                     state = "PREFIX_WAIT";
                     return sendSimple('تغيير البريفكس.', `البريفكس الحالي: \`${getConfigValue('prefix') || 'فارغ'}\`\nأرسل الرمز الجديد أو *فارغ* (أو \`0\` للرجوع):`);
                 }
-                if (input === "5" || input === "باسوورد" || input === "كلمة السر") {
-                    state = "PASS_VIEW";
-                    return sendInteractiveCard(sock, chatId, {
-                        title: 'كلمة سر القفل.',
-                        body: `🔑 الحالية: \`${getPassword()}\``,
-                        buttons: [quickButton('✏️ تغيير كلمة السر', 'تغير'), quickButton('🔙 رجوع', '0')],
-                        fallbackHint: 'اكتب *تغير* للتعديل أو `0` للرجوع',
-                    });
-                }
-                if (input === "6" || input === "ثيم" || input === "الثيمات") return showThemeMenu();
-                if (input === "7" || input === "حساب" || input === "الحساب") return showAccountMenu();
+                if (input === "5" || input === "ثيم" || input === "الثيمات") return showThemeMenu();
+                if (input === "6" || input === "حساب" || input === "الحساب") return showAccountMenu();
                 return;
             }
 
@@ -1005,64 +870,12 @@ async function execute({ sock, msg }) {
                 return;
             }
 
-            if (state === "CMD_WAIT") {
-                if (isBack(input)) return showMainMenu();
-                const cmdName = input.split(" ")[0];
-                const filePath = await findFileByCommand(cmdName);
-                if (!filePath) return sendSimple('غير موجود.', '❌ لم يتم العثور على الأمر، حاول مجدداً أو `0` للرجوع.');
-                if (filePath.includes("settings.js")) return sendSimple('محمي.', '⚠️ أمر الإعدادات محمي.');
-                temp.targetFile = filePath;
-                temp.targetCmd = cmdName;
-                return showCmdSettingsMenu();
-            }
-
-            if (state === "CMD_EDIT") {
-                if (isBack(input)) return showMainMenu();
-                const s = readCommandSettings(temp.targetFile);
-                let changed = false;
-                if (input === "1") { updateCommandSetting(temp.targetFile, "elite", s.elite === "on" ? "off" : "on"); changed = true; }
-                else if (input === "2") { updateCommandSetting(temp.targetFile, "lock", s.lock === "on" ? "off" : "on"); changed = true; }
-                else if (input === "3") { updateCommandSetting(temp.targetFile, "group", "true"); updateCommandSetting(temp.targetFile, "prv", "false"); changed = true; }
-                else if (input === "4") { updateCommandSetting(temp.targetFile, "prv", "true"); updateCommandSetting(temp.targetFile, "group", "false"); changed = true; }
-                else if (input === "5") { updateCommandSetting(temp.targetFile, "group", "false"); updateCommandSetting(temp.targetFile, "prv", "false"); changed = true; }
-                if (changed) {
-                    try { await loadPlugins(); } catch {}
-                    return showCmdSettingsMenu();
-                }
-                return;
-            }
-
             if (state === "PREFIX_WAIT") {
                 if (isBack(input)) return showMainMenu();
                 if (input.includes(" ")) return;
                 const newPrefix = input === "فارغ" ? "" : input;
                 updateConfigFile('prefix', newPrefix);
                 await sendSimple('تم التحديث.', `✅ البريفكس الجديد: \`${newPrefix || '(فارغ)'}\``);
-                cleanupSession();
-                return;
-            }
-
-            if (state === "PASS_VIEW") {
-                if (isBack(input)) return showMainMenu();
-                if (input === "تغير" || input === "تغيير") {
-                    state = "PASS_NEW";
-                    return sendSimple('تغيير كلمة السر.', '🔑 أرسل كلمة السر الجديدة (أو `0` للرجوع):');
-                }
-                return;
-            }
-            if (state === "PASS_NEW") {
-                if (isBack(input)) return showMainMenu();
-                temp.password = input;
-                state = "PASS_CONFIRM";
-                return sendSimple('تأكيد كلمة السر.', '🔑 أعد كتابة كلمة السر للتأكيد:');
-            }
-            if (state === "PASS_CONFIRM") {
-                if (input === temp.password) {
-                    setPassword(temp.password);
-                    await sendSimple('تم التحديث.', `✅ كلمة السر الجديدة: \`${temp.password}\``);
-                } else {
-                    await sendSimple('خطأ.', '❌ كلمتا السر غير متطابقتين.');
-                }
                 cleanupSession();
                 return;
             }

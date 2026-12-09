@@ -481,7 +481,7 @@ async function execute({ sock, msg, args }) {
             buttons: [
                 quickButton(groupEnabled ? 'إيقاف الآن' : 'تشغيل الآن', groupEnabled ? '.روابط ايقاف' : '.روابط تشغيل'),
                 quickButton(kickNonAdmins ? 'إيقاف الطرد' : 'تفعيل الطرد', kickNonAdmins ? '.روابط طرد ايقاف' : '.روابط طرد تشغيل'),
-                quickButton('الإعدادات', '.اعدادات'),
+                quickButton('إعدادات القروب', '.ضبط'),
             ],
             fallbackHint: '`.روابط تشغيل` | `.روابط ايقاف`',
             quoted: msg,

@@ -135,7 +135,7 @@ async function execute({ sock, msg, args }) {
         ].join('\n'),
         buttons: [
             quickButton(enabledHere ? 'إيقاف الآن' : 'تشغيل الآن', enabledHere ? '.حالات ايقاف' : '.حالات تشغيل'),
-            quickButton('الإعدادات', '.اعدادات'),
+            quickButton('إعدادات القروب', '.ضبط'),
         ],
         fallbackHint: '`.حالات تشغيل` | `.حالات ايقاف`',
         quoted: msg,

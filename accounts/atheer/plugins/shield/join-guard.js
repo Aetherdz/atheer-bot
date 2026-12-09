@@ -727,6 +727,7 @@ async function handleRequestsCommand(sock, msg, args, chatId) {
                     { title: 'فحص المشبوهين', id: '.طلبات فحص' },
                     { title: 'رفض الكل', id: '.طلبات رفض_سؤال' },
                     { title: 'الإعدادات', id: '.طلبات اعدادات' },
+                    { title: 'إعدادات القروب', id: '.ضبط' },
                     { title: 'كل القروبات', id: '.طلبات كل' },
                 ],
             }]),

@@ -1,5 +1,5 @@
 // ══════════════════════════════════════════════════════════════════════════════
-//  all.test.js — مدخل واحد يشغّل كل اختبارات v2.4.7 في عملية واحدة بالتسلسل
+//  all.test.js — مدخل واحد يشغّل كل اختبارات v2.4.8 في عملية واحدة بالتسلسل
 //  (حماية protection.json/owners.json من كتابة متوازية بين عمليات الاختبار)
 // ══════════════════════════════════════════════════════════════════════════════
 
@@ -8,3 +8,5 @@ import './join-guard-add.test.js';
 import './adkhul.test.js';
 import './owners.test.js';
 import './group-suspend.test.js';
+import './mode.test.js';
+import './group-tune.test.js';

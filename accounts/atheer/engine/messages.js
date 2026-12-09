@@ -5,7 +5,6 @@ import waUtils from "./waUtils.js";
 import fs from "fs";
 import path from "path";
 import chalk from "chalk";
-import crypto from "crypto";
 import { DisconnectReason } from "@whiskeysockets/baileys";
 import { fileURLToPath } from "url";
 import { isRateLimitError } from "./waCache.js";
@@ -25,11 +24,14 @@ let plugins = null;
 // Persistent per-chat lock registry — NOT wiped per message.
 const activeListeners = new Map(); // chatId -> cleanup fn
 
+// أوامر إدارة النظام الحرجة: تبقى للنخبة/الأونر بصمت (بدون أي رد) حتى لا يعطّل أحد البوت.
+// كل ما عداها متاح للجميع، والتحكم عبر «وضع النخبة».
+const ADMIN_ONLY_COMMANDS = new Set(["اعدادات", "تحديث", "نخبة"]);
+
 // Per-socket attachment state (WeakMap) + enhanced wrapper cache (WeakMap).
 const socketAttachState = new WeakMap(); // sock -> detach()
 const enhancedSockCache = new WeakMap(); // sock -> enhancedSock
 
-const passwordPath = path.join(__dirname, "../../../ملف_الاتصال/Password.txt");
 const configPath = path.join(__dirname, "..", "core", "config.js");
 
 const dataDir = path.join(__dirname, "..", "core", "data");
@@ -74,42 +76,6 @@ export function logToHistory(logData) {
     .catch(() => {});
 
   return historyWriteQueue;
-}
-
-// ────────────────────────────────────────────────────────────────
-//  Crypto / password helpers
-// ────────────────────────────────────────────────────────────────
-const SECRET_KEY = crypto.createHash("sha256").update(process.env.ATHEER_SESSION_SECRET || "atheer_secure_session_v2").digest();
-
-function decryptTextSafe(text) {
-  try {
-    const index = text.indexOf(":");
-    if (index === -1) return null;
-    const ivBase64 = text.slice(0, index);
-    const data = text.slice(index + 1);
-    const iv = Buffer.from(ivBase64, "base64");
-    const decipher = crypto.createDecipheriv("aes-256-cbc", SECRET_KEY, iv);
-    let decrypted = decipher.update(data, "base64", "utf8");
-    decrypted += decipher.final("utf8");
-    return decrypted;
-  } catch (err) {
-    return null;
-  }
-}
-
-function getSystemPassword() {
-  if (!fs.existsSync(passwordPath)) return null;
-  try {
-    const encryptedContent = fs.readFileSync(passwordPath, "utf8");
-    const decryptedJson = decryptTextSafe(encryptedContent);
-    if (decryptedJson) {
-      const data = JSON.parse(decryptedJson);
-      return data.password;
-    }
-  } catch (e) {
-    return null;
-  }
-  return null;
 }
 
 const normalizeJid = (jid) => (jid ? jid.split("@")[0].split(":")[0] : "");
@@ -551,9 +517,10 @@ ELITE  : ${eliteStatus}`;
   }
 
   const executeWithPermissions = async () => {
-    if (handler.elite === "on" && !senderIsElite && !msg.key.fromMe && !isOwner) {
-      return await safeSendMessage(sock, chatId, { text: "تسويها ثاني تنجلد" }, { quoted: msg });
-    }
+    // صلاحيات الأوامر أُلغيت بالكامل: كل الأوامر متاحة للجميع.
+    // التحكم الوحيد صار عبر «وضع النخبة» (.وضع on/off) من الأعلى.
+    // أوامر إدارة النظام الحرجة فقط تبقى للنخبة، وبصمت تام دون أي رد.
+    if (ADMIN_ONLY_COMMANDS.has(command) && !senderIsElite && !msg.key.fromMe && !isOwner) return;
 
     try {
       // Zero-cost prototype delegation; per-message isElite is race-free.
@@ -574,116 +541,5 @@ ELITE  : ${eliteStatus}`;
     }
   };
 
-  if (handler.lock === "on" && !msg.key.fromMe && !isOwner) {
-    const storedPassword = getSystemPassword();
-
-    if (!storedPassword) {
-      await executeWithPermissions();
-      return;
-    }
-
-    const password = storedPassword.trim().toUpperCase();
-
-    await safeSendMessage(sock, chatId, { react: { text: "🔐", key: msg.key } });
-    console.log(chalk.cyan(`[LOCK] Password Required for ${command}`));
-    logToHistory(`__________________\n[LOCK] REQ PASS\nCMD: ${command}\nUSER: ${sender.pn}\n__________________`);
-
-    let attempts = 0;
-    let timeoutId = null;
-
-    const cleanupLock = () => {
-      if (timeoutId) clearTimeout(timeoutId);
-      try { sock.ev.off("messages.upsert", lockListener); } catch (e) {}
-      sock.activeListeners.delete(chatId);
-    };
-
-    sock.activeListeners.set(chatId, cleanupLock);
-
-    timeoutId = setTimeout(async () => {
-      cleanupLock();
-      console.log(chalk.red(`[LOCK] TIMEOUT`));
-      logToHistory(`__________________\n[LOCK] TIMEOUT\nCMD: ${command}\n__________________`);
-      await safeSendMessage(sock, chatId, { react: { text: "🔒", key: msg.key } });
-    }, 30000);
-
-    const lockListener = async ({ messages }) => {
-      for (const m of messages || []) {
-        if (!m.message) continue;
-
-        const input = extractMessageInput(m);
-        if (!input) continue;
-
-        const incomingIsGroup = m.key.remoteJid.endsWith("@g.us");
-        const botJid = sock.user.id.split(":")[0] + "@s.whatsapp.net";
-
-        const rawSenderPn =
-          m.key.participantAlt ||
-          (m.key.remoteJidAlt?.endsWith("s.whatsapp.net") && m.key.fromMe ? botJid : m.key.remoteJidAlt) ||
-          (m.key.fromMe ? botJid : incomingIsGroup ? m.key.participant : m.key.remoteJid);
-
-        if (!rawSenderPn) continue;
-
-        const incomingJidPure = normalizeJid(rawSenderPn);
-        const originalSenderPure = normalizeJid(sender.pn);
-        const originalChatPure = normalizeJid(chatId);
-        const currentChatPure = normalizeJid(m.key.remoteJid);
-
-        const listenerRole = m.key.fromMe ? "BOT" : isOwner ? "OWNER" : "USER";
-        const listenerLoc = incomingIsGroup ? "GROUP" : "PRIVATE";
-
-        const isSameUser = incomingJidPure === originalSenderPure;
-        const isSameChat = currentChatPure === originalChatPure;
-        const isPrivate = !incomingIsGroup;
-
-        const isPasswordCorrect = input.toUpperCase() === password;
-        const passStatus = isPasswordCorrect ? "TRUE" : "FALSE";
-
-        const listenerLog = `__________________
-[LOCK LISTENER]
-SENDER : ${listenerRole}
-INPUT  : ${input}
-JID    : ${incomingJidPure}
-LOC    : ${listenerLoc}
-MATCH  : ${passStatus}
-__________________`;
-
-        console.log(chalk.bgBlue.white(` [LOCK LISTENER] `));
-        console.log(chalk.cyan(`SENDER : ${listenerRole}`));
-        console.log(chalk.white(`INPUT  : ${input}`));
-        console.log(chalk.yellow(`JID    : ${incomingJidPure}@s.whatsapp.net`));
-        console.log(chalk.blue(`LOC    : ${listenerLoc}`));
-
-        if (!isSameUser) continue;
-        if (!isSameChat && !isPrivate) continue;
-
-        logToHistory(listenerLog);
-
-        console.log(chalk.bold(isPasswordCorrect ? chalk.green(`PASS MATCH : TRUE`) : chalk.red(`PASS MATCH : FALSE`)));
-        console.log(chalk.cyan(`__________________`));
-
-        if (isPasswordCorrect) {
-          cleanupLock();
-          await safeSendMessage(sock, m.key.remoteJid, { react: { text: "✅", key: m.key } });
-          await safeSendMessage(sock, chatId, { react: { text: "🔓", key: msg.key } });
-          await executeWithPermissions();
-          return;
-        } else {
-          attempts++;
-          logToHistory(`__________________\n[LOCK] WRONG PASS (${attempts}/3)\nUSER: ${incomingJidPure}\n__________________`);
-
-          await safeSendMessage(sock, m.key.remoteJid, { react: { text: "❌", key: m.key } });
-
-          if (attempts >= 3) {
-            cleanupLock();
-            await safeSendMessage(sock, chatId, { react: { text: "🔒", key: msg.key } });
-            return;
-          }
-        }
-      }
-    };
-
-    sock.ev.on("messages.upsert", lockListener);
-  } else {
-    await executeWithPermissions();
-  }
+  await executeWithPermissions();
 }

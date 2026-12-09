@@ -605,8 +605,9 @@ async function execute({ sock, msg, args }) {
         buttons: [
             quickButton(enabledHere ? 'إيقاف الآن' : 'تشغيل الآن', enabledHere ? '.جهات ايقاف' : '.جهات تشغيل'),
             quickButton(kickOn ? 'حذف فقط' : 'تفعيل الطرد', kickOn ? '.جهات طرد ايقاف' : '.جهات طرد تشغيل'),
+            quickButton('إعدادات القروب', '.ضبط'),
         ],
-        fallbackHint: '`.جهات تشغيل` | `.جهات ايقاف` | `.جهات طرد تشغيل`',
+        fallbackHint: '`.جهات تشغيل` | `.جهات ايقاف` | `.جهات طرد تشغيل` | `.ضبط`',
         quoted: msg,
     });
 }

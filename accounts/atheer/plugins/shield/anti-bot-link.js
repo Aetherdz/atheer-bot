@@ -344,8 +344,9 @@ async function execute({ sock, msg, args }) {
                 quickButton(enabledHere ? 'إيقاف الآن' : 'تشغيل الآن', enabledHere ? '.بوتات ايقاف' : '.بوتات تشغيل'),
                 quickButton(groupSettings.kickOnApproval ? 'الداخل: إيقاف' : 'الداخل: تشغيل', '.بوتات دخول'),
                 quickButton(groupSettings.kickOnNewDevice ? 'الجهاز: إيقاف' : 'الجهاز: تشغيل', '.بوتات جهاز'),
+                quickButton('إعدادات القروب', '.ضبط'),
             ],
-            fallbackHint: '`.بوتات فحص` | `.بوتات فحص طرد` | `.بوتات كل`',
+            fallbackHint: '`.بوتات فحص` | `.بوتات فحص طرد` | `.بوتات كل` | `.ضبط`',
             quoted: msg,
         });
     }

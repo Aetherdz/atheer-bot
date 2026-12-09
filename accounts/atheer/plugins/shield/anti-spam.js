@@ -255,7 +255,7 @@ async function execute({ sock, msg, args }) {
         body,
         buttons: [
             quickButton(enabledHere ? 'إيقاف الآن' : 'تشغيل الآن', enabledHere ? '.سبام ايقاف' : '.سبام تشغيل'),
-            quickButton('الإعدادات', '.اعدادات'),
+            quickButton('إعدادات القروب', '.ضبط'),
         ],
         fallbackHint: '`.سبام تشغيل` | `.سبام ايقاف`',
         quoted: msg,
