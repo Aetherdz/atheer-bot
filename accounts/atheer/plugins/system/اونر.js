@@ -1,5 +1,5 @@
 // ══════════════════════════════════════════════════════════════════════════════
-//  اونر.js — منح/سحب صلاحية الأونر بمنشن أو بالردّ (Atheer v2.4.7)
+//  اونر.js — منح/سحب صلاحية الأونر بمنشن أو بالردّ (Atheer v2.4.9)
 //  - .اونر            بالردّ على شخص: يمنحه صلاحية أونر كاملة (بدون باسورد)
 //  - .اونر @شخص       أو .اونر <رقم>
 //  - .اونر ازالة      بالردّ عليه أو بمنشنه لسحب الصلاحية
@@ -42,6 +42,27 @@ function contextOf(msg) {
         || null;
 }
 
+/**
+ * يوسّع المعرّف إلى كل صيغه (jid + lid + phoneNumber) عبر واتساب،
+ * حتى يعمل المنح بغض النظر عن الصيغة التي تصل بها رسائل الشخص لاحقاً.
+ */
+async function expandTargets(sock, target) {
+    const set = new Set([target].filter(Boolean));
+    let lid = '';
+    let pn = '';
+    try {
+        const pure = normalizeOwnerId(target);
+        if (pure && typeof sock?.onWhatsApp === 'function') {
+            const res = await sock.onWhatsApp(`${pure}@s.whatsapp.net`);
+            const first = Array.isArray(res) ? res[0] : res;
+            if (first?.jid) set.add(pn = first.jid);
+            if (first?.lid) set.add(lid = first.lid);
+            if (first?.phoneNumber) set.add(pn || `${normalizeOwnerId(first.phoneNumber)}@s.whatsapp.net`);
+        }
+    } catch {}
+    return { ids: [...set], lid, pn };
+}
+
 function mentionText(jid) {
     const pure = normalizeOwnerId(jid);
     return pure ? `@${pure}` : '';
@@ -73,7 +94,9 @@ async function execute({ sock, msg, args = [], sender }) {
     if (!allowed) return;
 
     const ctx = contextOf(msg);
-    const quotedAuthor = ctx?.participant || ctx?.participantAlt || '';
+    // نجمع كل صيغ معرّف الشخص المُشار إليه (pn + lid + بديل الردّ) لا واحدة فقط،
+    // حتى تعمل الصلاحية أياً كانت الصيغة التي تصل بها رسائله لاحقاً.
+    const quotedIds = [ctx?.participantAlt, ctx?.participant].filter(Boolean);
     const mentioned = Array.isArray(ctx?.mentionedJid) ? ctx.mentionedJid : [];
 
     const rawArgs = args.map((a) => String(a || '').trim()).filter(Boolean);
@@ -82,11 +105,25 @@ async function execute({ sock, msg, args = [], sender }) {
     const listMode = ['قائمة', 'قائمه', 'عرض', 'list', 'الاونر', 'الأونر'].includes(action);
 
     // الهدف: ردّ ← منشن ← رقم في النص.
-    let target = quotedAuthor || mentioned[0] || '';
+    const targetIds = [...quotedIds, ...mentioned].filter(Boolean);
+    let target = targetIds[0] || '';
     if (!target) {
         const numeric = rawArgs.find((a) => /^\+?\d{6,}$/.test(a));
         if (numeric) target = `${normalizeOwnerId(numeric)}@s.whatsapp.net`;
     }
+    if (target && !targetIds.length) targetIds.push(target);
+
+    /** يوسّع كل المعرّفات المجمّعة إلى صيغها الكاملة (pn + lid + رقم) مع ربطها. */
+    const expandAll = async () => {
+        const set = new Set();
+        const pairs = [];
+        for (const id of targetIds) {
+            const { ids, lid, pn } = await expandTargets(sock, id);
+            for (const v of ids) set.add(v);
+            if (lid && pn) pairs.push([lid, pn]);
+        }
+        return { ids: [...set], pairs };
+    };
 
     if (listMode) {
         return sendList(sock, chat, msg);
@@ -107,7 +144,8 @@ async function execute({ sock, msg, args = [], sender }) {
     const targetPure = normalizeOwnerId(target);
 
     if (removeMode) {
-        const res = removeGrantedOwners([target]);
+        const expansion = await expandAll();
+        const res = removeGrantedOwners(expansion.ids);
         if (!res.removed.length) {
             return sock.sendMessage(chat, {
                 text: atheerCard('سحب الأونر.', `${kvRow('الـحـالـة', 'هذا الشخص ليس أونراً ممنوحاً')}`),
@@ -131,7 +169,8 @@ async function execute({ sock, msg, args = [], sender }) {
         }, { quoted: msg });
     }
 
-    const res = addGrantedOwners([target]);
+    const expansion = await expandAll();
+    const res = addGrantedOwners(expansion.ids, expansion.pairs);
     if (res.existing.length && !res.added.length) {
         return sock.sendMessage(chat, {
             text: atheerCard('صلاحية الأونر.', `${kvRow('الـعـضـو', mentionText(targetPure))}\n${kvRow('الـحـالـة', 'أونر ممنوح بالفعل')}`),

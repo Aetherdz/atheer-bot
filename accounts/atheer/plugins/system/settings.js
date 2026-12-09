@@ -973,6 +973,7 @@ async function execute({ sock, msg }) {
 
     sock.ev.on("messages.upsert", listener);
     timeoutId = setTimeout(() => cleanupSession(), 300_000);
+    timeoutId.unref?.();
     activeSessions.set(chatId, { listener, timeout: timeoutId });
 
     await showMainMenu(msg);

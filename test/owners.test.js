@@ -57,10 +57,28 @@ test('isGrantedOwner يطابق الرقم نفسه عبر @s.whatsapp.net و@li
 
 test('المنح المتكرر لا يضيف نسخة ثانية', () => {
     owners.addGrantedOwners(['213553333333@s.whatsapp.net']);
-    const again = owners.addGrantedOwners(['213553333333@lid']);
+    const again = owners.addGrantedOwners(['213553333333@s.whatsapp.net']);
     assert.equal(again.added.length, 0);
     assert.equal(again.existing.length, 1);
     assert.equal(owners.getGrantedOwners().length, 1);
+});
+
+test('منح lid مع الرقم يخزّن الصيغتين ويُعرض الشخص مرة واحدة', () => {
+    const lid = '77777777777777@lid';
+    const pn = '213553333333@s.whatsapp.net';
+    owners.addGrantedOwners([lid, pn], [[lid, pn]]);
+
+    // المطابقة تعمل بأي صيغة تصل بها رسائل الشخص.
+    assert.equal(owners.isGrantedOwner(lid), true);
+    assert.equal(owners.isGrantedOwner(pn), true);
+    // القائمة تعرضه مرة واحدة فقط.
+    assert.equal(owners.getGrantedOwners().length, 1);
+
+    // السحب بالرقم يسحب الصيغتين معاً.
+    owners.removeGrantedOwners([pn]);
+    assert.equal(owners.isGrantedOwner(lid), false);
+    assert.equal(owners.isGrantedOwner(pn), false);
+    assert.equal(owners.getGrantedOwners().length, 0);
 });
 
 test('removeGrantedOwners يسحب الصلاحية ويبلّغ عن غير الموجود', () => {

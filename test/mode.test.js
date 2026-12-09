@@ -54,7 +54,7 @@ test('.وضع on يفعّل وضع النخبة ويكتبه في config.js', as
     const { sock, sent } = makeSock();
     await plugin.execute({ sock, msg: msgFromMe(), args: ['on'], sender: { pn: '213500000000@s.whatsapp.net' } });
     assert.equal(modeInFile(), 'on');
-    assert.match(String(sent[0].text), /يتجاهل أوامر غير النخبة/);
+    assert.match(String(sent[0].text), /يتجاهل أوامر أي شخص غير النخبة أو الأونر/);
 });
 
 test('.وضع off يعيد فتح الأوامر للجميع', async () => {
@@ -63,19 +63,19 @@ test('.وضع off يعيد فتح الأوامر للجميع', async () => {
     const { sock, sent } = makeSock();
     await plugin.execute({ sock, msg: msgFromMe(), args: ['off'], sender: { pn: '213500000000@s.whatsapp.net' } });
     assert.equal(modeInFile(), 'off');
-    assert.match(String(sent[0].text), /الجميع يستطيع استخدام الأوامر/);
+    assert.match(String(sent[0].text), /يستطيع استخدام الأوامر الآن/);
 });
 
 test('.وضع يعرض الحالة الحالية بدون تعديل', async () => {
     const { sock, sent } = makeSock();
     await plugin.execute({ sock, msg: msgFromMe(), args: [], sender: { pn: '213500000000@s.whatsapp.net' } });
     assert.equal(modeInFile(), 'off');
-    assert.match(String(sent[0].text), /مفتوح للجميع/);
+    assert.match(String(sent[0].text), /الجميع يستطيع الأوامر/);
 });
 
 test('غير النخبة لا يستطيع تغيير الوضع', async () => {
     const { sock, sent } = makeSock(false);
     await plugin.execute({ sock, msg: msgFromUser(), args: ['on'], sender: { pn: '213599999999@s.whatsapp.net' } });
     assert.equal(modeInFile(), 'off');
-    assert.match(String(sent[0].text), /للنخبة فقط/);
+    assert.match(String(sent[0].text), /للنخبة والأونر فقط/);
 });

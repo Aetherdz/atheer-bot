@@ -1,7 +1,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
-//  وضع.js — مفتاح وضع النخبة (Atheer v2.4.8)
+//  وضع.js — مفتاح وضع النخبة (Atheer v2.4.9)
 //  - وضع النخبة متوقف: الجميع يستطيع استخدام الأوامر (عدا أوامر النخبة نفسها).
-//  - وضع النخبة مفعّل: البوت يتجاهل أوامر غير النخبة تماماً ويرد على النخبة فقط.
+//  - وضع النخبة مفعّل: البوت يتجاهل أوامر أي شخص غير النخبة أو الأونر تماماً ويرد عليهما فقط.
 //  - .وضع            لعرض الحالة
 //  - .وضع on         تشغيل وضع النخبة (النخبة فقط)
 //  - .وضع off        فتح الأوامر للجميع
@@ -12,7 +12,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import config from '../../core/config.js';
-import { atheerCard, kvRow, statusMark } from '../../core/ui.js';
+import { atheerCard, kvRow, statusMark, sendInteractiveCard, quickButton } from '../../core/ui.js';
 import { isGrantedOwner, normalizeOwnerId } from '../../core/owners.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -51,10 +51,13 @@ const Atheer = {
 
 async function execute({ sock, msg, args = [], sender }) {
     const chat = msg.key.remoteJid;
+    const prefix = config.prefix || '.';
     const actorIds = [
         msg.key?.participantAlt,
         msg.key?.participant,
+        msg.key?.participantPn,
         msg.key?.remoteJidAlt,
+        msg.key?.remoteJidPn,
         sender?.pn,
         sender?.lid,
     ].filter(Boolean);
@@ -70,46 +73,55 @@ async function execute({ sock, msg, args = [], sender }) {
     const onArgs = ['on', '1', 'تشغيل', 'تفعيل', 'نخبة', 'النخبة'];
     const offArgs = ['off', '0', 'ايقاف', 'إيقاف', 'اطفاء', 'الكل', 'للجميع', 'فتح'];
 
-    if (!arg) {
-        const modeOn = readMode() === 'on';
-        return sock.sendMessage(chat, {
-            text: atheerCard(
-                'وضع النخبة.',
-                `${kvRow('الحالة', statusMark(modeOn, 'مفعّل — النخبة فقط', 'متوقف — مفتوح للجميع'))}\n` +
-                `${kvRow('التشغيل', '.وضع on')}\n` +
-                `${kvRow('الإيقاف', '.وضع off')}`
-            ),
-        }, { quoted: msg });
-    }
+    const statusCard = (modeOn) => sendInteractiveCard(sock, chat, {
+        title: 'وضع النخبة.',
+        body:
+            `${kvRow('الـحـالـة', statusMark(modeOn, 'مفعّل — النخبة والأونر فقط', 'متوقف — الجميع يستطيع الأوامر'))}\n` +
+            (modeOn
+                ? 'البوت يتجاهل أوامر أي شخص غير النخبة أو الأونر، في القروبات والخاص، بصمت تام بلا أي رد.'
+                : 'كل من في القروب أو الخاص يستطيع استخدام الأوامر الآن.'),
+        buttons: modeOn
+            ? [
+                quickButton('فتح الأوامر للجميع', `${prefix}مود off`),
+                quickButton('تحديث الحالة', `${prefix}مود`),
+            ]
+            : [
+                quickButton('تفعيل وضع النخبة', `${prefix}مود on`),
+                quickButton('تحديث الحالة', `${prefix}مود`),
+            ],
+        fallbackHint: modeOn
+            ? `\`${prefix}مود off\` لفتح الأوامر للجميع`
+            : `\`${prefix}مود on\` لقصر الأوامر على النخبة والأونر`,
+        quoted: msg,
+    });
+
+    if (!arg) return statusCard(readMode() === 'on');
 
     if (!isElite) {
         return sock.sendMessage(chat, {
-            text: atheerCard('وضع النخبة.', `${kvRow('الصلاحية', 'هذا الأمر للنخبة فقط')}`),
+            text: atheerCard('وضع النخبة.', `${kvRow('الصلاحية', 'هذا الأمر للنخبة والأونر فقط')}`),
         }, { quoted: msg });
     }
 
     if (!onArgs.includes(arg) && !offArgs.includes(arg)) {
-        return sock.sendMessage(chat, {
-            text: atheerCard('وضع النخبة.', `${kvRow('طريقة الاستخدام', '.وضع on أو .وضع off')}`),
-        }, { quoted: msg });
+        return sendInteractiveCard(sock, chat, {
+            title: 'وضع النخبة.',
+            body: `${kvRow('الاستخدام', `\`${prefix}مود on\` تفعيل · \`${prefix}مود off\` فتح للجميع`)}`,
+            buttons: [quickButton('عرض الحالة', `${prefix}مود`)],
+            fallbackHint: `\`${prefix}مود\` لعرض الحالة`,
+            quoted: msg,
+        });
     }
 
     const next = onArgs.includes(arg) ? 'on' : 'off';
     const ok = writeMode(next);
-    if (!ok) {
+    if (!ok || readMode() !== next) {
         return sock.sendMessage(chat, {
-            text: atheerCard('وضع النخبة.', `${kvRow('الحالة', 'تعذر حفظ الإعداد')}`),
+            text: atheerCard('وضع النخبة.', `${kvRow('الحالة', 'تعذر حفظ الإعداد، تحقق من صلاحية ملف config.js')}`),
         }, { quoted: msg });
     }
 
-    return sock.sendMessage(chat, {
-        text: atheerCard(
-            'وضع النخبة.',
-            next === 'on'
-                ? `${kvRow('الحالة', statusMark(true))}\nالبوت يتجاهل أوامر غير النخبة الآن، ويرد على النخبة فقط.`
-                : `${kvRow('الحالة', statusMark(false))}\nالجميع يستطيع استخدام الأوامر الآن (عدا أوامر النخبة).`
-        ),
-    }, { quoted: msg });
+    return statusCard(next === 'on');
 }
 
 export default { Atheer, execute };

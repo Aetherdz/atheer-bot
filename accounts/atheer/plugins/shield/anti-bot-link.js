@@ -311,6 +311,7 @@ global.__antiBotLinkTimer = setInterval(async () => {
         sweepInFlight = false;
     }
 }, 60_000);
+global.__antiBotLinkTimer.unref?.();
 
 // تسجيل آمن ضد التكرار في global.messageEvHandlers
 if (!global.messageEvHandlers) global.messageEvHandlers = [];

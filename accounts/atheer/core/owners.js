@@ -13,7 +13,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_PATH = path.join(__dirname, 'data', 'owners.json');
 const TMP_PATH = `${DATA_PATH}.tmp`;
 
-const cache = { owners: new Set(), loaded: false };
+const cache = { owners: new Set(), links: {}, loaded: false };
 
 /** رقم صرف من أي صيغة: 213...:12@s.whatsapp.net أو 213...@lid */
 export function normalizeOwnerId(value) {
@@ -40,12 +40,16 @@ function ensureLoaded() {
     }
     const list = Array.isArray(parsed?.owners) ? parsed.owners : [];
     cache.owners = new Set(list.map(normalizeJid).filter(Boolean));
+    // روابط lid ↔ رقم: لضمّ الشخص الواحد في القائمة مع إبقاء كل صيغه للمطابقة.
+    cache.links = parsed?.links && typeof parsed.links === 'object' && !Array.isArray(parsed.links)
+        ? { ...parsed.links }
+        : {};
     cache.loaded = true;
     return cache;
 }
 
 function persist() {
-    const data = { owners: [...cache.owners] };
+    const data = { owners: [...cache.owners], links: cache.links };
     const serialized = JSON.stringify(data, null, 2);
     try {
         fs.mkdirSync(path.dirname(DATA_PATH), { recursive: true });
@@ -75,14 +79,15 @@ export function isGrantedOwner(...ids) {
 
 export function getGrantedOwners() {
     ensureLoaded();
-    return [...cache.owners];
+    // لا نعرض صيغة lid إن كانت مرتبطة برقم معروف (الشخص واحد).
+    return [...cache.owners].filter((jid) => !(jid.endsWith('@lid') && cache.links[jid]));
 }
 
 /**
  * يمنح الصلاحية لمعرّف أو أكثر.
  * يعيد { added, existing, skipped } حيث skipped معرّفات غير صالحة.
  */
-export function addGrantedOwners(ids) {
+export function addGrantedOwners(ids, pairs = []) {
     ensureLoaded();
     const list = Array.isArray(ids) ? ids : [ids];
     const added = [];
@@ -91,15 +96,21 @@ export function addGrantedOwners(ids) {
     for (const raw of list.flat().filter(Boolean)) {
         const jid = normalizeJid(raw);
         if (!jid) { skipped.push(String(raw)); continue; }
-        if (cache.owners.has(jid.replace('@lid', '@s.whatsapp.net')) || cache.owners.has(jid.replace('@s.whatsapp.net', '@lid'))) {
-            existing.push(jid);
-            continue;
-        }
         if (cache.owners.has(jid)) { existing.push(jid); continue; }
         cache.owners.add(jid);
         added.push(jid);
     }
-    if (added.length) persist();
+    // روابط lid ↔ الرقم الصرف: تُحفظ للمطابقة والعرض معاً.
+    let linked = false;
+    for (const pair of pairs) {
+        const lid = normalizeJid(pair?.[0]);
+        const pn = normalizeJid(pair?.[1]);
+        if (!lid || !pn || !lid.endsWith('@lid') || !pn.endsWith('@s.whatsapp.net')) continue;
+        if (cache.links[lid] === pn) continue;
+        cache.links[lid] = pn;
+        linked = true;
+    }
+    if (added.length || linked) persist();
     return { added, existing, skipped };
 }
 
@@ -113,9 +124,20 @@ export function removeGrantedOwners(ids) {
         if (!pure) { missing.push(String(raw)); continue; }
         let hit = false;
         for (const jid of [`${pure}@s.whatsapp.net`, `${pure}@lid`]) {
-            if (cache.owners.delete(jid)) hit = true;
+            if (cache.owners.delete(jid)) {
+                delete cache.links[jid];
+                hit = true;
+            }
         }
-        (hit ? removed : missing).push(`${pure}@s.whatsapp.net`);
+        // احذف أي صيغة lid مرتبطة بهذا الرقم، حتى لا يبقى الشخص أونراً بصيغة أخرى.
+        const pnKey = `${pure}@s.whatsapp.net`;
+        for (const [lid, pn] of Object.entries(cache.links)) {
+            if (pn === pnKey) {
+                if (cache.owners.delete(lid)) hit = true;
+                delete cache.links[lid];
+            }
+        }
+        (hit ? removed : missing).push(pnKey);
     }
     if (removed.length) persist();
     return { removed, missing };

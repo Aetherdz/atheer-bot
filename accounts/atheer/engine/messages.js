@@ -8,7 +8,8 @@ import chalk from "chalk";
 import { DisconnectReason } from "@whiskeysockets/baileys";
 import { fileURLToPath } from "url";
 import { isRateLimitError } from "./waCache.js";
-import { extractMessageInput } from "../core/ui.js";
+import { extractMessageInput, sendInteractiveCard, selectMenuButton, quickButton, atheerCard } from "../core/ui.js";
+import { isEliteModeOn, isBotEnabled } from "../core/modeState.js";
 import { rawLog, isCommandLogsEnabled } from "../core/logControl.js";
 import { getCommandCooldown } from "../core/protectionConfig.js";
 import { isGrantedOwner } from "../core/owners.js";
@@ -23,6 +24,10 @@ let plugins = null;
 
 // Persistent per-chat lock registry — NOT wiped per message.
 const activeListeners = new Map(); // chatId -> cleanup fn
+
+// في الخاص: القروب الذي اختاره المستخدم لتنفيذ أوامر القروبات عليه.
+const privateGroupTargets = new Map(); // private jid -> group jid
+const GROUP_JID_RE = /^[0-9]{6,}(?:-[0-9]+)?@g\.us$/;
 
 // أوامر إدارة النظام الحرجة: تبقى للنخبة/الأونر بصمت (بدون أي رد) حتى لا يعطّل أحد البوت.
 // كل ما عداها متاح للجميع، والتحكم عبر «وضع النخبة».
@@ -139,6 +144,8 @@ function ensureConfigWatcher() {
     if (configWatcher && typeof configWatcher.on === "function") {
       configWatcher.on("error", () => {});
     }
+    // لا نُبقي عملية Node حيّة بسبب المراقب وحده (يفيد الاختبارات والإيقاف النظيف).
+    if (configWatcher && typeof configWatcher.unref === "function") configWatcher.unref();
   } catch (e) {
     configWatcher = null;
   }
@@ -327,6 +334,54 @@ export async function handleMessages(sock, { messages }) {
 // ────────────────────────────────────────────────────────────────
 //  Single-message handling
 // ────────────────────────────────────────────────────────────────
+/**
+ * يرسل بطاقة اختيار قروب عند استخدام أمر قروب من الخاص.
+ * الضغط على أي قروب يرسل أمراً كاملاً: `.الأمر <jid>` والرد يبقى في الخاص.
+ */
+async function sendPrivateGroupPicker(sock, chatId, command, msg, prefix) {
+  let groups = {};
+  try {
+    groups = await sock.groupFetchAllParticipating();
+  } catch {}
+  const all = Object.entries(groups || {}).filter(([id]) => String(id).endsWith("@g.us"));
+  // واتساب يحدّ قوائم الاختيار: نعرض 30 قروباً كحد أقصى، والبقية عبر `.الأمر <jid>`.
+  const entries = all.slice(0, 30);
+  const currentTarget = privateGroupTargets.get(chatId) || "";
+  if (!entries.length) {
+    return safeSendMessage(sock, chatId, {
+      text: atheerCard("تنفيذ الأمر في قروب.", "لا توجد قروبات يشارك فيها البوت حالياً."),
+    }, { quoted: msg });
+  }
+
+  const sections = [];
+  for (let i = 0; i < entries.length; i += 10) {
+    sections.push({
+      title: `القروبات ${i + 1}-${Math.min(i + 10, entries.length)}`,
+      rows: entries.slice(i, i + 10).map(([id, meta]) => ({
+        title: `${id === currentTarget ? "✓ " : ""}${String(meta?.subject || id).slice(0, 20)}`,
+        description: id === currentTarget ? "المحدد حالياً" : "",
+        id: `${prefix}${command} ${id}`,
+      })),
+    });
+  }
+
+  const current = currentTarget;
+  return sendInteractiveCard(sock, chatId, {
+    title: `تنفيذ .${command} في قروب.`,
+    body:
+      "هذا الأمر يخص قروباً واحداً. اختر القروب من الزر وسيُنفَّذ عليه،"
+      + " والرد يصلك هنا في الخاص."
+      + (current ? `\n\nالمحدد حالياً: \`${current}\`` : "")
+      + (all.length > entries.length ? `\n\nلديك ${all.length} قروباً؛ تُعرض أول ${entries.length}. استخدم \`${prefix}${command} <jid>\` للباقي.` : ""),
+    buttons: [
+      selectMenuButton("اختر القروب", sections),
+      quickButton("إلغاء التحديد", `${prefix}الهدف ازالة`),
+    ],
+    fallbackHint: "اضغط اختيار القروب، أو أرسل الأمر مع معرّف القروب، أو `.الهدف ازالة` للإلغاء.",
+    quoted: msg,
+  });
+}
+
 async function handleSingleMessage(sock, msg) {
   if (!msg.message || !msg.key) return;
 
@@ -343,7 +398,7 @@ async function handleSingleMessage(sock, msg) {
   // تجاهل رسائل البوت نفسه المزخرفة لمنع أي تكرار لا نهائي، مع السماح الكامل بأوامر الهاتف (fromMe: true)
   if (!messageText || messageText.startsWith("𓄲 ╏")) return;
 
-  const { prefix, botState, modeState } = getLiveSystemConfig();
+  const { prefix } = getLiveSystemConfig();
 
   // دعم أزرار الأوامر حتى لو غيّر المستخدم البريفكس من . إلى رمز آخر
   const isButtonReply = Boolean(
@@ -382,7 +437,7 @@ async function handleSingleMessage(sock, msg) {
 
   if (sender.pn) sender.pn = normalizeJid(sender.pn) + "@s.whatsapp.net";
 
-  const args = effectiveText.slice(prefix.length).trim().split(/\s+/);
+  let args = effectiveText.slice(prefix.length).trim().split(/\s+/);
   const command = args.shift()?.toLowerCase();
 
   if (!command) return;
@@ -396,14 +451,19 @@ async function handleSingleMessage(sock, msg) {
 
   const ownerNumber = configImport.owner ? configImport.owner.toString().replace(/\D/g, "") : "";
   // أونر أصلي (config) أو أونر ممنوح عبر .اونر — كلاهما يتجاوز الباسورد والنخبة والتقييد.
-  const isGranted = isGrantedOwner(
+  const senderIds = [
     sender.pn,
     sender.lid,
     msg.key?.participant,
     msg.key?.participantAlt,
-    msg.key?.remoteJidAlt
-  );
-  const isOwner = isGranted || (ownerNumber && sender.pn === ownerNumber + "@s.whatsapp.net");
+    msg.key?.participantPn,
+    msg.key?.remoteJidAlt,
+    msg.key?.remoteJidPn,
+    msg.key?.remoteJid,
+  ].filter(Boolean);
+  const isGranted = isGrantedOwner(senderIds);
+  // مطابقة الأونر بالرقم الصرف عبر كل صيغ المعرّف (pn/lid/device) لا بصيغة واحدة فقط.
+  const isOwner = isGranted || Boolean(ownerNumber && senderIds.some((id) => normalizeJid(id) === ownerNumber));
 
   // ── تقييد ردود البوت (Cooldown) لمنع سبام الأوامر و 429 (يستثني الأونر والبوت) ──
   if (!msg.key.fromMe && !isOwner) {
@@ -437,9 +497,10 @@ async function handleSingleMessage(sock, msg) {
 
   let ignoreReason = null;
 
-  if (botState === "off" && command !== "اعدادات" && command !== "bot") {
+  // قراءة مباشرة من config.js في كل أمر: لا كاش ولا تأخير بعد .وضع on/off.
+  if (!isBotEnabled() && command !== "اعدادات" && command !== "bot") {
     ignoreReason = "BOT : OFF = IGNORED";
-  } else if (modeState === "on" && !senderIsElite && !msg.key.fromMe && !isOwner) {
+  } else if (isEliteModeOn() && !senderIsElite && !msg.key.fromMe && !isOwner) {
     ignoreReason = "MODE : ON = IGNORED";
   }
 
@@ -478,7 +539,7 @@ ELITE  : ${eliteStatus}`;
   plugins = getPlugins();
   const handler = plugins[command];
 
-  if (!handler && !["حدث", "مشاكل"].includes(command)) {
+  if (!handler && !["حدث", "مشاكل", "الهدف", "هدف"].includes(command)) {
     console.log(chalk.hex("#FFA500")(`[UNKNOWN] .${command} (${normalizeJid(sender.pn)})`));
     logToHistory(`__________________\nUNKNOWN: ${command}\nSENDER: ${sender.pn}\n__________________`);
     return;
@@ -503,14 +564,41 @@ ELITE  : ${eliteStatus}`;
     return await safeSendMessage(sock, chatId, { text }, { quoted: msg });
   }
 
+  if (command === "الهدف" || command === "هدف") {
+    const sub = String(args[0] || "").trim().toLowerCase();
+    if (["ازالة", "إزالة", "حذف", "مسح", "الغاء", "إلغاء", "off"].includes(sub)) {
+      privateGroupTargets.delete(chatId);
+      return await safeSendMessage(sock, chatId, { text: atheerCard("هدف الأوامر.", "تم إلغاء تحديد القروب لهذا الخاص.") }, { quoted: msg });
+    }
+    const current = privateGroupTargets.get(chatId);
+    return await safeSendMessage(sock, chatId, {
+      text: atheerCard("هدف الأوامر.", current
+        ? `القروب المحدد: \`${current}\`\nشغّل أوامر القروبات من الخاص وستُنفَّذ عليه.\nللإلغاء: \`.الهدف ازالة\``
+        : "لا يوجد قروب محدد بعد.\nشغّل أي أمر قروب من الخاص (مثل \`.طلبات\` أو \`.ضبط\`) واختر القروب من الأزرار."),
+    }, { quoted: msg });
+  }
+
   if (!handler) return;
 
   msg.chat = chatId;
   msg.args = args;
   msg.sender = sender;
 
+  // أوامر القروبات تعمل من الخاص أيضاً: تُنفَّذ على قروب تختاره، والرد يوصلك في الخاص.
+  let execChatId = chatId;
+  const replyChatId = chatId;
   if (handler.group === true && !isGroup) {
-    return await safeSendMessage(sock, chatId, { text: "❗ هذا الأمر يعمل في المجموعات فقط." }, { quoted: msg });
+    const gidArg = args.find((a) => GROUP_JID_RE.test(String(a || "").trim()));
+    if (gidArg) args = args.filter((a) => a !== gidArg);
+    const target = gidArg || privateGroupTargets.get(chatId) || "";
+    if (!target) return await sendPrivateGroupPicker(sock, chatId, command, msg, prefix);
+    privateGroupTargets.set(chatId, target);
+    execChatId = target;
+    msg = {
+      ...msg,
+      key: { ...msg.key, remoteJid: target, participant: msg.key.participant || sender.pn || undefined },
+      args,
+    };
   }
   if (handler.prv === true && isGroup) {
     return await safeSendMessage(sock, chatId, { text: "❗ هذا الأمر يعمل في الخاص فقط." }, { quoted: msg });
@@ -525,6 +613,12 @@ ELITE  : ${eliteStatus}`;
     try {
       // Zero-cost prototype delegation; per-message isElite is race-free.
       const scopedSock = Object.create(sock);
+      if (execChatId !== replyChatId) {
+        // نُجري العمل على القروب المختار، لكن كل الردود تظهر في الخاص.
+        const originalSend = sock.sendMessage.bind(sock);
+        scopedSock.sendMessage = (jid, content, opts) =>
+          originalSend(jid === execChatId ? replyChatId : jid, content, opts);
+      }
       scopedSock.isElite = async (opts) => {
         const idToCheck = opts?.id || opts;
         if (typeof idToCheck === "string" && normalizeJid(idToCheck) === normalizeJid(ownerNumber)) {
