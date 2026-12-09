@@ -166,15 +166,21 @@ async function showPicker(sock, chat, msg, prefix) {
     for (let i = 0; i < shown.length; i += 10) {
         sections.push({
             title: `القروبات ${i + 1}-${Math.min(i + 10, shown.length)}`,
-            rows: shown.slice(i, i + 10).map((group) => ({
-                title: `${isGroupBotStopped(group.jid) ? '⛔' : '✅'} ${group.name}`.slice(0, 24),
-                description: group.jid.endsWith('@g.us') ? group.jid.split('@')[0] : '',
+            rows: shown.slice(i, i + 10).map((group, offset) => ({
+                // لا نقطع الاسم نحن؛ واتساب يقصّ عنوان الزر، ولذلك نعرض
+                // القائمة الكاملة بأسماء كاملة في نص البطاقة أيضاً.
+                title: `${isGroupBotStopped(group.jid) ? '⛔' : '✅'} ${i + offset + 1}. ${group.name}`,
+                // الاسم الكامل في الوصف أيضاً: عنوان الزر يقصّه واتساب عند 24 حرفاً.
+                description: group.name,
                 id: `${prefix}بوت ${group.jid}`,
             })),
         });
     }
 
     const stoppedCount = getStoppedGroups().length;
+    const fullList = shown
+        .map((group, i) => `${i + 1}. ${isGroupBotStopped(group.jid) ? '⛔' : '✅'} ${group.name}`)
+        .join('\n');
     return sendInteractiveCard(sock, chat, {
         title: 'تشغيل وإيقاف البوت في قروب.',
         body: [
@@ -183,7 +189,10 @@ async function showPicker(sock, chat, msg, prefix) {
             '',
             'اختر القروب من الأزرار، ثم اضغط «تشغيل البوت» أو «إيقاف البوت».',
             'ويمكنك كتابة: `.بوت تشغيل 3` أو `.بوت ايقاف اسم القروب`.',
-        ].join('\n'),
+            '',
+            '*أسماء القروبات كاملة:*',
+            fullList,
+        ].filter((line) => line !== null).join('\n'),
         buttons: [
             selectMenuButton('اختر القروب', sections),
             quickButton('القروبات الموقوفة', `${prefix}بوت حالة`),

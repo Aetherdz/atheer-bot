@@ -204,6 +204,21 @@ test('في القروب: .بوت يعرض حالة هذا القروب وحده'
     assert.ok(ids.includes(`.بوت ايقاف ${GROUP_A}`));
 });
 
+test('قائمة .بوت تعرض الاسم الكامل ولو تجاوز حد عنوان الزر', async () => {
+    const longName = 'قروب طويل جداً لاختبار عرض الاسم الكامل بلا أي قطع أو اختصار';
+    const { sock, sent } = makeHarness();
+    sock.groupFetchAllParticipating = async () => ({ [GROUP_A]: { id: GROUP_A, subject: longName } });
+
+    const replies = await run(sock, sent, message('.بوت', { fromMe: true, jid: OWNER }));
+    assert.equal(replies.length, 1);
+    assert.ok(String(replies[0].text).includes(longName), 'الاسم الكامل مذكور في نص البطاقة');
+
+    const rows = rowsOf(replies[0]);
+    assert.equal(rows.length, 1);
+    assert.match(String(rows[0].title), /1\./, 'الرقم ظاهر لاختياره بالكتابة');
+    assert.equal(String(rows[0].description), longName, 'الاسم الكامل في وصف الزر أيضاً');
+});
+
 test('.بوت حالة يسرد القروبات الموقوفة', async () => {
     const { sock, sent } = makeHarness();
     protection.setGroupBotStopped(GROUP_B, true);

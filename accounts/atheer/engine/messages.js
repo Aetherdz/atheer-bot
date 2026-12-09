@@ -342,18 +342,55 @@ export async function handleMessages(sock, { messages }) {
 }
 
 // ────────────────────────────────────────────────────────────────
-//  Single-message handling
+//  Group selection helpers (private chats)
 // ────────────────────────────────────────────────────────────────
+const ARABIC_DIGITS_MAP = { '٠': '0', '١': '1', '٢': '2', '٣': '3', '٤': '4', '٥': '5', '٦': '6', '٧': '7', '٨': '8', '٩': '9' };
+const toWesternDigits = (value) => String(value || '').replace(/[٠-٩]/g, (d) => ARABIC_DIGITS_MAP[d] || d);
+const foldGroupName = (value) => String(value || '')
+  .replace(/[٠-٩]/g, (d) => ARABIC_DIGITS_MAP[d] || d)
+  .toLowerCase()
+  .replace(/[\u064B-\u0652\u0670\u0640]/g, '')
+  .replace(/[أإآ]/g, 'ا')
+  .replace(/ى/g, 'ي')
+  .replace(/ة/g, 'ه')
+  .trim();
+
+/** قائمة قروبات البوت مرتبة بالاسم — نفس الترتيب في العرض والاختيار بالرقم. */
+async function listParticipatingGroups(sock) {
+  let groups = {};
+  try {
+    groups = await sock.groupFetchAllParticipating();
+  } catch {}
+  return Object.entries(groups || {})
+    .filter(([id]) => String(id).endsWith("@g.us"))
+    .map(([jid, meta]) => ({ jid, name: String(meta?.subject || jid) }))
+    .sort((a, b) => a.name.localeCompare(b.name, "ar"));
+}
+
+/** يحوّل وسيطاً (رقم في القائمة / اسم قروب / jid) إلى معرّف قروب. */
+async function resolveGroupArg(sock, raw) {
+  const value = toWesternDigits(String(raw || '').trim());
+  if (!value) return "";
+  if (GROUP_JID_RE.test(value)) return value;
+
+  const entries = await listParticipatingGroups(sock);
+  const index = Number(value);
+  if (Number.isInteger(index) && index >= 1 && index <= entries.length) {
+    return entries[index - 1].jid;
+  }
+  const needle = foldGroupName(value);
+  if (!needle) return "";
+  const exact = entries.find((entry) => foldGroupName(entry.name) === needle);
+  return exact ? exact.jid : "";
+}
+
 /**
  * يرسل بطاقة اختيار قروب عند استخدام أمر قروب من الخاص.
  * الضغط على أي قروب يرسل أمراً كاملاً: `.الأمر <jid>` والرد يبقى في الخاص.
  */
 async function sendPrivateGroupPicker(sock, chatId, command, msg, prefix) {
-  let groups = {};
-  try {
-    groups = await sock.groupFetchAllParticipating();
-  } catch {}
-  const all = Object.entries(groups || {}).filter(([id]) => String(id).endsWith("@g.us"));
+  // نفس ترتيب resolveGroupArg حتى يطابق رقم القروب ما تراه في البطاقة.
+  const all = await listParticipatingGroups(sock);
   // واتساب يحدّ قوائم الاختيار: نعرض 30 قروباً كحد أقصى، والبقية عبر `.الأمر <jid>`.
   const entries = all.slice(0, 30);
   const currentTarget = privateGroupTargets.get(chatId) || "";
@@ -364,16 +401,28 @@ async function sendPrivateGroupPicker(sock, chatId, command, msg, prefix) {
   }
 
   const sections = [];
+  const nameOf = (entry) => String(entry?.name || entry?.jid || "");
   for (let i = 0; i < entries.length; i += 10) {
     sections.push({
       title: `القروبات ${i + 1}-${Math.min(i + 10, entries.length)}`,
-      rows: entries.slice(i, i + 10).map(([id, meta]) => ({
-        title: `${id === currentTarget ? "✓ " : ""}${String(meta?.subject || id).slice(0, 20)}`,
-        description: id === currentTarget ? "المحدد حالياً" : "",
-        id: `${prefix}${command} ${id}`,
-      })),
+      rows: entries.slice(i, i + 10).map((entry, offset) => {
+        const id = entry.jid;
+        return {
+          // العنوان الكامل (لا نقطعه نحن) + الرقم ليسهل اختياره بالكتابة،
+          // وقائمة الأسماء الكاملة في نص البطاقة حتى لو قصّها واتساب في الزر.
+          title: `${id === currentTarget ? "✓ " : ""}${i + offset + 1}. ${nameOf(entry)}`,
+          // الوصف يحمل الاسم الكامل (حتى 72 حرفاً) لأن عنوان الزر يقصّه واتساب عند 24.
+          description: nameOf(entry),
+          id: `${prefix}${command} ${id}`,
+        };
+      }),
     });
   }
+
+  // أسماء القروبات كاملة بلا قطع: زر القائمة في واتساب يحدّ العنوان بـ24 حرفاً.
+  const fullList = entries
+    .map((entry, i) => `${i + 1}. ${entry.jid === currentTarget ? "✓ " : ""}${nameOf(entry)}`)
+    .join("\n");
 
   const current = currentTarget;
   return sendInteractiveCard(sock, chatId, {
@@ -382,6 +431,7 @@ async function sendPrivateGroupPicker(sock, chatId, command, msg, prefix) {
       "هذا الأمر يخص قروباً واحداً. اختر القروب من الزر وسيُنفَّذ عليه،"
       + " والرد يصلك هنا في الخاص."
       + (current ? `\n\nالمحدد حالياً: \`${current}\`` : "")
+      + `\n\n*القروبات (اكتب رقم القروب لتحديده):*\n${fullList}`
       + (all.length > entries.length ? `\n\nلديك ${all.length} قروباً؛ تُعرض أول ${entries.length}. استخدم \`${prefix}${command} <jid>\` للباقي.` : ""),
     buttons: [
       selectMenuButton("اختر القروب", sections),
@@ -624,8 +674,17 @@ ELITE  : ${eliteStatus}`;
   let execChatId = chatId;
   const replyChatId = chatId;
   if (handler.group === true && !isGroup) {
-    const gidArg = args.find((a) => GROUP_JID_RE.test(String(a || "").trim()));
-    if (gidArg) args = args.filter((a) => a !== gidArg);
+    let gidArg = args.find((a) => GROUP_JID_RE.test(String(a || "").trim()));
+    if (gidArg) {
+      args = args.filter((a) => a !== gidArg);
+    } else if (args.length) {
+      // اختيار القروب برقمه في القائمة أو باسمه (مثل: .طلبات 2 / .طلبات اسم القروب).
+      const resolved = await resolveGroupArg(sock, args[0]);
+      if (resolved) {
+        gidArg = resolved;
+        args = args.slice(1);
+      }
+    }
     const target = gidArg || privateGroupTargets.get(chatId) || "";
     if (!target) return await sendPrivateGroupPicker(sock, chatId, command, msg, prefix);
     privateGroupTargets.set(chatId, target);

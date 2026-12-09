@@ -136,17 +136,20 @@ export default {
         for (let i = 0; i < shown.length; i += 10) {
             sections.push({
                 title: `القروبات ${i + 1}-${Math.min(i + 10, shown.length)}`,
-                rows: shown.slice(i, i + 10).map((group) => ({
-                    title: String(group.name).slice(0, 24),
-                    description: group.jid.split('@')[0],
+                rows: shown.slice(i, i + 10).map((group, offset) => ({
+                    // اسم كامل بلا قطع من طرفنا، والقائمة الكاملة في نص البطاقة.
+                    title: `${i + offset + 1}. ${group.name}`,
+                    // الوصف يحمل الاسم الكامل لأن عنوان الزر محدود في واتساب.
+                    description: group.name,
                     id: `.كشف ${group.jid}`,
                 })),
             });
         }
 
+        const fullList = shown.map((group, i) => `${i + 1}. ${group.name}`).join('\n');
         return sendInteractiveCard(sock, chat, {
             title: 'اختر قروباً للكشف.',
-            body: `${kvRow('الـقـروبات', entries.length)}\n\nاختر القروب من الأزرار، أو اكتب رقمه/اسمه: \`.كشف 3\` أو \`.كشف اسم القروب\`.${entries.length > 30 ? `\n\nتُعرض أول 30؛ مرّر JID مباشرة للباقي.` : ''}`,
+            body: `${kvRow('الـقـروبات', entries.length)}\n\nاختر القروب من الأزرار، أو اكتب رقمه/اسمه: \`.كشف 3\` أو \`.كشف اسم القروب\`.\n\n*أسماء القروبات كاملة:*\n${fullList}${entries.length > 30 ? `\n\nتُعرض أول 30؛ مرّر JID مباشرة للباقي.` : ''}`,
             buttons: [
                 selectMenuButton('اختر القروب', sections),
                 ...(String(chat).endsWith('@g.us') ? [quickButton('فحص هذا القروب', '.كشف هنا')] : []),
