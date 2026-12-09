@@ -1,0 +1,171 @@
+// ══════════════════════════════════════════════════════════════════════════════
+//  اونر.js — منح/سحب صلاحية الأونر بمنشن أو بالردّ (Atheer v2.4.7)
+//  - .اونر            بالردّ على شخص: يمنحه صلاحية أونر كاملة (بدون باسورد)
+//  - .اونر @شخص       أو .اونر <رقم>
+//  - .اونر ازالة      بالردّ عليه أو بمنشنه لسحب الصلاحية
+//  - .اونر قائمة      يعرض الأونر الممنوحين
+//  الأونر الممنوح يتخطى باسورد .اعدادات والنخبة والتقييد، ويستطيع منح غيره.
+// ══════════════════════════════════════════════════════════════════════════════
+
+import config from '../../core/config.js';
+import { atheerCard, kvRow } from '../../core/ui.js';
+import {
+    addGrantedOwners,
+    removeGrantedOwners,
+    getGrantedOwners,
+    isGrantedOwner,
+    normalizeOwnerId,
+} from '../../core/owners.js';
+
+const OWNER_NUMBER = config?.owner ? String(config.owner).replace(/\D/g, '') : '';
+
+function unwrap(message) {
+    let cur = message;
+    for (let i = 0; i < 4 && cur; i++) {
+        if (cur.ephemeralMessage?.message) cur = cur.ephemeralMessage.message;
+        else if (cur.viewOnceMessage?.message) cur = cur.viewOnceMessage.message;
+        else if (cur.viewOnceMessageV2?.message) cur = cur.viewOnceMessageV2.message;
+        else if (cur.documentWithCaptionMessage?.message) cur = cur.documentWithCaptionMessage.message;
+        else break;
+    }
+    return cur;
+}
+
+function contextOf(msg) {
+    const m = unwrap(msg?.message) || {};
+    return m.extendedTextMessage?.contextInfo
+        || m.imageMessage?.contextInfo
+        || m.videoMessage?.contextInfo
+        || m.audioMessage?.contextInfo
+        || m.documentMessage?.contextInfo
+        || m.stickerMessage?.contextInfo
+        || null;
+}
+
+function mentionText(jid) {
+    const pure = normalizeOwnerId(jid);
+    return pure ? `@${pure}` : '';
+}
+
+const Atheer = {
+    command: ['اونر', 'owner'],
+    description: 'يمنح صلاحية الأونر الكاملة بالردّ على شخص أو بمنشنه (وبدون باسورد)',
+    elite: 'off',
+    group: false,
+    prv: false,
+    lock: 'off',
+};
+
+async function execute({ sock, msg, args = [], sender }) {
+    const chat = msg.key.remoteJid;
+    const actorIds = [
+        msg.key?.participantAlt,
+        msg.key?.participant,
+        msg.key?.remoteJidAlt,
+        sender?.pn,
+        sender?.lid,
+    ].filter(Boolean);
+
+    const isMainOwner = msg.key?.fromMe === true
+        || (OWNER_NUMBER && actorIds.some((id) => normalizeOwnerId(id) === OWNER_NUMBER));
+    const allowed = isMainOwner || isGrantedOwner(actorIds);
+    // غير المصرّح لهم: تجاهل صامت حتى لا يتحول الأمر إلى سبام.
+    if (!allowed) return;
+
+    const ctx = contextOf(msg);
+    const quotedAuthor = ctx?.participant || ctx?.participantAlt || '';
+    const mentioned = Array.isArray(ctx?.mentionedJid) ? ctx.mentionedJid : [];
+
+    const rawArgs = args.map((a) => String(a || '').trim()).filter(Boolean);
+    const action = rawArgs[0]?.toLowerCase() || '';
+    const removeMode = ['ازالة', 'إزالة', 'احذف', 'احذفه', 'مسح', 'الغاء', 'إلغاء', 'remove', 'del'].includes(action);
+    const listMode = ['قائمة', 'قائمه', 'عرض', 'list', 'الاونر', 'الأونر'].includes(action);
+
+    // الهدف: ردّ ← منشن ← رقم في النص.
+    let target = quotedAuthor || mentioned[0] || '';
+    if (!target) {
+        const numeric = rawArgs.find((a) => /^\+?\d{6,}$/.test(a));
+        if (numeric) target = `${normalizeOwnerId(numeric)}@s.whatsapp.net`;
+    }
+
+    if (listMode) {
+        return sendList(sock, chat, msg);
+    }
+
+    if (!target) {
+        return sock.sendMessage(chat, {
+            text: atheerCard(
+                'صلاحية الأونر.',
+                `${kvRow('الـمـنـح', 'ردّ على رسالة الشخص بـ .اونر')}\n` +
+                `${kvRow('أو', '.اونر @الشخص أو .اونر <رقم>')}\n` +
+                `${kvRow('الـسـحـب', '.اونر ازالة بالردّ عليه')}\n` +
+                `${kvRow('الـقـائـمـة', '.اونر قائمة')}`
+            ),
+        }, { quoted: msg });
+    }
+
+    const targetPure = normalizeOwnerId(target);
+
+    if (removeMode) {
+        const res = removeGrantedOwners([target]);
+        if (!res.removed.length) {
+            return sock.sendMessage(chat, {
+                text: atheerCard('سحب الأونر.', `${kvRow('الـحـالـة', 'هذا الشخص ليس أونراً ممنوحاً')}`),
+                mentions: targetPure ? [target] : [],
+            }, { quoted: msg });
+        }
+        return sock.sendMessage(chat, {
+            text: atheerCard(
+                'تم سحب الأونر.',
+                `${kvRow('الـعـضـو', mentionText(targetPure))}\n${kvRow('الـحـالـة', 'أُزيلت صلاحية الأونر')}`
+            ),
+            mentions: targetPure ? [target] : [],
+        }, { quoted: msg });
+    }
+
+    // منع منح الصلاحية للبوت نفسه بلا فائدة.
+    const botPure = normalizeOwnerId(sock?.user?.id);
+    if (botPure && targetPure === botPure) {
+        return sock.sendMessage(chat, {
+            text: atheerCard('صلاحية الأونر.', `${kvRow('الـحـالـة', 'هذا هو البوت نفسه')}`),
+        }, { quoted: msg });
+    }
+
+    const res = addGrantedOwners([target]);
+    if (res.existing.length && !res.added.length) {
+        return sock.sendMessage(chat, {
+            text: atheerCard('صلاحية الأونر.', `${kvRow('الـعـضـو', mentionText(targetPure))}\n${kvRow('الـحـالـة', 'أونر ممنوح بالفعل')}`),
+            mentions: targetPure ? [target] : [],
+        }, { quoted: msg });
+    }
+
+    return sock.sendMessage(chat, {
+        text: atheerCard(
+            'تم منح الأونر.',
+            `${kvRow('الـعـضـو', mentionText(targetPure))}\n` +
+            `${kvRow('الـصـلاحـيـات', 'كامل الإعدادات بدون باسورد + النخبة')}\n` +
+            `${kvRow('يـسـتـطـيـع', 'منح غيره عبر .اونر')}`
+        ),
+        mentions: targetPure ? [target] : [],
+    }, { quoted: msg });
+}
+
+async function sendList(sock, chat, msg) {
+    const owners = getGrantedOwners();
+    if (!owners.length) {
+        return sock.sendMessage(chat, {
+            text: atheerCard('الأونر الممنوحون.', `${kvRow('الـقـائـمـة', 'لا يوجد أونر ممنوح بعد')}`),
+        }, { quoted: msg });
+    }
+
+    const lines = owners.map((jid, i) => `${i + 1}. ${mentionText(jid)}`).join('\n');
+    return sock.sendMessage(chat, {
+        text: atheerCard(
+            'الأونر الممنوحون.',
+            `${kvRow('الـعـدد', String(owners.length))}\n\n${lines}`
+        ),
+        mentions: owners,
+    }, { quoted: msg });
+}
+
+export default { Atheer, execute };

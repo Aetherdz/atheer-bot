@@ -27,6 +27,8 @@ const TMP_PATH = path.join(DATA_DIR, 'protection.json.tmp');
 
 export const DEFAULT_CONFIG = {
   notifyGroup: '',
+  // قروبات موقوفة كلياً من كل أقسام الحماية (بلاك ليست للقروب نفسه).
+  disabledGroups: {},
   antiContact: {
     enabled: true,
     exemptAdmins: true,
@@ -264,6 +266,32 @@ export function setNotifyGroup(jid) {
 }
 
 /* -------------------------------------------------------------------------- */
+/*                    Group-level master switch (blacklist)                   */
+/* -------------------------------------------------------------------------- */
+
+/** هل هذا القروب موقوف كلياً من كل أقسام الحماية؟ */
+export function isGroupProtectionSuspended(chatId) {
+  const cfg = getProtectionConfig();
+  const map = cfg?.disabledGroups;
+  const key = chatId === null || chatId === undefined ? '' : String(chatId).trim();
+  if (!key || !isPlainObject(map)) return false;
+  return Boolean(map[key]);
+}
+
+/** إيقاف/تشغيل كل الحماية لهذا القروب وحده (كأنه بلاك ليست للقروب). */
+export function setGroupProtectionSuspended(chatId, suspended) {
+  const key = chatId === null || chatId === undefined ? '' : String(chatId).trim();
+  if (!key) return Boolean(suspended);
+  const value = Boolean(suspended);
+  updateProtectionConfig((cfg) => {
+    if (!isPlainObject(cfg.disabledGroups)) cfg.disabledGroups = {};
+    // false بدل الحذف: updateProtectionConfig يدمج عميقاً فلا يحذف المفاتيح.
+    cfg.disabledGroups[key] = value;
+  });
+  return value;
+}
+
+/* -------------------------------------------------------------------------- */
 /*                             Anti-link helpers                              */
 /* -------------------------------------------------------------------------- */
 
@@ -272,6 +300,7 @@ function hasOwn(obj, key) {
 }
 
 export function isAntiLinkEnabledForGroup(chatId) {
+  if (isGroupProtectionSuspended(chatId)) return false;
   const cfg = getProtectionConfig();
   const groups = cfg?.antiLink?.groups;
 
@@ -303,6 +332,7 @@ export function setGroupAntiLink(chatId, enabled) {
 /* -------------------------------------------------------------------------- */
 
 export function isAntiContactEnabledForGroup(chatId) {
+  if (isGroupProtectionSuspended(chatId)) return false;
   const cfg = getProtectionConfig();
   const groups = cfg?.antiContact?.groups;
 
@@ -430,7 +460,9 @@ export function getJoinGuardForGroup(chatId) {
     ? jg.groups[chatId]
     : {};
   return {
-    enabled: hasOwn(grp, 'enabled') ? Boolean(grp.enabled) : Boolean(jg.enabled),
+    enabled: isGroupProtectionSuspended(chatId)
+      ? false
+      : (hasOwn(grp, 'enabled') ? Boolean(grp.enabled) : Boolean(jg.enabled)),
     autoApproveClean: hasOwn(grp, 'autoApproveClean') ? Boolean(grp.autoApproveClean) : Boolean(jg.autoApproveClean),
     autoApproveNoDevice: hasOwn(grp, 'autoApproveNoDevice') ? Boolean(grp.autoApproveNoDevice) : Boolean(jg.autoApproveNoDevice),
     rejectLinkedRequests: hasOwn(grp, 'rejectLinkedRequests') ? Boolean(grp.rejectLinkedRequests) : Boolean(jg.rejectLinkedRequests),
@@ -444,6 +476,7 @@ export function getJoinGuardForGroup(chatId) {
 }
 
 export function isAntiBotLinkEnabledForGroup(chatId) {
+  if (isGroupProtectionSuspended(chatId)) return false;
   const cfg = getProtectionConfig();
   const ab = cfg?.antiBotLink;
   if (isPlainObject(ab?.groups) && hasOwn(ab.groups, chatId)) {
@@ -467,6 +500,7 @@ export function setGroupAntiBotLink(chatId, enabled) {
 }
 
 export function isAntiSpamEnabledForGroup(chatId) {
+  if (isGroupProtectionSuspended(chatId)) return false;
   const cfg = getProtectionConfig();
   const sp = cfg?.antiSpam;
   if (isPlainObject(sp?.groups) && hasOwn(sp.groups, chatId)) {
@@ -488,6 +522,7 @@ export function setGroupAntiSpam(chatId, enabled) {
 }
 
 export function isAntiStatusEnabledForGroup(chatId) {
+  if (isGroupProtectionSuspended(chatId)) return false;
   const cfg = getProtectionConfig();
   const st = cfg?.antiStatus;
   if (isPlainObject(st?.groups) && hasOwn(st.groups, chatId)) {
@@ -551,6 +586,8 @@ const protectionConfig = {
   updateProtectionConfig,
   getNotifyGroup,
   setNotifyGroup,
+  isGroupProtectionSuspended,
+  setGroupProtectionSuspended,
   isAntiLinkEnabledForGroup,
   setGroupAntiLink,
   isAntiContactEnabledForGroup,

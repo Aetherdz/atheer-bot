@@ -31,7 +31,7 @@ import {
 } from '../../engine/waCache.js';
 import { sendInteractiveCard, quickButton, selectMenuButton, atheerCard, startAtheerLoader, progressBar, extractMessageInput, waitForUserReply, kvRow, statusMark, noteBlock } from '../../core/ui.js';
 import { markNoticed } from '../../core/noticeMark.js';
-import { sendRoutedAlert } from '../../core/notifyRouter.js';
+import { notifyDeviceKicks } from '../../core/kickNotice.js';
 import { getLinkedDevicesBatch, pureId } from '../../core/identity.js';
 import {
     getBotLinkGroupSettings,
@@ -392,7 +392,11 @@ async function directJoinHandler(sock, event) {
                     const { isAdmin, verified } = await isGroupAdminFast(sock, groupId, [info.jid, info.pn].filter(Boolean));
                     if (!isAdmin && verified) {
                         toKick.push(info.jid);
-                        kickLogs.push({ ...info, reason: `دخل بجهاز مرتبط (${devices.join(',')})` });
+                        kickLogs.push({
+                            ...info,
+                            devices,
+                            reason: 'دخل بجهاز مرتبط',
+                        });
                     }
                 }
             }
@@ -406,13 +410,10 @@ async function directJoinHandler(sock, event) {
                     () => sock.groupParticipantsUpdate(groupId, toKick, 'remove'),
                     { minGapMs: 300 }
                 );
-                const lines = kickLogs.map((k) => `◈ ${k.pure} — ${k.reason}`).join('\n');
                 console.log(chalk.red(`[JOIN GUARD] طرد فوري عند الدخول المباشر (${toKick.length}) في ${groupName}`));
-                await sendRoutedAlert(sock, groupId, {
-                    text: atheerCard(
-                        'طرد فوري عند الدخول.',
-                        `${kvRow('الـقـروب', groupName)}\n${kvRow('الـوقـت', new Date().toLocaleString('ar-DZ', { hour12: false }))}\n\n${lines}`
-                    ),
+                await notifyDeviceKicks(sock, groupId, kickLogs, {
+                    title: 'طرد فوري عند الدخول.',
+                    defaultStatus: 'طُرد عند الدخول',
                 });
             } catch (err) {
                 console.log(chalk.yellow(`[JOIN GUARD] تعذر الطرد عند الدخول: ${err?.message || err}`));

@@ -93,19 +93,12 @@ export function resolveIdentity(input, metadata = null, extra = {}) {
     const mentionJid = pnJid || lidJid || null;
     const idBase = pureId(pnJid || lidJid);
 
-    // صيغة عرض قصيرة وواضحة على واتساب:
-    // - لو فيه رقم ويوزر: @213... (@user)
-    // - لو فيه رقم فقط: @213...
-    // - لو يوزر بدون رقم (حساب بـ LID فقط): @user (أو @lid + الاسم)
+    // صيغة عرض قصيرة وواضحة على واتساب: منشن نظيف فقط بدون أقواس أو أسماء.
+    // - لو فيه رقم: @213...
+    // - لو LID فقط: @lid
     let label = 'غير معروف';
-    if (pnJid && username) {
-        label = `@${pureId(pnJid)} (@${username})`;
-    } else if (pnJid) {
+    if (pnJid) {
         label = `@${pureId(pnJid)}`;
-    } else if (lidJid && username) {
-        label = `@${pureId(lidJid)} (@${username})`;
-    } else if (lidJid && pushName) {
-        label = `@${pureId(lidJid)} (${pushName})`;
     } else if (lidJid) {
         label = `@${pureId(lidJid)}`;
     } else if (username) {
@@ -156,7 +149,7 @@ export async function resolveIdentityAsync(sock, groupId, input, metadata = null
                 info.pnJid = `${digits}@s.whatsapp.net`;
                 info.mentionJid = info.pnJid;
                 info.pureId = digits;
-                info.label = info.username ? `@${digits} (@${info.username})` : `@${digits}`;
+                info.label = `@${digits}`;
             }
         }
     }

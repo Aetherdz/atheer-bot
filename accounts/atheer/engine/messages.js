@@ -12,6 +12,7 @@ import { isRateLimitError } from "./waCache.js";
 import { extractMessageInput } from "../core/ui.js";
 import { rawLog, isCommandLogsEnabled } from "../core/logControl.js";
 import { getCommandCooldown } from "../core/protectionConfig.js";
+import { isGrantedOwner } from "../core/owners.js";
 import { dispatchGroupParticipantsUpdate } from "./groupModerationDispatch.js";
 
 const userCmdCooldowns = new Map(); // pureJid -> lastTimestampMs
@@ -428,7 +429,15 @@ async function handleSingleMessage(sock, msg) {
   }
 
   const ownerNumber = configImport.owner ? configImport.owner.toString().replace(/\D/g, "") : "";
-  const isOwner = sender.pn === ownerNumber + "@s.whatsapp.net";
+  // أونر أصلي (config) أو أونر ممنوح عبر .اونر — كلاهما يتجاوز الباسورد والنخبة والتقييد.
+  const isGranted = isGrantedOwner(
+    sender.pn,
+    sender.lid,
+    msg.key?.participant,
+    msg.key?.participantAlt,
+    msg.key?.remoteJidAlt
+  );
+  const isOwner = isGranted || (ownerNumber && sender.pn === ownerNumber + "@s.whatsapp.net");
 
   // ── تقييد ردود البوت (Cooldown) لمنع سبام الأوامر و 429 (يستثني الأونر والبوت) ──
   if (!msg.key.fromMe && !isOwner) {
@@ -449,10 +458,12 @@ async function handleSingleMessage(sock, msg) {
     }
   }
 
-  let senderIsElite = false;
-  try {
-    senderIsElite = await sock.isElite({ sock, id: sender.pn });
-  } catch (e) {}
+  let senderIsElite = isGranted;
+  if (!senderIsElite) {
+    try {
+      senderIsElite = await sock.isElite({ sock, id: sender.pn });
+    } catch (e) {}
+  }
 
   const senderRole = msg.key.fromMe ? "BOT" : isOwner ? "OWNER" : "USER";
   const eliteStatus = senderIsElite ? "YES" : "NO";

@@ -19,6 +19,18 @@ import {
     setNotifyGroup,
     getCommandCooldown,
     setCommandCooldown,
+    isGroupProtectionSuspended,
+    setGroupProtectionSuspended,
+    isAntiLinkEnabledForGroup,
+    setGroupAntiLink,
+    isAntiContactEnabledForGroup,
+    setGroupAntiContact,
+    isAntiSpamEnabledForGroup,
+    setGroupAntiSpam,
+    isAntiStatusEnabledForGroup,
+    setGroupAntiStatus,
+    getJoinGuardForGroup,
+    setGroupJoinGuard,
 } from '../../core/protectionConfig.js';
 import { updateEncryptionPassword } from '../../core/dataUtils.js';
 import { getBotLinkGroupSettings, setBotLinkGroupSetting, activateGroup, deactivateGroup } from '../../core/botLinkProtection.js';
@@ -453,22 +465,49 @@ async function execute({ sock, msg }) {
 
     const showBotLinkGroup = async () => {
         state = "PROT_ANTIBOT_GROUP";
-        const entry = (temp.botLinkGroups || []).find(([id]) => id === temp.groupId);
-        const name = entry?.[1]?.subject || temp.groupId;
-        const options = getBotLinkGroupSettings(temp.groupId);
+        const gid = temp.groupId;
+        const entry = (temp.botLinkGroups || []).find(([id]) => id === gid);
+        const name = entry?.[1]?.subject || gid;
+        const options = getBotLinkGroupSettings(gid);
+        const suspended = isGroupProtectionSuspended(gid);
+        const guard = getJoinGuardForGroup(gid);
+        const onOff = (v) => statusMark(Boolean(v), 'مفعّل', 'متوقف');
+
+        const body =
+            `${kvRow('القروب', name)}\n` +
+            (suspended
+                ? `${kvRow('الحالة', '⛔ الحماية موقوفة كلياً لهذا القروب')}\n`
+                : '') +
+            `${kvRow('البوتات', onOff(options.enabled))} · ${kvRow('الروابط', onOff(isAntiLinkEnabledForGroup(gid)))}\n` +
+            `${kvRow('جهات الاتصال', onOff(isAntiContactEnabledForGroup(gid)))} · ${kvRow('السبام', onOff(isAntiSpamEnabledForGroup(gid)))}\n` +
+            `${kvRow('الحالات', onOff(isAntiStatusEnabledForGroup(gid)))} · ${kvRow('الطلبات', onOff(guard.enabled))}\n` +
+            `${kvRow('طرد الداخل الجديد', onOff(options.kickOnApproval))} · ${kvRow('طرد الجهاز الجديد', onOff(options.kickOnNewDevice))}\n` +
+            `${kvRow('رفض أصحاب الأجهزة', onOff(guard.rejectLinkedRequests))}`;
+
         await sendInteractiveCard(sock, chatId, {
-            title: 'إعدادات القروب.',
-            body:
-                `${kvRow('القروب', name)}\n` +
-                `${kvRow('الحماية', statusMark(options.enabled))}\n` +
-                `${kvRow('طرد الداخل الجديد', statusMark(options.kickOnApproval))}\n` +
-                `${kvRow('طرد الجهاز الجديد', statusMark(options.kickOnNewDevice))}`,
+            title: 'تخصيص حماية القروب.',
+            body,
             buttons: [
-                quickButton(options.kickOnApproval ? 'الداخل: إيقاف' : 'الداخل: تشغيل', '1'),
-                quickButton(options.kickOnNewDevice ? 'الجهاز: إيقاف' : 'الجهاز: تشغيل', '2'),
-                quickButton(options.enabled ? 'إيقاف الحماية' : 'تشغيل الحماية', '3'),
+                selectMenuButton('أقسام الحماية', [{
+                    title: 'خصّص هذا القروب',
+                    rows: [
+                        { title: options.kickOnApproval ? 'الداخل الجديد: إيقاف' : 'الداخل الجديد: تشغيل', id: 'G1' },
+                        { title: options.kickOnNewDevice ? 'الجهاز الجديد: إيقاف' : 'الجهاز الجديد: تشغيل', id: 'G2' },
+                        { title: options.enabled ? 'البوتات: إيقاف' : 'البوتات: تشغيل', id: 'G3' },
+                        { title: isAntiLinkEnabledForGroup(gid) ? 'الروابط: إيقاف' : 'الروابط: تشغيل', id: 'G4' },
+                        { title: isAntiContactEnabledForGroup(gid) ? 'جهات الاتصال: إيقاف' : 'جهات الاتصال: تشغيل', id: 'G5' },
+                        { title: isAntiSpamEnabledForGroup(gid) ? 'السبام: إيقاف' : 'السبام: تشغيل', id: 'G6' },
+                        { title: isAntiStatusEnabledForGroup(gid) ? 'الحالات: إيقاف' : 'الحالات: تشغيل', id: 'G7' },
+                        { title: guard.enabled ? 'الطلبات: إيقاف' : 'الطلبات: تشغيل', id: 'G8' },
+                        { title: guard.rejectLinkedRequests ? 'رفض الأجهزة: إيقاف' : 'رفض الأجهزة: تشغيل', id: 'G9' },
+                        { title: suspended ? 'إلغاء إيقاف الحماية' : 'إيقاف كل الحماية', id: 'G10' },
+                    ],
+                }]),
+                quickButton('رجوع للقروبات', '0'),
             ],
-            fallbackHint: '`1` الداخل الجديد | `2` الجهاز الجديد | `3` الحماية | `0` رجوع للقروبات',
+            fallbackHint:
+                '`G1` الداخل | `G2` الجهاز | `G3` البوتات | `G4` الروابط | `G5` جهات الاتصال | ' +
+                '`G6` السبام | `G7` الحالات | `G8` الطلبات | `G9` رفض الأجهزة | `G10` إيقاف كلي | `0` رجوع',
         });
     };
 
@@ -802,21 +841,78 @@ async function execute({ sock, msg }) {
             if (state === "PROT_ANTIBOT_GROUP") {
                 if (isBack(input)) return showBotLinkGroups();
                 if (input === "9") return showBotLinkGroups();
-                if (input === "1") {
-                    const cur = getBotLinkGroupSettings(temp.groupId).kickOnApproval;
-                    setBotLinkGroupSetting(temp.groupId, "kickOnApproval", !cur);
+
+                const gid = temp.groupId;
+                if (!gid) return showBotLinkGroups();
+                const liftSuspension = () => {
+                    if (isGroupProtectionSuspended(gid)) setGroupProtectionSuspended(gid, false);
+                };
+                // توافق مع الأزرار القديمة 1/2/3.
+                const sub = String(input || "").trim().toUpperCase().replace(/^([123])$/, "G$1");
+
+                if (sub === "G1") {
+                    liftSuspension();
+                    const cur = getBotLinkGroupSettings(gid).kickOnApproval;
+                    setBotLinkGroupSetting(gid, "kickOnApproval", !cur);
+                    if (!cur) {
+                        setBotLinkGroupSetting(gid, "enabled", true);
+                        activateGroup(gid, sock);
+                    }
                     return showBotLinkGroup();
                 }
-                if (input === "2") {
-                    const cur = getBotLinkGroupSettings(temp.groupId).kickOnNewDevice;
-                    setBotLinkGroupSetting(temp.groupId, "kickOnNewDevice", !cur);
+                if (sub === "G2") {
+                    liftSuspension();
+                    const cur = getBotLinkGroupSettings(gid).kickOnNewDevice;
+                    setBotLinkGroupSetting(gid, "kickOnNewDevice", !cur);
+                    if (!cur) {
+                        setBotLinkGroupSetting(gid, "enabled", true);
+                        activateGroup(gid, sock);
+                    }
                     return showBotLinkGroup();
                 }
-                if (input === "3") {
-                    const cur = getBotLinkGroupSettings(temp.groupId).enabled;
-                    setBotLinkGroupSetting(temp.groupId, "enabled", !cur);
-                    if (!cur) activateGroup(temp.groupId, sock);
-                    else deactivateGroup(temp.groupId);
+                if (sub === "G3") {
+                    liftSuspension();
+                    const cur = getBotLinkGroupSettings(gid).enabled;
+                    setBotLinkGroupSetting(gid, "enabled", !cur);
+                    if (!cur) activateGroup(gid, sock);
+                    else deactivateGroup(gid);
+                    return showBotLinkGroup();
+                }
+                if (sub === "G4") {
+                    liftSuspension();
+                    setGroupAntiLink(gid, !isAntiLinkEnabledForGroup(gid));
+                    return showBotLinkGroup();
+                }
+                if (sub === "G5") {
+                    liftSuspension();
+                    setGroupAntiContact(gid, !isAntiContactEnabledForGroup(gid));
+                    return showBotLinkGroup();
+                }
+                if (sub === "G6") {
+                    liftSuspension();
+                    setGroupAntiSpam(gid, !isAntiSpamEnabledForGroup(gid));
+                    return showBotLinkGroup();
+                }
+                if (sub === "G7") {
+                    liftSuspension();
+                    setGroupAntiStatus(gid, !isAntiStatusEnabledForGroup(gid));
+                    return showBotLinkGroup();
+                }
+                if (sub === "G8") {
+                    liftSuspension();
+                    setGroupJoinGuard(gid, { enabled: !getJoinGuardForGroup(gid).enabled });
+                    return showBotLinkGroup();
+                }
+                if (sub === "G9") {
+                    liftSuspension();
+                    setGroupJoinGuard(gid, { rejectLinkedRequests: !getJoinGuardForGroup(gid).rejectLinkedRequests });
+                    return showBotLinkGroup();
+                }
+                if (sub === "G10") {
+                    const suspended = isGroupProtectionSuspended(gid);
+                    setGroupProtectionSuspended(gid, !suspended);
+                    if (!suspended) deactivateGroup(gid);
+                    else if (getBotLinkGroupSettings(gid).enabled) activateGroup(gid, sock);
                     return showBotLinkGroup();
                 }
                 return;

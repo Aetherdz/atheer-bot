@@ -15,10 +15,10 @@ import configImport from '../../core/config.js';
 import {
     getProtectionConfig,
     updateProtectionConfig,
-    getNotifyGroup,
     isAntiBotLinkEnabledForGroup,
     setGroupAntiBotLink,
 } from '../../core/protectionConfig.js';
+import { notifyDeviceKicks } from '../../core/kickNotice.js';
 import {
     getCachedGroupMetadata,
     isGroupAdminFast,
@@ -93,30 +93,12 @@ function markViolatorNoticed(chatId, violator) {
 }
 
 async function notifyKick(sock, groupId, targets) {
-    const notifyJid = getNotifyGroup();
-    if (!notifyJid || !notifyJid.endsWith('@g.us')) return;
-    let groupName = groupId;
+    // قالب «راقب» نفسه: منشن العضو + عدد الأجهزة + الحالة + رابط القروب.
     try {
-        const meta = await getCachedGroupMetadata(sock, groupId);
-        if (meta?.subject) groupName = meta.subject;
-    } catch {}
-
-    const lines = targets
-        .map((t) => `• ${t.pure} (${t.reason})`)
-        .join('\n');
-
-    try {
-        await pacedCall(
-            'notifySend',
-            () => sock.sendMessage(notifyJid, {
-                text:
-                    `🛡️ *مضاد البوتات — طرد رابط جهاز*\n\n` +
-                    `🏷️ القروب: ${groupName}\n` +
-                    `👤 المطرودون (غير مشرفين):\n${lines}\n` +
-                    `🕒 الوقت: ${new Date().toLocaleString('ar-DZ', { hour12: false })}`,
-            }),
-            { minGapMs: 300 }
-        );
+        await notifyDeviceKicks(sock, groupId, targets, {
+            title: 'رقيب الأجهزة.',
+            defaultStatus: 'طُرد لربط جهاز مرتبط',
+        });
     } catch {}
 }
 
