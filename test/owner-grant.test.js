@@ -104,6 +104,46 @@ test('.اونر ازالة يسحب كل الصيغ', async () => {
     assert.equal(owners.isGrantedOwner(TARGET_LID), false);
 });
 
+function makeSockNoLookup() {
+    const sent = [];
+    return {
+        sent,
+        sock: {
+            user: { id: '213500000000:1@s.whatsapp.net' },
+            sendMessage: async (jid, content) => { sent.push(content); return {}; },
+            // لا نتيجة: العضو لا يظهر رقمه إطلاقاً (لديه @lid فقط).
+            onWhatsApp: async () => null,
+        },
+    };
+}
+
+test('منح عضو لا يظهر رقمه (@lid فقط) بالردّ', async () => {
+    const { sock } = makeSockNoLookup();
+    const LID = '11112222333344@lid';
+
+    await plugin.execute({
+        sock,
+        msg: ownerMsg('.اونر', { participant: LID }),
+        args: [],
+        sender: { pn: OWNER },
+    });
+
+    assert.equal(owners.isGrantedOwner(LID), true);
+    // المطابقة تعمل بأي صيغة تحمل نفس الأرقام.
+    assert.equal(owners.isGrantedOwner('11112222333344@s.whatsapp.net'), true);
+    // وتظهر في القائمة مرة واحدة.
+    assert.equal(owners.getGrantedOwners().filter((j) => j.includes('11112222333344')).length, 1);
+
+    // السحب بالـ lid نفسه.
+    await plugin.execute({
+        sock,
+        msg: ownerMsg('.اونر ازالة', { participant: LID }),
+        args: ['ازالة'],
+        sender: { pn: OWNER },
+    });
+    assert.equal(owners.isGrantedOwner(LID), false);
+});
+
 test('غير المصرّح له يُتجاهل بصمت', async () => {
     const { sock, sent } = makeSock();
     await plugin.execute({

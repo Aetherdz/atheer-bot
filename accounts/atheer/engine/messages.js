@@ -421,21 +421,29 @@ async function handleSingleMessage(sock, msg) {
     lid: sock.user?.lid ? sock.user.lid.split(":")[0] + "@lid" : "",
   };
 
+  // هوية المرسل: رقم حقيقي (pn) و/أو معرّف خاص (lid). بعض المستخدمين لا يظهر
+  // رقمهم إطلاقاً ولا يصل منهم سوى @lid، فلا يجوز اختراع رقم وهمي من الـ lid.
+  const rawPn =
+    (msg.key.fromMe ? BIDS.pn : null) ||
+    msg.key.participantAlt ||
+    msg.key.participantPn ||
+    msg.key.remoteJidAlt ||
+    msg.key.remoteJidPn ||
+    (isGroup ? msg.key.participant : chatId);
+  const rawLid =
+    (msg.key.fromMe && BIDS.lid ? BIDS.lid : null) ||
+    msg.key.participant ||
+    msg.key.remoteJid ||
+    null;
+  const pnIsLid = Boolean(rawPn && String(rawPn).endsWith("@lid"));
+
   const sender = {
     name: msg.pushName || "Unknown",
-    pn:
-      (msg.key.fromMe ? BIDS.pn : null) ||
-      msg.key.participantAlt ||
-      msg.key.remoteJidAlt ||
-      (isGroup ? msg.key.participant : chatId),
-    lid:
-      (msg.key.fromMe && BIDS.lid ? BIDS.lid : null) ||
-      msg.key.participant ||
-      msg.key.remoteJid ||
-      null,
+    pn: rawPn && !pnIsLid ? normalizeJid(rawPn) + "@s.whatsapp.net" : "",
+    lid: rawLid
+      ? normalizeJid(rawLid) + (String(rawLid).endsWith("@lid") ? "@lid" : "@s.whatsapp.net")
+      : "",
   };
-
-  if (sender.pn) sender.pn = normalizeJid(sender.pn) + "@s.whatsapp.net";
 
   let args = effectiveText.slice(prefix.length).trim().split(/\s+/);
   const command = args.shift()?.toLowerCase();
@@ -486,9 +494,20 @@ async function handleSingleMessage(sock, msg) {
 
   let senderIsElite = isGranted;
   if (!senderIsElite) {
-    try {
-      senderIsElite = await sock.isElite({ sock, id: sender.pn });
-    } catch (e) {}
+    // جرّب الـ lid أولاً (بحث فوري في القائمة) ثم الرقم، حتى تُعرَف النخبة
+    // التي لا يظهر رقمها إطلاقاً (مستخدمون بـ @lid فقط).
+    const eliteCandidates = [];
+    if (sender.lid && String(sender.lid).endsWith("@lid")) eliteCandidates.push(sender.lid);
+    if (sender.pn) eliteCandidates.push(sender.pn);
+    if (sender.lid && !String(sender.lid).endsWith("@lid")) eliteCandidates.push(sender.lid);
+    for (const candidate of eliteCandidates) {
+      try {
+        if (await sock.isElite({ sock, id: candidate })) {
+          senderIsElite = true;
+          break;
+        }
+      } catch (e) {}
+    }
   }
 
   const senderRole = msg.key.fromMe ? "BOT" : isOwner ? "OWNER" : "USER";

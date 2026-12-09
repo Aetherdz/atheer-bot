@@ -66,7 +66,14 @@ async function execute({ sock, msg, args = [], sender }) {
         || (OWNER_NUMBER && actorIds.some((id) => normalizeOwnerId(id) === OWNER_NUMBER));
     let isElite = isMainOwner || isGrantedOwner(actorIds);
     if (!isElite) {
-        try { isElite = await sock.isElite?.({ id: sender?.pn }); } catch {}
+        // الـ lid أولاً ثم الرقم: بعض الأعضاء لا يظهر رقمهم إطلاقاً.
+        const lidId = actorIds.find((id) => String(id).endsWith('@lid'));
+        const pnId = [sender?.pn, ...actorIds].find((id) => id && String(id).endsWith('@s.whatsapp.net'));
+        for (const candidate of [lidId, pnId].filter(Boolean)) {
+            try {
+                if (await sock.isElite?.({ id: candidate })) { isElite = true; break; }
+            } catch {}
+        }
     }
 
     const arg = String(args[0] || '').trim().toLowerCase();

@@ -48,16 +48,21 @@ function contextOf(msg) {
  */
 async function expandTargets(sock, target) {
     const set = new Set([target].filter(Boolean));
-    let lid = '';
+    let lid = String(target || '').endsWith('@lid') ? String(target) : '';
     let pn = '';
+    const applyLookup = (res) => {
+        const first = Array.isArray(res) ? res[0] : res;
+        if (!first) return;
+        if (first.jid) set.add(pn = first.jid);
+        if (first.lid) set.add(lid = first.lid);
+        if (first.phoneNumber) set.add(pn || `${normalizeOwnerId(first.phoneNumber)}@s.whatsapp.net`);
+    };
     try {
         const pure = normalizeOwnerId(target);
         if (pure && typeof sock?.onWhatsApp === 'function') {
-            const res = await sock.onWhatsApp(`${pure}@s.whatsapp.net`);
-            const first = Array.isArray(res) ? res[0] : res;
-            if (first?.jid) set.add(pn = first.jid);
-            if (first?.lid) set.add(lid = first.lid);
-            if (first?.phoneNumber) set.add(pn || `${normalizeOwnerId(first.phoneNumber)}@s.whatsapp.net`);
+            applyLookup(await sock.onWhatsApp(`${pure}@s.whatsapp.net`));
+            // عضو لا يظهر رقمه إطلاقاً: نجرّب صيغة الـ lid نفسها أيضاً.
+            if (!pn) applyLookup(await sock.onWhatsApp(String(target)));
         }
     } catch {}
     return { ids: [...set], lid, pn };

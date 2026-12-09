@@ -21,8 +21,12 @@ const PROTECTION_PATH = path.join(ROOT, 'accounts', 'atheer', 'core', 'data', 'p
 const cfgBackup = fs.readFileSync(CONFIG_PATH, 'utf8');
 const protBackup = fs.readFileSync(PROTECTION_PATH, 'utf8');
 
+const ELITE_PATH = path.join(ROOT, 'accounts', 'atheer', 'engine', 'elite-pro.json');
+const eliteBackup = fs.existsSync(ELITE_PATH) ? fs.readFileSync(ELITE_PATH, 'utf8') : null;
+
 const engine = await import('../accounts/atheer/engine/messages.js');
 const protection = await import('../accounts/atheer/core/protectionConfig.js');
+const elitePro = await import('../accounts/atheer/engine/elite-pro.js');
 
 const OWNER = '213500000000@s.whatsapp.net';
 const STRANGER = '213599999999@s.whatsapp.net';
@@ -59,13 +63,14 @@ function makeHarness() {
     return { sock, sent };
 }
 
-function message(text, { fromMe = false, jid = STRANGER, group = false } = {}) {
+function message(text, { fromMe = false, jid = STRANGER, group = false, lidOnly = false } = {}) {
     const remoteJid = group ? GROUP_A : jid;
     return {
         key: {
             remoteJid,
             participant: fromMe ? undefined : jid,
-            participantAlt: fromMe ? undefined : jid,
+            // lidOnly: عضو لا يظهر رقمه إطلاقاً، فلا يوجد participantAlt.
+            participantAlt: fromMe || lidOnly ? undefined : jid,
             fromMe,
             id: `X${Math.random()}`,
         },
@@ -101,6 +106,9 @@ test.after(() => {
     fs.writeFileSync(CONFIG_PATH, cfgBackup, 'utf8');
     fs.writeFileSync(PROTECTION_PATH, protBackup, 'utf8');
     protection.reloadProtectionConfig();
+    if (eliteBackup === null) fs.rmSync(ELITE_PATH, { force: true });
+    else fs.writeFileSync(ELITE_PATH, eliteBackup, 'utf8');
+    elitePro.clearCache?.();
 });
 
 test('وضع النخبة on: غير النخبة لا يستلم أي رد، لا في القروب ولا في الخاص', async () => {
@@ -124,6 +132,33 @@ test('وضع النخبة on: الأونر (fromMe) يعمل دائماً', asyn
     const replies = await run(sock, sent, message('.اعدادات', { fromMe: true, jid: OWNER }));
     assert.equal(replies.length, 1);
     assert.match(String(replies[0].text), /لوحة تحكم أثير/);
+});
+
+test('وضع النخبة on: نخبة بـ @lid فقط لا تُتجاهل', async () => {
+    const { sock, sent } = makeHarness();
+    const LID = '11112222333344@lid';
+    // النخبة مسجّلة بالـ lid فقط (عضو لا يظهر رقمه) — عبر آلية النخبة الحقيقية.
+    await elitePro.addElite({ sock: {}, ids: [LID] });
+    assert.equal(await elitePro.isElite({ sock, id: LID }), true);
+    setMode('on');
+
+    const replies = await run(sock, sent, message('.روابط', { group: true, jid: LID, lidOnly: true }));
+    assert.equal(replies.length, 1, 'النخبة بالـ lid يجب أن تُستجاب');
+
+    await elitePro.rmElite({ sock: {}, ids: [LID] });
+});
+
+test('وضع النخبة on: أونر ممنوح بـ @lid فقط يتخطى الوضع', async () => {
+    const { sock, sent } = makeHarness();
+    const LID = '55556666777788@lid';
+    const owners = await import('../accounts/atheer/core/owners.js');
+    owners.addGrantedOwners([LID]);
+    setMode('on');
+
+    const replies = await run(sock, sent, message('.روابط', { group: true, jid: LID, lidOnly: true }));
+    assert.equal(replies.length, 1, 'الأونر الممنوح بالـ lid يجب أن يتخطى وضع النخبة');
+
+    owners.removeGrantedOwners([LID]);
 });
 
 test('وضع النخبة off: أمر قروب من الخاص يعرض منتقي قروبات بأوامر كاملة', async () => {
