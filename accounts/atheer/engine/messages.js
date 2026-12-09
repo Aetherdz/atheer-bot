@@ -12,6 +12,7 @@ import { isRateLimitError } from "./waCache.js";
 import { extractMessageInput } from "../core/ui.js";
 import { rawLog, isCommandLogsEnabled } from "../core/logControl.js";
 import { getCommandCooldown } from "../core/protectionConfig.js";
+import { dispatchGroupParticipantsUpdate } from "./groupModerationDispatch.js";
 
 const userCmdCooldowns = new Map(); // pureJid -> lastTimestampMs
 
@@ -246,15 +247,10 @@ export function attachSocketHandlers(sock) {
   const onConnectionUpdate = (update) => logConnectionUpdate(sock, update);
 
   const onGroupUpdate = async (event) => {
-    const handlers = global.groupEvHandlers;
-    if (!handlers?.length) return;
-    for (const gh of handlers) {
-      try {
-        await gh(sock, event);
-      } catch (e) {
-        console.error(chalk.red(`[GROUP EV ERROR]`), e?.message);
-      }
-    }
+    // Baileys process-message emits this canonical event after decoding the
+    // GROUP_PARTICIPANT_* stub. Do not separately dispatch the stub message:
+    // doing both would duplicate moderation alerts.
+    await dispatchGroupParticipantsUpdate(sock, event, global.groupEvHandlers);
   };
 
   const onJoinRequest = async (event) => {

@@ -378,7 +378,7 @@ export function patchGroupParticipantsUpdate(event) {
     const incoming = Array.isArray(item.participants) ? item.participants : [];
 
     if (!jid || incoming.length === 0) continue;
-    if (!['add', 'remove', 'promote', 'demote'].includes(action)) continue;
+    if (!['add', 'remove', 'promote', 'demote', 'modify'].includes(action)) continue;
 
     const entry = groupMetaStore.get(jid);
     if (
@@ -419,11 +419,35 @@ export function patchGroupParticipantsUpdate(event) {
       } else if (action === 'promote' || action === 'demote') {
         const admin = action === 'promote' ? 'admin' : null;
         if (index !== -1) {
-          participants[index] = { ...participants[index], admin };
+          // Baileys group-participants.update carries GroupParticipant values;
+          // normalize object/string forms while retaining all useful identity
+          // aliases and role fields from the protocol event.
+          if (participants[index]?.admin !== admin) {
+            participants[index] = raw && typeof raw === 'object'
+              ? { ...participants[index], ...raw, id: rawJid, admin }
+              : { ...participants[index], admin };
+            touched = true;
+          }
         } else {
-          participants.push({ id: rawJid, admin });
+          participants.push(
+            raw && typeof raw === 'object'
+              ? { ...raw, id: rawJid, admin }
+              : { id: rawJid, admin }
+          );
+          touched = true;
         }
-        touched = true;
+      } else if (action === 'modify') {
+        // A protocol-level participant modification can carry updated role or
+        // identity fields; merge the event instead of silently ignoring it.
+        if (index === -1) {
+          participants.push(raw && typeof raw === 'object'
+            ? { ...raw, id: rawJid }
+            : { id: rawJid, admin: null });
+          touched = true;
+        } else if (raw && typeof raw === 'object') {
+          participants[index] = { ...participants[index], ...raw, id: rawJid };
+          touched = true;
+        }
       }
     }
 

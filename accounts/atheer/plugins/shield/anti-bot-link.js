@@ -27,6 +27,15 @@ import {
 } from '../../engine/waCache.js';
 import { checkUsersLinkedDevices } from './join-guard.js';
 import { markNoticed } from '../../core/noticeMark.js';
+import {
+    getBotLinkGroupSettings,
+    setBotLinkGroupSetting,
+    rememberMembers,
+    deviceChange,
+    activateGroup,
+    deactivateGroup,
+    getActiveGroups,
+} from '../../core/botLinkProtection.js';
 import { startAtheerLoader, progressBar, sendInteractiveCard, quickButton, kvRow, statusMark } from '../../core/ui.js';
 
 const OWNER_NUMBER = configImport?.owner
@@ -52,7 +61,8 @@ const BATCH_FLUSH_MS = 3_000;
 const lastUserChecked = new Map(); // chatId:pureId -> ts
 const recentlyKicked = new Map();  // chatId:pureId -> ts
 const pendingBatches = new Map();  // chatId -> { users: Map<pure, { jid, candidates }>, timer }
-const activeGroups = new Map();    // chatId -> latest sock ref
+// سجل مشترك في النواة حتى تبقى القروبات المفعّلة معروفة بعد .حدث وإعادة تحميل البلوجين.
+const activeGroups = getActiveGroups();
 
 function isOwnerCandidate(candidates) {
     if (!OWNER_NUMBER) return false;
@@ -171,14 +181,19 @@ function queueUserCheck(sock, chatId, pure, jid, candidates) {
             if (!entries.length) return;
             if (!isAntiBotLinkEnabledForGroup(chatId)) return;
 
+            const settings = getBotLinkGroupSettings(chatId);
             const devMap = await checkUsersLinkedDevices(sock, entries.map((e) => e.jid));
+            rememberMembers(chatId, entries.flatMap((e) => [e.jid, ...(e.candidates || [])]));
             const violators = [];
             for (const entry of entries) {
                 const info = devMap.get(entry.pure);
-                if (info?.verified && info.hasLinkedDevice) {
+                if (!info?.verified) continue;
+                const devices = info.hasLinkedDevice ? info.linkedDevices : [];
+                const change = deviceChange(chatId, entry.pure, devices);
+                if (change.status === 'new_device' && settings.kickOnNewDevice) {
                     violators.push({
                         ...entry,
-                        reason: `جهاز مرتبط (${info.linkedDevices.join(',')})`,
+                        reason: `ربط جهازاً جديداً (${change.added.join(',')})`,
                     });
                 }
             }
@@ -199,7 +214,7 @@ async function messageHandler(sock, msg) {
     if (msg.key?.fromMe === true) return;
     if (!isAntiBotLinkEnabledForGroup(chatId)) return;
 
-    activeGroups.set(chatId, sock);
+    activateGroup(chatId, sock);
 
     const participant = msg.key.participant || msg.key.participantAlt;
     if (!participant) return;
@@ -208,19 +223,18 @@ async function messageHandler(sock, msg) {
     const pure = normalizePureId(msg.key.participantAlt || participant);
     if (!pure || isOwnerCandidate(candidates) || isBotSelf(sock, candidates)) return;
 
-    // 1) كشف فوري بـ 0ms: هل الرسالة صادرة من جهاز فرعي (device > 0) أو بصمة بوت Baileys؟
-    const decoded = jidDecode(participant);
+    // بصمة رسالة بوت Baileys: دليل مباشر على عميل بوت → طرد فوري.
     const msgId = String(msg.key?.id || '');
-    const fromSubDevice = decoded && Number(decoded.device || 0) > 0;
-    const isBotMsgId = BOT_MSG_ID_REGEX.test(msgId);
-
-    if (fromSubDevice || isBotMsgId) {
-        const reason = fromSubDevice
-            ? `إرسال من جهاز مرتبط (device ${decoded.device})`
-            : `بصمة رسالة بوت (${msgId.slice(0, 4)})`;
-        await kickLinkedViolators(sock, chatId, [{ pure, jid: participant, candidates, reason }]);
+    if (BOT_MSG_ID_REGEX.test(msgId)) {
+        await kickLinkedViolators(sock, chatId, [{
+            pure,
+            jid: participant,
+            candidates,
+            reason: `بصمة رسالة بوت (${msgId.slice(0, 4)})`,
+        }]);
         return;
     }
+    // إرسال من جهاز فرعي لا يعني بالضرورة جهازاً جديداً: خط الأساس يقرر.
 
     // 2) فحص مجمّع عبر USync للعضو النشط (بحد مرة كل 60 ثانية لكل عضو)
     const queryJid = msg.key.participantAlt?.endsWith('@s.whatsapp.net')
@@ -233,7 +247,7 @@ async function messageHandler(sock, msg) {
 /*            الطبقة 2: مسح دوري مجمّع للقروبات المفعّلة (كل 60 ثانية)         */
 /* ========================================================================== */
 
-async function scanGroupForLinkedBots(sock, chatId, shouldKick) {
+async function scanGroupForLinkedBots(sock, chatId, mode = 'auto') {
     const meta = await getCachedGroupMetadata(sock, chatId);
     const participants = Array.isArray(meta?.participants) ? meta.participants : [];
     const botPure = normalizePureId(sock?.user?.id);
@@ -251,28 +265,44 @@ async function scanGroupForLinkedBots(sock, chatId, shouldKick) {
     }
 
     if (!nonAdmins.length) {
-        return { scanned: 0, found: [], kicked: [] };
+        return { scanned: 0, found: [], kicked: [], fresh: [] };
     }
 
+    const settings = getBotLinkGroupSettings(chatId);
     const devMap = await checkUsersLinkedDevices(sock, nonAdmins.map((u) => u.queryJid));
+    rememberMembers(chatId, nonAdmins.flatMap((u) => [u.jid, u.queryJid, ...(u.candidates || [])]));
+
     const found = [];
+    const fresh = [];
     for (const u of nonAdmins) {
         const info = devMap.get(u.pure);
-        if (info?.verified && info.hasLinkedDevice) {
-            found.push({
+        if (!info?.verified) continue;
+        const devices = info.hasLinkedDevice ? info.linkedDevices : [];
+        // يسجّل خط الأساس عند أول مشاهدة، ويرصد أي جهاز جديد بعدها.
+        const change = deviceChange(chatId, u.pure, devices);
+        if (!info.hasLinkedDevice) continue;
+        found.push({
+            ...u,
+            linkedDevices: info.linkedDevices,
+            reason: `جهاز مرتبط (${info.linkedDevices.join(',')})`,
+        });
+        if (change.status === 'new_device') {
+            fresh.push({
                 ...u,
-                linkedDevices: info.linkedDevices,
-                reason: `جهاز مرتبط (${info.linkedDevices.join(',')})`,
+                linkedDevices: change.added,
+                reason: `ربط جهازاً جديداً (${change.added.join(',')})`,
             });
         }
     }
 
     let kicked = [];
-    if (shouldKick && found.length > 0) {
+    if (mode === 'force' && found.length > 0) {
         kicked = await kickLinkedViolators(sock, chatId, found);
+    } else if (mode === 'auto' && settings.kickOnNewDevice && fresh.length > 0) {
+        kicked = await kickLinkedViolators(sock, chatId, fresh);
     }
 
-    return { scanned: nonAdmins.length, found, kicked };
+    return { scanned: nonAdmins.length, found, kicked, fresh };
 }
 
 // مؤقت مسح دوري نظيف (يُزال تلقائياً عند إعادة التحميل بـ .حدث)
@@ -288,11 +318,11 @@ global.__antiBotLinkTimer = setInterval(async () => {
     try {
         for (const [chatId, sock] of activeGroups.entries()) {
             if (!isAntiBotLinkEnabledForGroup(chatId)) {
-                activeGroups.delete(chatId);
+                deactivateGroup(chatId);
                 continue;
             }
             try {
-                await scanGroupForLinkedBots(sock, chatId, true);
+                await scanGroupForLinkedBots(sock, chatId, 'auto');
             } catch {}
         }
     } finally {
@@ -319,34 +349,58 @@ async function execute({ sock, msg, args }) {
     const sub2 = (args[1] || '').trim().toLowerCase();
     const enabledHere = isAntiBotLinkEnabledForGroup(chatId);
     const cfg = getProtectionConfig().antiBotLink || {};
+    const groupSettings = getBotLinkGroupSettings(chatId);
 
     if (!sub) {
         return sendInteractiveCard(sock, chatId, {
             title: 'طرد رابطي البوتات.',
             body:
                 `${kvRow('الحالة هنا', statusMark(enabledHere))}\n` +
-                `${kvRow('الحالة العامة', statusMark(cfg.enabled))}`,
+                `${kvRow('طرد الداخل الجديد', statusMark(groupSettings.kickOnApproval))}\n` +
+                `${kvRow('طرد الجهاز الجديد', statusMark(groupSettings.kickOnNewDevice))}`,
             buttons: [
                 quickButton(enabledHere ? 'إيقاف الآن' : 'تشغيل الآن', enabledHere ? '.بوتات ايقاف' : '.بوتات تشغيل'),
-                quickButton('فحص القروب', '.بوتات فحص'),
-                quickButton('كل القروبات', '.بوتات كل'),
+                quickButton(groupSettings.kickOnApproval ? 'الداخل: إيقاف' : 'الداخل: تشغيل', '.بوتات دخول'),
+                quickButton(groupSettings.kickOnNewDevice ? 'الجهاز: إيقاف' : 'الجهاز: تشغيل', '.بوتات جهاز'),
             ],
-            fallbackHint: '`.بوتات فحص` | `.بوتات كل`',
+            fallbackHint: '`.بوتات فحص` | `.بوتات فحص طرد` | `.بوتات كل`',
             quoted: msg,
         });
     }
 
     if (isOnArg(sub)) {
         setGroupAntiBotLink(chatId, true);
-        activeGroups.set(chatId, sock);
+        activateGroup(chatId, sock);
+        // خط أساس فوري: الموجودون الآن (وأجهزتهم الحالية) لا يُطردون، والجديد بعده فقط.
+        scanGroupForLinkedBots(sock, chatId, 'report').catch(() => {});
         return sock.sendMessage(chatId, {
-            text: '✅ تم تفعيل *طرد رابطي البوتات/الأجهزة* في هذا القروب (المشرفون والأونر مستثنون دائماً).',
+            text: '✅ تم تفعيل *طرد رابطي البوتات/الأجهزة* في هذا القروب.\nالموجودون الآن مستثنون، ويُطرد فقط الداخل الجديد بجهاز مرتبط أو من يربط جهازاً جديداً.',
+        }, { quoted: msg });
+    }
+
+    if (sub === 'دخول') {
+        const val = !getBotLinkGroupSettings(chatId).kickOnApproval;
+        setBotLinkGroupSetting(chatId, 'kickOnApproval', val);
+        return sock.sendMessage(chatId, {
+            text: val
+                ? '✅ سيُطرد أي عضو جديد يدخل بجهاز/بوت مرتبط.'
+                : '⛔ لن يُطرد الداخل الجديد بجهاز مرتبط.',
+        }, { quoted: msg });
+    }
+
+    if (sub === 'جهاز') {
+        const val = !getBotLinkGroupSettings(chatId).kickOnNewDevice;
+        setBotLinkGroupSetting(chatId, 'kickOnNewDevice', val);
+        return sock.sendMessage(chatId, {
+            text: val
+                ? '✅ سيُطرد من يربط جهازاً جديداً بعد التفعيل.'
+                : '⛔ لن يُطرد من يربط جهازاً جديداً.',
         }, { quoted: msg });
     }
 
     if (isOffArg(sub)) {
         setGroupAntiBotLink(chatId, false);
-        activeGroups.delete(chatId);
+        deactivateGroup(chatId);
         return sock.sendMessage(chatId, { text: '⛔ تم إيقاف *طرد رابطي البوتات/الأجهزة* في هذا القروب.' }, { quoted: msg });
     }
 
@@ -356,7 +410,7 @@ async function execute({ sock, msg, args }) {
             if (!c.antiBotLink) c.antiBotLink = {};
             c.antiBotLink.enabled = val;
         });
-        if (val) activeGroups.set(chatId, sock);
+        if (val) activateGroup(chatId, sock);
         return sock.sendMessage(chatId, {
             text: val
                 ? '✅ تم تفعيل *طرد رابطي البوتات/الأجهزة* بشكل عام لكل القروبات.'
@@ -365,10 +419,10 @@ async function execute({ sock, msg, args }) {
     }
 
     if (sub === 'فحص') {
-        const shouldKick = sub2 === 'طرد' || enabledHere;
+        const mode = sub2 === 'طرد' ? 'force' : 'report';
         const loader = await startAtheerLoader(sock, chatId, 'فحص رابطي البوتات.', 'فحص الأجهزة المرتبطة للأعضاء غير المشرفين', msg, 35);
         try {
-            const res = await scanGroupForLinkedBots(sock, chatId, shouldKick);
+            const res = await scanGroupForLinkedBots(sock, chatId, mode);
             if (!res.found.length) {
                 return loader.finish(
                     'نتيجة فحص البوتات.',
@@ -378,7 +432,7 @@ async function execute({ sock, msg, args }) {
             const lines = res.found.slice(0, 20).map((f, i) => `${i + 1}. \`${f.pure}\` — أجهزة: ${f.linkedDevices.join(',')}`).join('\n');
             return loader.finish(
                 'نتيجة فحص البوتات.',
-                `${progressBar(100)}\n\n✦ الأعضاء المفحوصون: \`${res.scanned}\`\n✦ تم رصد رابطي أجهزة: \`${res.found.length}\`\n✦ تم طردهم: \`${res.kicked.length}\`\n\n${lines}`
+                `${progressBar(100)}\n\n✦ الأعضاء المفحوصون: \`${res.scanned}\`\n✦ تم رصد رابطي أجهزة: \`${res.found.length}\`\n✦ أجهزة جديدة: \`${res.fresh.length}\`\n✦ تم طردهم: \`${res.kicked.length}\`\n\n${lines}`
             );
         } catch (err) {
             return loader.finish('تعذر الفحص.', `❌ ${err?.message || err}`);
@@ -402,8 +456,7 @@ async function execute({ sock, msg, args }) {
             for (let i = 0; i < managed.length; i++) {
                 const [gid] = managed[i];
                 try {
-                    const shouldKick = forceKick || isAntiBotLinkEnabledForGroup(gid);
-                    const result = await scanGroupForLinkedBots(sock, gid, shouldKick);
+                    const result = await scanGroupForLinkedBots(sock, gid, forceKick ? 'force' : 'report');
                     scanned += result.scanned;
                     linked += result.found.length;
                     kicked += result.kicked.length;
@@ -431,4 +484,5 @@ async function execute({ sock, msg, args }) {
     return sock.sendMessage(chatId, { text: 'اكتب `.طرد_بوت` لعرض الأوامر المتاحة.' }, { quoted: msg });
 }
 
+export { scanGroupForLinkedBots };
 export default { Atheer, execute };

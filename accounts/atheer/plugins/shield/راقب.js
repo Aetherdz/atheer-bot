@@ -13,7 +13,7 @@ import { getProtectionConfig, updateProtectionConfig } from '../../core/protecti
 import { getCachedGroupMetadata, getCachedInviteCode } from '../../engine/waCache.js';
 import { resolveIdentity, resolveIdentityAsync, getLinkedDevicesBatch, pureId, isBotIdentity } from '../../core/identity.js';
 import { sendRoutedAlert } from '../../core/notifyRouter.js';
-import { kvRow, atheerCard, sendInteractiveCard, quickButton, statusMark, noteBlock } from '../../core/ui.js';
+import { kvRow, atheerCard, sendInteractiveCard, quickButton, statusMark, noteBlock, formatArabicDeviceCount } from '../../core/ui.js';
 
 const stateFile = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../core/data/raqib.json');
 let state = {};
@@ -36,9 +36,16 @@ function save(immediate = false) {
 }
 
 function formatDeviceCount(n, prev = null) {
-    const label = (c) => (c === 1 ? '1 جهاز مرتبط' : c === 2 ? '2 جهازان مرتبطان' : `${c} أجهزة مرتبطة`);
+    const label = formatArabicDeviceCount;
     if (prev !== null && prev !== undefined) return `${prev} ⪼ ${label(n)}`;
     return label(n);
+}
+
+function normalizeDeviceIds(values) {
+    return [...new Set((Array.isArray(values) ? values : [])
+        .map((value) => Number(value))
+        .filter((value) => Number.isInteger(value) && value > 0))]
+        .sort((a, b) => a - b);
 }
 
 async function scanGroup(sock, groupId, joined = []) {
@@ -82,7 +89,7 @@ async function scanGroup(sock, groupId, joined = []) {
         const id = pureId(info.pnJid || info.lidJid);
         if (!id || !map.has(id)) continue;
         const key = `${groupId}|${id}`;
-        const devices = [...(map.get(id) || [])].sort((a, b) => a - b);
+        const devices = normalizeDeviceIds([...(map.get(id) || [])]);
         const old = state[key];
         const isJoin = joinedIds.has(id);
 
@@ -110,8 +117,9 @@ async function scanGroup(sock, groupId, joined = []) {
                 alertsSent++;
             }
         } else {
-            const added = devices.filter((d) => !old.devices.includes(d));
-            const shouldAlert = (isJoin && devices.length >= 1) || (!isJoin && added.length > 0 && devices.length > old.devices.length);
+            const oldDevices = normalizeDeviceIds(old.devices);
+            const added = devices.filter((d) => !oldDevices.includes(d));
+            const shouldAlert = (isJoin && devices.length >= 1) || (!isJoin && added.length > 0);
             if (shouldAlert) {
                 if (!inviteLine) {
                     try {
@@ -122,7 +130,7 @@ async function scanGroup(sock, groupId, joined = []) {
                 const body = [
                     kvRow('الـقـروب', meta?.subject || groupId),
                     kvRow('الـعـضـو', info.label),
-                    kvRow('الأجـهـزة', isJoin ? formatDeviceCount(devices.length) : formatDeviceCount(devices.length, old.devices.length)),
+                    kvRow('الأجـهـزة', isJoin ? formatDeviceCount(devices.length) : formatDeviceCount(devices.length, oldDevices.length)),
                     kvRow('الـحـالـة', isJoin ? 'انضم ومعه جهاز مرتبط' : 'ربط جهازاً جديداً بعد الدخول'),
                     inviteLine,
                     kvRow('الـوقـت', new Date().toLocaleString('ar-DZ', { hour12: false })),

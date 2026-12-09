@@ -161,6 +161,13 @@ export function progressBar(percent, slots = 12) {
     return `${'▰'.repeat(filled)}${'▱'.repeat(empty)} ${pct}%`;
 }
 
+export function formatArabicDeviceCount(count) {
+    const n = Math.max(0, Math.trunc(Number(count) || 0));
+    if (n === 1) return 'جهاز واحد';
+    if (n === 2) return 'جهازان';
+    return `${n} أجهزة`;
+}
+
 export function atheerCard(title, body) {
     const cleanTitle = title ? `◈ ↷ *${title}*\n\n` : '';
     return `${ATHEER_HEADER}\n\n${cleanTitle}${body}\n\n${ATHEER_FOOTER}`;

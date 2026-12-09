@@ -447,7 +447,8 @@ export function isAntiBotLinkEnabledForGroup(chatId) {
   const cfg = getProtectionConfig();
   const ab = cfg?.antiBotLink;
   if (isPlainObject(ab?.groups) && hasOwn(ab.groups, chatId)) {
-    return Boolean(ab.groups[chatId]);
+    const group = ab.groups[chatId];
+    return Boolean(isPlainObject(group) && hasOwn(group, 'enabled') ? group.enabled : group);
   }
   return Boolean(ab?.enabled);
 }
@@ -459,7 +460,8 @@ export function setGroupAntiBotLink(chatId, enabled) {
   updateProtectionConfig((cfg) => {
     if (!isPlainObject(cfg.antiBotLink)) cfg.antiBotLink = cloneValue(DEFAULT_CONFIG.antiBotLink);
     if (!isPlainObject(cfg.antiBotLink.groups)) cfg.antiBotLink.groups = {};
-    cfg.antiBotLink.groups[key] = value;
+    const existing = isPlainObject(cfg.antiBotLink.groups[key]) ? cfg.antiBotLink.groups[key] : {};
+    cfg.antiBotLink.groups[key] = { ...existing, enabled: value };
   });
   return value;
 }

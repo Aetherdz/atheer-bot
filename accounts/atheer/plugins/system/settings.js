@@ -21,6 +21,7 @@ import {
     setCommandCooldown,
 } from '../../core/protectionConfig.js';
 import { updateEncryptionPassword } from '../../core/dataUtils.js';
+import { getBotLinkGroupSettings, setBotLinkGroupSetting, activateGroup, deactivateGroup } from '../../core/botLinkProtection.js';
 import {
     deleteAccount,
     logoutAccount,
@@ -243,7 +244,7 @@ async function execute({ sock, msg }) {
     }
 
     let state = "MAIN";
-    const temp = { password: "", targetFile: "", targetCmd: "" };
+    const temp = { password: "", targetFile: "", targetCmd: "", groupId: "", botLinkGroups: [] };
     let timeoutId = null;
 
     const cleanupSession = () => {
@@ -326,12 +327,13 @@ async function execute({ sock, msg }) {
                             { title: 'جهات الاتصال', id: '6' },
                             { title: 'الروابط', id: '7' },
                             { title: 'المراقبة والأجهزة', id: '8' },
+                            { title: 'حماية كل قروب', id: '9' },
                         ],
                     },
                 ]),
                 quickButton('رجوع', '0'),
             ],
-            fallbackHint: '`1` إشعارات | `2` سبام | `3` حالات | `4` طلبات | `5` بوتات | `6` جهات | `7` روابط | `8` مراقب | `0` رجوع',
+            fallbackHint: '`1` إشعارات | `2` سبام | `3` حالات | `4` طلبات | `5` بوتات | `6` جهات | `7` روابط | `8` مراقب | `9` حماية القروبات | `0` رجوع',
         });
     };
 
@@ -413,6 +415,60 @@ async function execute({ sock, msg }) {
                 quickButton('رجوع', '0'),
             ],
             fallbackHint: '`1` تشغيل/إيقاف | `2` مشرفين | `0` رجوع',
+        });
+    };
+
+    const showBotLinkGroups = async () => {
+        state = "PROT_ANTIBOT_GROUPS";
+        let groups = {};
+        try {
+            groups = await sock.groupFetchAllParticipating();
+        } catch {}
+        const entries = Object.entries(groups || {}).filter(([id]) => id.endsWith('@g.us'));
+        temp.botLinkGroups = entries;
+        if (!entries.length) {
+            return sendSimple('حماية القروبات.', 'لا توجد قروبات يشارك فيها البوت حالياً.');
+        }
+        // واتساب يسمح بعشرة صفوف لكل قسم، لذا نقسّم القروبات على أقسام.
+        const sections = [];
+        for (let i = 0; i < entries.length; i += 10) {
+            sections.push({
+                title: `القروبات ${i + 1}-${Math.min(i + 10, entries.length)}`,
+                rows: entries.slice(i, i + 10).map(([id, meta], offset) => ({
+                    title: String(meta?.subject || id).slice(0, 22),
+                    id: `BLG:${i + offset}`,
+                })),
+            });
+        }
+        await sendInteractiveCard(sock, chatId, {
+            title: 'حماية كل قروب.',
+            body: `${kvRow('القروبات', entries.length)}\nاختر قروباً لضبط حمايته وحده.`,
+            buttons: [
+                selectMenuButton('اختر القروب', sections),
+                quickButton('رجوع', '0'),
+            ],
+            fallbackHint: 'اضغط اختيار القروب أو اكتب `0` للرجوع.',
+        });
+    };
+
+    const showBotLinkGroup = async () => {
+        state = "PROT_ANTIBOT_GROUP";
+        const entry = (temp.botLinkGroups || []).find(([id]) => id === temp.groupId);
+        const name = entry?.[1]?.subject || temp.groupId;
+        const options = getBotLinkGroupSettings(temp.groupId);
+        await sendInteractiveCard(sock, chatId, {
+            title: 'إعدادات القروب.',
+            body:
+                `${kvRow('القروب', name)}\n` +
+                `${kvRow('الحماية', statusMark(options.enabled))}\n` +
+                `${kvRow('طرد الداخل الجديد', statusMark(options.kickOnApproval))}\n` +
+                `${kvRow('طرد الجهاز الجديد', statusMark(options.kickOnNewDevice))}`,
+            buttons: [
+                quickButton(options.kickOnApproval ? 'الداخل: إيقاف' : 'الداخل: تشغيل', '1'),
+                quickButton(options.kickOnNewDevice ? 'الجهاز: إيقاف' : 'الجهاز: تشغيل', '2'),
+                quickButton(options.enabled ? 'إيقاف الحماية' : 'تشغيل الحماية', '3'),
+            ],
+            fallbackHint: '`1` الداخل الجديد | `2` الجهاز الجديد | `3` الحماية | `0` رجوع للقروبات',
         });
     };
 
@@ -631,6 +687,8 @@ async function execute({ sock, msg }) {
 
             if (state === "PROT_MENU") {
                 if (isBack(input)) return showMainMenu();
+                // قبل فحص «قروب» العام كي لا يلتقط «حماية كل قروب».
+                if (input === "9" || input.includes("كل قروب") || input.includes("حماية كل")) return showBotLinkGroups();
                 if (input === "1" || input.includes("قروب") || input.includes("اشعار")) return showProtNotify();
                 if (input === "2" || input.includes("سبام") || input.includes("اغراق")) return showProtSpam();
                 if (input === "3" || input.includes("حالات")) return showProtStatus();
@@ -725,6 +783,41 @@ async function execute({ sock, msg }) {
                     const cur = getProtectionConfig().antiBotLink?.exemptAdmins !== false;
                     updateProt((c) => { c.antiBotLink.exemptAdmins = !cur; });
                     return showProtAntiBot();
+                }
+                return;
+            }
+
+            if (state === "PROT_ANTIBOT_GROUPS") {
+                if (isBack(input)) return showProtectionMenu();
+                if (input.startsWith("BLG:")) {
+                    const index = Number(input.slice(4));
+                    const entry = (temp.botLinkGroups || [])[index];
+                    if (!entry) return showBotLinkGroups();
+                    temp.groupId = entry[0];
+                    return showBotLinkGroup();
+                }
+                return;
+            }
+
+            if (state === "PROT_ANTIBOT_GROUP") {
+                if (isBack(input)) return showBotLinkGroups();
+                if (input === "9") return showBotLinkGroups();
+                if (input === "1") {
+                    const cur = getBotLinkGroupSettings(temp.groupId).kickOnApproval;
+                    setBotLinkGroupSetting(temp.groupId, "kickOnApproval", !cur);
+                    return showBotLinkGroup();
+                }
+                if (input === "2") {
+                    const cur = getBotLinkGroupSettings(temp.groupId).kickOnNewDevice;
+                    setBotLinkGroupSetting(temp.groupId, "kickOnNewDevice", !cur);
+                    return showBotLinkGroup();
+                }
+                if (input === "3") {
+                    const cur = getBotLinkGroupSettings(temp.groupId).enabled;
+                    setBotLinkGroupSetting(temp.groupId, "enabled", !cur);
+                    if (!cur) activateGroup(temp.groupId, sock);
+                    else deactivateGroup(temp.groupId);
+                    return showBotLinkGroup();
                 }
                 return;
             }

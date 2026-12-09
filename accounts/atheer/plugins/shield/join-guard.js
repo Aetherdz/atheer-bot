@@ -25,12 +25,20 @@ import {
 } from '../../core/protectionConfig.js';
 import {
     getCachedGroupMetadata,
+    isGroupAdminFast,
     pacedCall,
     normalizePureId,
 } from '../../engine/waCache.js';
 import { sendInteractiveCard, quickButton, selectMenuButton, atheerCard, startAtheerLoader, progressBar, extractMessageInput, waitForUserReply, kvRow, statusMark, noteBlock } from '../../core/ui.js';
 import { markNoticed } from '../../core/noticeMark.js';
 import { sendRoutedAlert } from '../../core/notifyRouter.js';
+import { getLinkedDevicesBatch, pureId } from '../../core/identity.js';
+import {
+    getBotLinkGroupSettings,
+    rememberMembers,
+    setDeviceBaseline,
+    activateGroup,
+} from '../../core/botLinkProtection.js';
 
 const OWNER_NUMBER = configImport?.owner
     ? String(configImport.owner).replace(/\D/g, '')
@@ -48,6 +56,11 @@ const Atheer = {
 // كاش قصير لفحص الأجهزة المرتبطة لكل رقم (20 ثانية) لتفادي الضغط
 const deviceCheckCache = new Map(); // pureId -> { hasLinkedDevice, devices, verified, expiresAt }
 const DEVICE_CHECK_TTL_MS = 20_000;
+
+// للاختبارات: تفريغ كاش فحص الأجهزة لإعادة قراءة الحالة من واتساب فوراً.
+export function clearDeviceCheckCache() {
+    deviceCheckCache.clear();
+}
 
 function extractParticipantInfo(entry) {
     if (!entry) return { jid: '', pn: '', pure: '' };
@@ -324,7 +337,10 @@ async function directJoinHandler(sock, event) {
         if (!groupId || !groupId.endsWith('@g.us')) return;
 
         const guard = getJoinGuardForGroup(groupId);
-        if (!guard.enabled) return;
+        const botLink = getBotLinkGroupSettings(groupId);
+        if (!guard.enabled && !botLink.enabled) return;
+        // أي حدث دخول في قروب محمي يجعل المسح الدوري يغطيه دون انتظار رسالة.
+        if (botLink.enabled) activateGroup(groupId, sock);
 
         const participants = Array.isArray(event.participants) ? event.participants : [];
         if (!participants.length) return;
@@ -344,6 +360,10 @@ async function directJoinHandler(sock, event) {
         for (const raw of participants) {
             const info = extractParticipantInfo(raw);
             if (!info.jid || (botPure && info.pure === botPure)) continue;
+            if (OWNER_NUMBER && info.pure === OWNER_NUMBER) continue;
+
+            // على حدث الدخول فقط: هؤلاء وافدون جدد بالفعل، لا فحص رجعي للقدامى.
+            rememberMembers(groupId, [info.jid, info.pn].filter(Boolean));
 
             if (guard.enabled) {
                 const check = inspectCandidate([info.jid, info.pn]);
@@ -354,6 +374,28 @@ async function directJoinHandler(sock, event) {
                 }
             }
 
+            // حماية رابط البوت/الجهاز: طرد الوافد الجديد المرتبط بجهاز فوراً.
+            if (botLink.enabled) {
+                let devices = [];
+                try {
+                    const query = info.pn || info.jid;
+                    const batch = await getLinkedDevicesBatch(sock, [query], { delayMs: 0 });
+                    devices = [...(batch.map.get(pureId(query)) || [])]
+                        .map(Number)
+                        .filter((d) => Number.isInteger(d) && d > 0)
+                        .sort((a, b) => a - b);
+                } catch {}
+                // خط أساس أجهزة الوافد لحظة الدخول: لا يُطرد بسببها لاحقاً،
+                // بل فقط إن أضاف جهازاً جديداً بعد الدخول (kickOnNewDevice).
+                setDeviceBaseline(groupId, info.pure, devices);
+                if (botLink.kickOnApproval && devices.length) {
+                    const { isAdmin, verified } = await isGroupAdminFast(sock, groupId, [info.jid, info.pn].filter(Boolean));
+                    if (!isAdmin && verified) {
+                        toKick.push(info.jid);
+                        kickLogs.push({ ...info, reason: `دخل بجهاز مرتبط (${devices.join(',')})` });
+                    }
+                }
+            }
         }
 
         if (toKick.length > 0) {

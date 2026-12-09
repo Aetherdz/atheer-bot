@@ -5,7 +5,7 @@
 // ══════════════════════════════════════════════════════════════
 
 import { forceDeviceCheck, getDeviceMonitorState } from '../../engine/deviceMonitor.js';
-import { startAtheerLoader, progressBar } from '../../core/ui.js';
+import { startAtheerLoader, progressBar, formatArabicDeviceCount } from '../../core/ui.js';
 
 const Atheer = {
     command:     ['اجهزة', 'الاجهزة', 'devices'],
@@ -146,7 +146,7 @@ async function execute({ sock, msg }) {
             body += `\n⚠️ *آخر فحص:* فشل — ${reason}\n`;
         }
 
-        body += `\n📋 *الأجهزة الحالية (${devices.length}):*\n`;
+        body += `\n📋 *الأجهزة الحالية (${formatArabicDeviceCount(devices.length)}):*\n`;
         if (!devices.length) {
             body += '_لا توجد أجهزة معروضة حالياً._\n';
         } else {
