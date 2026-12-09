@@ -29,6 +29,8 @@ export const DEFAULT_CONFIG = {
   notifyGroup: '',
   // قروبات موقوفة كلياً من كل أقسام الحماية (بلاك ليست للقروب نفسه).
   disabledGroups: {},
+  // قروبات أوقف المستخدم البوت فيها كلياً (لا أوامر ولا حماية ولا ردود).
+  stoppedGroups: {},
   antiContact: {
     enabled: true,
     exemptAdmins: true,
@@ -289,6 +291,36 @@ export function setGroupProtectionSuspended(chatId, suspended) {
     cfg.disabledGroups[key] = value;
   });
   return value;
+}
+
+/** هل أوقف المستخدم البوت كلياً في هذا القروب؟ */
+export function isGroupBotStopped(chatId) {
+  const cfg = getProtectionConfig();
+  const map = cfg?.stoppedGroups;
+  const key = chatId === null || chatId === undefined ? '' : String(chatId).trim();
+  if (!key || !isPlainObject(map)) return false;
+  return Boolean(map[key]);
+}
+
+/** إيقاف/تشغيل البوت كلياً في قروب واحد (لا يمسّ بقية القروبات ولا الحماية). */
+export function setGroupBotStopped(chatId, stopped) {
+  const key = chatId === null || chatId === undefined ? '' : String(chatId).trim();
+  if (!key) return Boolean(stopped);
+  const value = Boolean(stopped);
+  updateProtectionConfig((cfg) => {
+    if (!isPlainObject(cfg.stoppedGroups)) cfg.stoppedGroups = {};
+    // false بدل الحذف: الدمج العميق لا يحذف المفاتيح.
+    cfg.stoppedGroups[key] = value;
+  });
+  return value;
+}
+
+/** قائمة القروبات الموقوفة حالياً (بدون القيم false). */
+export function getStoppedGroups() {
+  const cfg = getProtectionConfig();
+  const map = cfg?.stoppedGroups;
+  if (!isPlainObject(map)) return [];
+  return Object.keys(map).filter((jid) => Boolean(map[jid]));
 }
 
 /* -------------------------------------------------------------------------- */

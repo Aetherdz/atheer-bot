@@ -1,5 +1,5 @@
 // ══════════════════════════════════════════════════════════════════════════════
-//  all.test.js — مدخل واحد يشغّل كل اختبارات v2.4.9 في عملية واحدة بالتسلسل
+//  all.test.js — مدخل واحد يشغّل كل اختبارات v2.4.11 في عملية واحدة بالتسلسل
 //  (حماية protection.json/owners.json من كتابة متوازية بين عمليات الاختبار)
 // ══════════════════════════════════════════════════════════════════════════════
 
@@ -13,3 +13,5 @@ import './group-tune.test.js';
 import './private-commands.test.js';
 import './owner-grant.test.js';
 import './mode-state.test.js';
+import './bot-control.test.js';
+import './scan-report.test.js';

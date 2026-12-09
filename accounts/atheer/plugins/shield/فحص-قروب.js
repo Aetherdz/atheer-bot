@@ -1,12 +1,20 @@
 // ══════════════════════════════════════════════════════════════════════════════
 //  فحص-قروب.js — كشف الأجهزة المرتبطة لأي قروب باختيار تفاعلي (Atheer v2.4)
 //  - يدعم أصحاب اليوزرات (@lid) والأرقام الحقيقية مع منشن فعلي
-//  - يعمل بـ .كشف هنا (داخل القروب) أو .كشف (لاختيار أي قروب برقم)
+//  - يعمل بـ .كشف هنا (داخل القروب) أو .كشف (اختيار أي قروب بالأزرار/الرقم/الاسم)
+//  - الرد النهائي رسالة واحدة فقط (لا نسخة مكررة بعد التعديل).
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { getCachedGroupMetadata } from '../../engine/waCache.js';
 import { resolveIdentityAsync, getLinkedDevicesBatch, pureId } from '../../core/identity.js';
-import { startAtheerLoader, kvRow, atheerCard, extractMessageInput, noteBlock } from '../../core/ui.js';
+import {
+    startAtheerLoader,
+    kvRow,
+    noteBlock,
+    sendInteractiveCard,
+    selectMenuButton,
+    quickButton,
+} from '../../core/ui.js';
 
 const command = {
     command: ['فحص_قروب', 'كشف', 'كشف_قروب', 'فحص_اجهزة'],
@@ -16,9 +24,32 @@ const command = {
     prv: false,
 };
 
-function senderPureOf(msg, sock) {
-    if (msg?.key?.fromMe) return pureId(sock?.user?.id || 'me');
-    return pureId(msg?.key?.participant || msg?.key?.participantAlt || msg?.key?.remoteJid);
+const GROUP_JID_RE = /^[0-9]{6,}(?:-[0-9]+)?@g\.us$/;
+const norm = (s) => String(s || '').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+const ARABIC_DIACRITICS = /[\u064B-\u0652\u0670\u0640]/g;
+const fold = (s) => norm(s).toLowerCase().replace(ARABIC_DIACRITICS, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').trim();
+
+async function listGroups(sock) {
+    let groups = {};
+    try {
+        groups = await sock.groupFetchAllParticipating();
+    } catch {}
+    return Object.entries(groups || {})
+        .filter(([id]) => String(id).endsWith('@g.us'))
+        .map(([jid, meta]) => ({ jid, name: String(meta?.subject || jid) }));
+}
+
+function resolveGroup(entries, raw) {
+    const value = norm(raw).trim();
+    if (!value) return null;
+    if (GROUP_JID_RE.test(value)) return entries.find((g) => g.jid === value) || { jid: value, name: value };
+    const index = Number(value);
+    if (Number.isInteger(index) && index >= 1 && index <= entries.length) return entries[index - 1];
+    const needle = fold(value);
+    if (!needle) return null;
+    return entries.find((g) => fold(g.name) === needle)
+        || entries.find((g) => fold(g.name).includes(needle))
+        || null;
 }
 
 async function scan(sock, chat, group, msg) {
@@ -61,14 +92,9 @@ async function scan(sock, chat, group, msg) {
         const extra = found.length > 25 ? `\n+${found.length - 25} آخرين` : '';
         const mentions = shown.map(({ identity }) => identity.mentionJid).filter(Boolean);
 
-        await loader.finish('نتيجة الكشف.', `${header}\n\n${rows}${extra}`);
-        // إرسال رسالة منشن منفصلة فقط إذا كان loader.finish يستخدم edit (تعديل الرسالة في واتساب لا ينبّه المنشن)
-        if (mentions.length) {
-            await sock.sendMessage(chat, {
-                text: atheerCard('أصحاب الأجهزة المرتبطة.', `${rows}${extra}`),
-                mentions,
-            }, { quoted: msg });
-        }
+        // رسالة نهائية واحدة: نحذف رسالة التحميل ونرسل البطاقة بالمنشن، أو نعدّلها
+        // إن تعذّر الحذف. لا تُرسل نسخة ثانية بعد التعديل أبداً.
+        await loader.finish('أصحاب الأجهزة المرتبطة.', `${header}\n\n${rows}${extra}`, { mentions });
     } catch (error) {
         await loader.finish('تعذر الفحص.', error?.message || String(error));
     }
@@ -78,65 +104,55 @@ export default {
     Atheer: command,
     async execute({ sock, msg, args = [] }) {
         const chat = msg.key.remoteJid;
-        const sub = String(args[0] || '').trim().toLowerCase();
+        const parts = args.map((arg) => norm(arg).trim());
+        const first = parts[0] || '';
 
-        if (sub === 'هنا') {
-            if (!chat.endsWith('@g.us')) return sock.sendMessage(chat, { text: 'استخدم `.كشف هنا` داخل قروب.' }, { quoted: msg });
+        if (['هنا', 'هذه', 'الحالي'].includes(first)) {
+            if (!String(chat).endsWith('@g.us')) {
+                return sock.sendMessage(chat, { text: 'استخدم `.كشف هنا` داخل قروب.' }, { quoted: msg });
+            }
             return scan(sock, chat, chat, msg);
         }
 
-        const groups = await sock.groupFetchAllParticipating();
-        const entries = Object.entries(groups || {}).filter(([id]) => id.endsWith('@g.us'));
+        const direct = parts.find((arg) => GROUP_JID_RE.test(arg));
+        if (direct) return scan(sock, chat, direct, msg);
+
+        const entries = await listGroups(sock);
         if (!entries.length) {
             return sock.sendMessage(chat, { text: 'لا توجد قروبات متاحة للفحص.' }, { quoted: msg });
         }
 
-        const ownerPure = senderPureOf(msg, sock);
-        sock.activeListeners ||= new Map();
-        const prevCleanup = sock.activeListeners.get(chat);
-        if (typeof prevCleanup === 'function') prevCleanup();
+        const query = parts.join(' ').trim();
+        if (query) {
+            const picked = resolveGroup(entries, query);
+            if (picked) return scan(sock, chat, picked.jid, msg);
+            return sock.sendMessage(chat, {
+                text: `لم أطابق قروباً باسم أو رقم \`${query}\`.\nأرسل \`.كشف\` لعرض القروبات بالأزرار.`,
+            }, { quoted: msg });
+        }
 
-        let timeout;
-        const cleanup = () => {
-            clearTimeout(timeout);
-            try { sock.ev.off('messages.upsert', listener); } catch {}
-            if (sock.activeListeners?.get(chat) === cleanup) sock.activeListeners.delete(chat);
-        };
+        const shown = entries.slice(0, 30);
+        const sections = [];
+        for (let i = 0; i < shown.length; i += 10) {
+            sections.push({
+                title: `القروبات ${i + 1}-${Math.min(i + 10, shown.length)}`,
+                rows: shown.slice(i, i + 10).map((group) => ({
+                    title: String(group.name).slice(0, 24),
+                    description: group.jid.split('@')[0],
+                    id: `.كشف ${group.jid}`,
+                })),
+            });
+        }
 
-        const listener = async ({ messages }) => {
-            for (const m of messages || []) {
-                if (!m?.message || m.key?.remoteJid !== chat) continue;
-                if (m.key?.id && m.key.id === msg.key?.id) continue;
-                if (senderPureOf(m, sock) !== ownerPure) continue;
-
-                const raw = extractMessageInput(m);
-                const text = raw.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).trim();
-                if (!text) continue;
-                if (/^(0|انهاء|إنهاء|الغاء|إلغاء|cancel)$/i.test(text)) {
-                    cleanup();
-                    await sock.sendMessage(chat, { text: 'تم إغلاق اختيار القروب.' }, { quoted: m });
-                    return;
-                }
-                const index = Number(text) - 1;
-                if (Number.isInteger(index) && entries[index]) {
-                    cleanup();
-                    await scan(sock, chat, entries[index][0], m);
-                    return;
-                }
-            }
-        };
-
-        sock.activeListeners.set(chat, cleanup);
-        sock.ev.on('messages.upsert', listener);
-        timeout = setTimeout(cleanup, 120_000);
-        timeout.unref?.();
-
-        const list = entries.slice(0, 40).map(([jid, g], i) => `◈ ${i + 1}. ${g.subject || jid}`).join('\n');
-        return sock.sendMessage(chat, {
-            text: atheerCard(
-                'اختر قروباً للكشف.',
-                `${list}\n\n${noteBlock('أرسل رقم القروب للفحص، أو `0` للإلغاء.')}`
-            ),
-        }, { quoted: msg });
+        return sendInteractiveCard(sock, chat, {
+            title: 'اختر قروباً للكشف.',
+            body: `${kvRow('الـقـروبات', entries.length)}\n\nاختر القروب من الأزرار، أو اكتب رقمه/اسمه: \`.كشف 3\` أو \`.كشف اسم القروب\`.${entries.length > 30 ? `\n\nتُعرض أول 30؛ مرّر JID مباشرة للباقي.` : ''}`,
+            buttons: [
+                selectMenuButton('اختر القروب', sections),
+                ...(String(chat).endsWith('@g.us') ? [quickButton('فحص هذا القروب', '.كشف هنا')] : []),
+            ],
+            fallbackHint: `${noteBlock('`.كشف 3` أو `.كشف اسم القروب`')}`,
+            quoted: msg,
+        });
     },
 };

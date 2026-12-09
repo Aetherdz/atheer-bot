@@ -272,13 +272,24 @@ export async function startAtheerLoader(sock, chatId, title, detail = '', quoted
                 });
             } catch {}
         },
-        async finish(finalTitle, finalBody) {
+        async finish(finalTitle, finalBody, options = {}) {
             const text = atheerCard(finalTitle || title, finalBody);
+            const mentions = Array.isArray(options.mentions) ? options.mentions.filter(Boolean) : [];
+            if (msgKey && mentions.length) {
+                // رسالة واحدة فقط: تعديل الرسالة لا ينبّه المنشن، فنحذف رسالة
+                // التحميل ثم نرسل البطاقة النهائية مرة واحدة بالمنشن.
+                // وإن تعذّر الحذف (لا صلاحية) نعدّل نفس الرسالة بلا نسخة ثانية.
+                try {
+                    await sock.sendMessage(chatId, { delete: msgKey });
+                    await sock.sendMessage(chatId, { text, mentions }, quotedMsg ? { quoted: quotedMsg } : {});
+                    return;
+                } catch {}
+            }
             try {
                 if (msgKey) {
-                    await sock.sendMessage(chatId, { text, edit: msgKey });
+                    await sock.sendMessage(chatId, { text, edit: msgKey, ...(mentions.length ? { mentions } : {}) });
                 } else {
-                    await sock.sendMessage(chatId, { text }, quotedMsg ? { quoted: quotedMsg } : {});
+                    await sock.sendMessage(chatId, { text, ...(mentions.length ? { mentions } : {}) }, quotedMsg ? { quoted: quotedMsg } : {});
                 }
             } catch {
                 await sock.sendMessage(chatId, { text }, quotedMsg ? { quoted: quotedMsg } : {}).catch(() => {});

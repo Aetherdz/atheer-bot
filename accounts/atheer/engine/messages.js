@@ -11,7 +11,7 @@ import { isRateLimitError } from "./waCache.js";
 import { extractMessageInput, sendInteractiveCard, selectMenuButton, quickButton, atheerCard } from "../core/ui.js";
 import { isEliteModeOn, isBotEnabled } from "../core/modeState.js";
 import { rawLog, isCommandLogsEnabled } from "../core/logControl.js";
-import { getCommandCooldown } from "../core/protectionConfig.js";
+import { getCommandCooldown, isGroupBotStopped } from "../core/protectionConfig.js";
 import { isGrantedOwner } from "../core/owners.js";
 import { dispatchGroupParticipantsUpdate } from "./groupModerationDispatch.js";
 
@@ -32,6 +32,10 @@ const GROUP_JID_RE = /^[0-9]{6,}(?:-[0-9]+)?@g\.us$/;
 // أوامر إدارة النظام الحرجة: تبقى للنخبة/الأونر بصمت (بدون أي رد) حتى لا يعطّل أحد البوت.
 // كل ما عداها متاح للجميع، والتحكم عبر «وضع النخبة».
 const ADMIN_ONLY_COMMANDS = new Set(["اعدادات", "تحديث", "نخبة"]);
+
+// أوامر التحكم بالبوت لكل قروب: تبقى تعمل حتى لو كان البوت موقوفاً في القروب،
+// لكن للأونر/النخبة فقط حتى لا يفتحها أي عضو.
+const BOT_CONTROL_COMMANDS = new Set(["بوت", "bot", "تشغيل_البوت", "ايقاف_البوت"]);
 
 // Per-socket attachment state (WeakMap) + enhanced wrapper cache (WeakMap).
 const socketAttachState = new WeakMap(); // sock -> detach()
@@ -221,6 +225,8 @@ export function attachSocketHandlers(sock) {
   const onConnectionUpdate = (update) => logConnectionUpdate(sock, update);
 
   const onGroupUpdate = async (event) => {
+    // قروب أوقف فيه البوت: لا طرد ولا ترحيب ولا أي تدخل تلقائي.
+    if (event?.id && isGroupBotStopped(event.id)) return;
     // Baileys process-message emits this canonical event after decoding the
     // GROUP_PARTICIPANT_* stub. Do not separately dispatch the stub message:
     // doing both would duplicate moderation alerts.
@@ -228,6 +234,8 @@ export function attachSocketHandlers(sock) {
   };
 
   const onJoinRequest = async (event) => {
+    // قروب أوقف فيه البوت: لا قبول ولا رفض تلقائي لطلبات الانضمام.
+    if (event?.id && isGroupBotStopped(event.id)) return;
     const handlers = global.joinRequestEvHandlers;
     if (!handlers?.length) return;
     for (const jh of handlers) {
@@ -314,6 +322,8 @@ export async function handleMessages(sock, { messages }) {
   if (evHandlers?.length) {
     for (const m of list) {
       if (!m || !m.message || !m.key || m.key.remoteJid?.endsWith("status@broadcast")) continue;
+      // قروب أوقف فيه البوت: لا حماية ولا تفاعل ولا أي رد.
+      if (m.key.remoteJid?.endsWith("@g.us") && isGroupBotStopped(m.key.remoteJid)) continue;
       for (const mh of evHandlers) {
         Promise.resolve()
           .then(() => mh(enhancedSock, m))
@@ -517,7 +527,7 @@ async function handleSingleMessage(sock, msg) {
   let ignoreReason = null;
 
   // قراءة مباشرة من config.js في كل أمر: لا كاش ولا تأخير بعد .وضع on/off.
-  if (!isBotEnabled() && command !== "اعدادات" && command !== "bot") {
+  if (!isBotEnabled() && command !== "اعدادات") {
     ignoreReason = "BOT : OFF = IGNORED";
   } else if (isEliteModeOn() && !senderIsElite && !msg.key.fromMe && !isOwner) {
     ignoreReason = "MODE : ON = IGNORED";
@@ -554,6 +564,13 @@ ELITE  : ${eliteStatus}`;
   logToHistory(logDetails);
 
   if (ignoreReason) return;
+
+  // البوت موقوف في هذا القروب: تجاهل صامت تام لكل الأوامر، إلا أمر .بوت
+  // للأونر/النخبة حتى يستطيعوا تشغيله من جديد.
+  if (isGroup && isGroupBotStopped(chatId)) {
+    const canControl = BOT_CONTROL_COMMANDS.has(command) && (msg.key.fromMe || isOwner || senderIsElite);
+    if (!canControl) return;
+  }
 
   plugins = getPlugins();
   const handler = plugins[command];
