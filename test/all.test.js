@@ -1,5 +1,5 @@
 // ══════════════════════════════════════════════════════════════════════════════
-//  all.test.js — مدخل واحد يشغّل كل اختبارات v2.4.12 في عملية واحدة بالتسلسل
+//  all.test.js — مدخل واحد يشغّل كل اختبارات v2.4.13 في عملية واحدة بالتسلسل
 //  (حماية protection.json/owners.json من كتابة متوازية بين عمليات الاختبار)
 // ══════════════════════════════════════════════════════════════════════════════
 
@@ -11,6 +11,7 @@ import './group-suspend.test.js';
 import './mode.test.js';
 import './group-tune.test.js';
 import './private-commands.test.js';
+import './join-requests.test.js';
 import './owner-grant.test.js';
 import './mode-state.test.js';
 import './bot-control.test.js';

@@ -1,0 +1,253 @@
+// ══════════════════════════════════════════════════════════════════════════════
+//  join-requests.test.js — .طلبات: قروبات المشرف + فحص الطلبات + رفض الرابطين
+//  يمرّ عبر محرك الرسائل نفسه للتأكد من السلوك الفعلي:
+//    - .طلبات من الخاص يعرض فقط القروبات التي المرسل مشرف فيها.
+//    - اختيار قروب يفحص طلباته فعلياً ويصنّف: رابطان أو أكثر / رابط واحد / بلا روابط.
+//    - زر «رفض أصحاب الرابطين» يرفض فقط من لديه جهازان مرتبطان أو أكثر.
+//    - «قبول النظيف» يقبل فقط من لا يملك أي رابط جهاز.
+// ══════════════════════════════════════════════════════════════════════════════
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.join(__dirname, '..');
+const CONFIG_PATH = path.join(ROOT, 'accounts', 'atheer', 'core', 'config.js');
+const PROTECTION_PATH = path.join(ROOT, 'accounts', 'atheer', 'core', 'data', 'protection.json');
+
+const cfgBackup = fs.readFileSync(CONFIG_PATH, 'utf8');
+const protBackup = fs.readFileSync(PROTECTION_PATH, 'utf8');
+
+const engine = await import('../accounts/atheer/engine/messages.js');
+const protection = await import('../accounts/atheer/core/protectionConfig.js');
+const joinGuard = await import('../accounts/atheer/plugins/shield/join-guard.js');
+
+const ADMIN = '213599999999@s.whatsapp.net';
+const GROUP_A = '120363400000000001@g.us';
+const GROUP_B = '120363400000000002@g.us';
+
+const REQ_DOUBLE = '213111111111@s.whatsapp.net';
+const REQ_SINGLE = '213222222222@s.whatsapp.net';
+const REQ_NONE = '213333333333@s.whatsapp.net';
+const REQ_UNKNOWN = '213444444444@s.whatsapp.net';
+
+function setMode(value) {
+    fs.writeFileSync(
+        CONFIG_PATH,
+        fs.readFileSync(CONFIG_PATH, 'utf8').replace(/(mode:\s*['"])(on|off)(['"])/, `$1${value}$3`),
+        'utf8'
+    );
+}
+
+function makeHarness() {
+    const sent = [];
+    const updates = [];
+    const listCalls = [];
+    const sock = {
+        user: { id: '213500000000:1@s.whatsapp.net', name: 'Atheer' },
+        ev: { on: () => {}, off: () => {} },
+        sendMessage: async (jid, content) => {
+            sent.push({ jid, ...content });
+            return { key: { id: `m${sent.length}` } };
+        },
+        isElite: async () => false,
+        groupMetadata: async (jid) => ({
+            id: jid,
+            subject: jid === GROUP_A ? 'قروب الإشراف' : 'قروب آخر',
+            participants: jid === GROUP_A
+                ? [{ id: ADMIN, admin: 'admin' }]
+                : [{ id: '213588888888@s.whatsapp.net', admin: 'superadmin' }],
+        }),
+        groupFetchAllParticipating: async () => ({
+            [GROUP_A]: {
+                id: GROUP_A,
+                subject: 'قروب الإشراف',
+                participants: [{ id: ADMIN, admin: 'admin' }],
+            },
+            [GROUP_B]: {
+                id: GROUP_B,
+                subject: 'قروب آخر',
+                participants: [{ id: '213588888888@s.whatsapp.net', admin: 'superadmin' }],
+            },
+        }),
+        groupRequestParticipantsList: async (jid) => {
+            listCalls.push(jid);
+            return [
+                { jid: REQ_DOUBLE },
+                { jid: REQ_SINGLE },
+                { jid: REQ_NONE },
+                { jid: REQ_UNKNOWN },
+            ];
+        },
+        groupRequestParticipantsUpdate: async (jid, participants, action) => {
+            updates.push({ jid, participants: [...participants], action });
+            return [];
+        },
+        getUSyncDevices: async () => ([
+            '213111111111:0@s.whatsapp.net',
+            '213111111111:1@s.whatsapp.net',
+            '213111111111:2@s.whatsapp.net',
+            '213222222222:0@s.whatsapp.net',
+            '213222222222:1@s.whatsapp.net',
+            '213333333333:0@s.whatsapp.net',
+        ]),
+        readMessages: async () => {},
+        updateMediaMessage: async (m) => m,
+        onWhatsApp: async (num) => [{ jid: num }],
+    };
+    return { sock, sent, updates, listCalls };
+}
+
+function message(text, { fromMe = false, jid = ADMIN, group = false } = {}) {
+    const remoteJid = group ? GROUP_A : jid;
+    return {
+        key: {
+            remoteJid,
+            participant: fromMe ? undefined : jid,
+            participantAlt: fromMe ? undefined : jid,
+            fromMe,
+            id: `X${Math.random()}`,
+        },
+        message: { conversation: text },
+        pushName: 'tester',
+        messageTimestamp: Math.floor(Date.now() / 1000),
+    };
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function run(sock, sent, msg, wait = 700) {
+    protection.setCommandCooldown({ enabled: false });
+    sent.length = 0;
+    await engine.handleMessages(sock, { messages: [msg] });
+    await sleep(wait);
+    return sent.slice();
+}
+
+function buttonsOf(reply) {
+    const menu = (reply.interactiveButtons || []).find((b) => b.name === 'single_select');
+    if (!menu) return [];
+    return JSON.parse(menu.buttonParamsJson).sections.flatMap((s) => s.rows);
+}
+
+function allButtonIds(reply) {
+    return (reply.interactiveButtons || []).map((b) => {
+        try { return JSON.parse(b.buttonParamsJson).id || ''; } catch { return ''; }
+    }).filter(Boolean);
+}
+
+test.before(async () => {
+    protection.setCommandCooldown({ enabled: false, seconds: 0 });
+    await engine.initializePlugins();
+});
+
+test.beforeEach(() => {
+    setMode('off');
+    protection.setCommandCooldown({ enabled: false, seconds: 0 });
+    joinGuard.clearDeviceCheckCache();
+    // نُبقي الهدف محدداً بين الاختبارات؛ لذا نمسحه قبل كل حالة عبر .الهدف.
+});
+
+test.after(() => {
+    fs.writeFileSync(CONFIG_PATH, cfgBackup, 'utf8');
+    fs.writeFileSync(PROTECTION_PATH, protBackup, 'utf8');
+    protection.reloadProtectionConfig();
+});
+
+test('.طلبات من الخاص يعرض فقط القروبات التي المرسل مشرف فيها', async () => {
+    const { sock, sent } = makeHarness();
+    await run(sock, sent, message('.الهدف ازالة'), 250);
+
+    const replies = await run(sock, sent, message('.طلبات'));
+    assert.equal(replies.length, 1);
+    assert.equal(replies[0].jid, ADMIN, 'الرد في الخاص');
+
+    const rows = buttonsOf(replies[0]);
+    assert.equal(rows.length, 1, 'قروب واحد فقط أن المرسل مشرف فيه');
+    assert.ok(String(rows[0].id).includes(GROUP_A), 'القروب الذي المرسل مشرف فيه');
+    assert.ok(!String(rows[0].id).includes(GROUP_B), 'لا يعرض قروباً ليس مشرفاً فيه');
+});
+
+test('فحص طلبات القروب يصنّف رابطان ورابط واحد وبلا روابط', async () => {
+    const { sock, sent } = makeHarness();
+    await run(sock, sent, message('.الهدف ازالة'), 250);
+
+    const replies = await run(sock, sent, message(`.طلبات ${GROUP_A}`), 1400);
+    assert.equal(replies.length, 1);
+    const card = replies[0];
+    const text = String(card.text || '');
+    assert.match(text, /رابطان أو أكثر/);
+    assert.match(text, /\+213111111111/);
+    assert.match(text, /2 جهاز/);
+    assert.match(text, /\+213222222222/);
+    assert.match(text, /1 جهاز/);
+    assert.match(text, /\+213333333333/);
+
+    const ids = allButtonIds(card).concat(buttonsOf(card).map((r) => r.id));
+    assert.ok(ids.includes('.طلبات رفض_مزدوج'), 'زر رفض أصحاب الرابطين');
+    assert.ok(ids.includes('.طلبات قبول_نظيف'), 'زر قبول النظيف');
+});
+
+test('رفض أصحاب الرابطين يرفض فقط من لديه جهازان مرتبطان', async () => {
+    const { sock, sent, updates } = makeHarness();
+    await run(sock, sent, message('.الهدف ازالة'), 250);
+    await run(sock, sent, message(`.طلبات ${GROUP_A}`), 1400);
+
+    const replies = await run(sock, sent, message('.طلبات رفض_مزدوج'), 1200);
+    assert.equal(replies.length, 1);
+    assert.match(String(replies[0].text), /تم رفض 1 طلباً/);
+
+    const reject = updates.filter((u) => u.action === 'reject').pop();
+    assert.ok(reject, 'يجب إرسال طلب رفض');
+    assert.deepEqual(reject.participants, [REQ_DOUBLE], 'رفض صاحب الجهازين فقط');
+});
+
+test('قبول النظيف يقبل فقط من لا يملك أي رابط جهاز', async () => {
+    const { sock, sent, updates } = makeHarness();
+    await run(sock, sent, message('.الهدف ازالة'), 250);
+    await run(sock, sent, message(`.طلبات ${GROUP_A}`), 1400);
+
+    const replies = await run(sock, sent, message('.طلبات قبول_نظيف'), 1200);
+    assert.equal(replies.length, 1);
+    assert.match(String(replies[0].text), /تم قبول 1 طلباً نظيفاً/);
+
+    const approve = updates.filter((u) => u.action === 'approve').pop();
+    assert.ok(approve, 'يجب إرسال طلب قبول');
+    assert.deepEqual(approve.participants, [REQ_NONE], 'قبول من بلا أي رابط فقط');
+});
+
+test('اختيار .طلبات برقم يستخدم ترتيب قروبات الإشراف لا كل القروبات', async () => {
+    const { sock, sent, listCalls } = makeHarness();
+    await run(sock, sent, message('.الهدف ازالة'), 250);
+
+    // قروب ليس المرسل مشرفاً فيه واسمه يتقدّم في الترتيب.
+    sock.groupFetchAllParticipating = async () => ({
+        [GROUP_B]: {
+            id: GROUP_B,
+            subject: 'أ قروب لست مشرفاً فيه',
+            participants: [{ id: '213588888888@s.whatsapp.net', admin: 'superadmin' }],
+        },
+        [GROUP_A]: {
+            id: GROUP_A,
+            subject: 'ب قروب أنا مشرف فيه',
+            participants: [{ id: ADMIN, admin: 'admin' }],
+        },
+    });
+
+    const replies = await run(sock, sent, message('.طلبات 1'), 1400);
+    assert.equal(replies.length, 1);
+    assert.equal(replies[0].jid, ADMIN, 'الرد في الخاص');
+    assert.deepEqual(listCalls, [GROUP_A], 'الرقم 1 يشير لأول قروب في قائمة الإشراف');
+});
+
+test('داخل القروب: .طلبات يفحص طلبات القروب نفسه', async () => {
+    const { sock, sent } = makeHarness();
+    const replies = await run(sock, sent, message('.طلبات', { group: true }), 1400);
+    assert.equal(replies.length, 1);
+    assert.equal(replies[0].jid, GROUP_A, 'الرد داخل القروب نفسه');
+    assert.match(String(replies[0].text || ''), /فحص الطلبات/);
+    assert.match(String(replies[0].text || ''), /رابطان أو أكثر/);
+});

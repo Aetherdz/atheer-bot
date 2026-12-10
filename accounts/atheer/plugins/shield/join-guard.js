@@ -519,16 +519,160 @@ async function handleAllGroupRequests(sock, msg, chatId) {
     }
 }
 
+function requestLabel(info) {
+    const digits = normalizePureId(info?.pn);
+    if (digits && /^\d{6,}$/.test(digits)) return `+${digits}`;
+    const jid = normalizePureId(info?.jid);
+    if (jid && /^\d{6,}$/.test(jid)) return `+${jid}`;
+    return info?.jid ? `@${normalizePureId(info.jid)}` : 'عضو';
+}
+
+function linkedCountOf(dev) {
+    if (!dev || !dev.verified) return null;
+    if (Array.isArray(dev.linkedDevices)) return dev.linkedDevices.length;
+    return dev.hasLinkedDevice ? 1 : 0;
+}
+
+/** يجلب طلبات القروب ويصنّفها: رابطان أو أكثر / رابط واحد / بلا روابط / تعذر التحقق / محظور. */
+async function classifyGroupRequests(sock, gid) {
+    const list = await pacedCall('joinRequestList', () => sock.groupRequestParticipantsList(gid), { minGapMs: 300 });
+    const parsed = (Array.isArray(list) ? list : []).map(extractParticipantInfo).filter((x) => x.jid);
+    const devMap = parsed.length
+        ? await checkUsersLinkedDevices(sock, parsed.map((p) => p.pn || p.jid))
+        : new Map();
+    const buckets = { double: [], single: [], none: [], unverified: [], blocked: [] };
+    for (const info of parsed) {
+        const check = inspectCandidate([info.jid, info.pn]);
+        if (check.blocked) {
+            buckets.blocked.push({ ...info, reason: check.reason });
+            continue;
+        }
+        const dev = devMap.get(info.pure);
+        const count = linkedCountOf(dev);
+        if (count === null) buckets.unverified.push(info);
+        else if (count >= 2) buckets.double.push({ ...info, count, devices: dev.linkedDevices || [] });
+        else if (count === 1) buckets.single.push({ ...info, count, devices: dev.linkedDevices || [] });
+        else buckets.none.push(info);
+    }
+    return { parsed, buckets };
+}
+
+async function loadRequests(sock, msg, chatId) {
+    try {
+        return await classifyGroupRequests(sock, chatId);
+    } catch (e) {
+        await sock.sendMessage(chatId, {
+            text: atheerCard('تعذر جلب الطلبات.', `تأكد أن البوت مشرف في القروب:\n${e?.message || e}`),
+        }, { quoted: msg });
+        return null;
+    }
+}
+
+function formatRequestBucket(title, list, withDevices = false) {
+    if (!list.length) return `${title}: لا أحد`;
+    const shown = list.slice(0, 20);
+    const lines = shown.map((info, i) => {
+        const count = withDevices && Number.isFinite(info.count) ? ` 〔${info.count} جهاز〕` : '';
+        return `${i + 1}. ${requestLabel(info)}${count}`;
+    });
+    const extra = list.length > shown.length ? `\n+${list.length - shown.length} آخرين` : '';
+    return `${title} (${list.length}):\n${lines.join('\n')}${extra}`;
+}
+
+async function rejectRequestsMatching(sock, msg, chatId, title, pick) {
+    const result = await loadRequests(sock, msg, chatId);
+    if (!result) return;
+    const targets = pick(result.buckets);
+    if (!targets.length) {
+        return sock.sendMessage(chatId, { text: `لا توجد طلبات مطابقة لـ «${title}».` }, { quoted: msg });
+    }
+    await pacedCall(
+        'joinRequest',
+        () => sock.groupRequestParticipantsUpdate(chatId, targets.map((x) => x.jid), 'reject'),
+        { minGapMs: 300 }
+    );
+    return sock.sendMessage(chatId, { text: `تم رفض ${targets.length} طلباً (${title}).` }, { quoted: msg });
+}
+
+async function sendRequestsScanCard(sock, msg, chatId) {
+    let groupName = chatId;
+    try {
+        const meta = await getCachedGroupMetadata(sock, chatId);
+        if (meta?.subject) groupName = meta.subject;
+    } catch {}
+
+    const result = await loadRequests(sock, msg, chatId);
+    if (!result) return;
+    const { parsed, buckets } = result;
+    const guard = getJoinGuardForGroup(chatId);
+
+    if (!parsed.length) {
+        return sendInteractiveCard(sock, chatId, {
+            title: 'طلبات الانضمام.',
+            body:
+                `لا توجد طلبات معلقة في «${groupName}».\n` +
+                `قبول الآمنين: ${guard.autoApproveNoDevice ? 'مفعّل' : 'متوقف'} · رفض الرابطين: ${guard.rejectLinkedRequests ? 'مفعّل' : 'متوقف'}`,
+            buttons: [
+                quickButton('إعدادات الطلبات', '.طلبات اعدادات'),
+                quickButton('كل القروبات', '.طلبات كل'),
+            ],
+            fallbackHint: '`.طلبات اعدادات` | `.طلبات كل`',
+            quoted: msg,
+        });
+    }
+
+    const header = [
+        kvRow('الـقـروب', groupName),
+        kvRow('الـطـلـبـات', parsed.length),
+        kvRow('رابطان أو أكثر', buckets.double.length),
+        kvRow('رابط واحد', buckets.single.length),
+        kvRow('بلا روابط', buckets.none.length),
+        buckets.unverified.length ? kvRow('تعذر التحقق', buckets.unverified.length) : null,
+        buckets.blocked.length ? kvRow('محظورون', buckets.blocked.length) : null,
+    ].filter(Boolean).join('\n');
+
+    const body = [
+        header,
+        '',
+        formatRequestBucket('*أصحاب رابطان أو أكثر*', buckets.double, true),
+        formatRequestBucket('*أصحاب رابط واحد*', buckets.single, true),
+        formatRequestBucket('*بلا روابط*', buckets.none),
+        buckets.unverified.length ? formatRequestBucket('*تعذر التحقق منهم*', buckets.unverified) : null,
+        buckets.blocked.length ? formatRequestBucket('*محظورون*', buckets.blocked) : null,
+    ].filter((x) => x !== null).join('\n\n');
+
+    return sendInteractiveCard(sock, chatId, {
+        title: `فحص الطلبات — ${groupName}`,
+        body,
+        buttons: [
+            quickButton('رفض أصحاب الرابطين', '.طلبات رفض_مزدوج'),
+            quickButton('قبول النظيف', '.طلبات قبول_نظيف'),
+            selectMenuButton('إجراءات أخرى', [{
+                title: 'الطلبات',
+                rows: [
+                    { title: 'رفض كل المرتبطين', description: 'رابط واحد أو أكثر', id: '.طلبات رفض_مرتبط' },
+                    { title: 'فحص وإجراء تلقائي', id: '.طلبات فحص' },
+                    { title: 'رفض الكل', id: '.طلبات رفض_سؤال' },
+                    { title: 'الإعدادات', id: '.طلبات اعدادات' },
+                    { title: 'كل القروبات', id: '.طلبات كل' },
+                ],
+            }]),
+        ],
+        fallbackHint: '`.طلبات رفض_مزدوج` | `.طلبات رفض_مرتبط` | `.طلبات قبول_نظيف`',
+        quoted: msg,
+    });
+}
+
 async function handleRequestsCommand(sock, msg, args, chatId) {
     const sub = (args[0] || '').trim().toLowerCase();
     const sub2 = (args[1] || '').trim().toLowerCase();
     const guard = getJoinGuardForGroup(chatId);
 
-    // تشغيل / إيقاف ميزة موافقة المشرفين في واتساب
     if (sub === 'كل') {
         return handleAllGroupRequests(sock, msg, chatId);
     }
 
+    // تشغيل / إيقاف ميزة موافقة المشرفين في واتساب
     if (sub === 'تفعيل' || sub === 'قفل') {
         try {
             await sock.groupJoinApprovalMode(chatId, 'on');
@@ -548,7 +692,7 @@ async function handleRequestsCommand(sock, msg, args, chatId) {
     }
 
     // أمر سهل: قبول تلقائي فقط لمن ليس رابط جهاز
-    if (sub === 'بدون_جهاز' || sub === 'امنين' || sub === 'آمنين' || sub === 'قبول_نظيف' || sub === 'تلقائي') {
+    if (sub === 'بدون_جهاز' || sub === 'امنين' || sub === 'آمنين' || sub === 'قبول_نظيف_تلقائي' || sub === 'تلقائي') {
         const nextVal = isOnArg(sub2) ? true : (isOffArg(sub2) ? false : !guard.autoApproveNoDevice);
         setGroupJoinGuard(chatId, { enabled: true, autoApproveNoDevice: nextVal });
         return sock.sendMessage(chatId, {
@@ -558,7 +702,7 @@ async function handleRequestsCommand(sock, msg, args, chatId) {
         }, { quoted: msg });
     }
 
-    // أمر سهل: رفض تلقائي لطلبات رابطي الأجهزة/البوتات
+    // أمر سهل: رفض تلقائي لطلبات رابطي الأجهزة/البوتات (إعداد مستمر)
     if (sub === 'رفض_رابطين' || sub === 'رابطين' || sub === 'رفض_بوت') {
         const nextVal = isOnArg(sub2) ? true : (isOffArg(sub2) ? false : !guard.rejectLinkedRequests);
         setGroupJoinGuard(chatId, { enabled: true, rejectLinkedRequests: nextVal });
@@ -595,55 +739,46 @@ async function handleRequestsCommand(sock, msg, args, chatId) {
         });
     }
 
-    // جلب قائمة الطلبات المعلقة
-    let list;
-    try {
-        list = await pacedCall('joinRequestList', () => sock.groupRequestParticipantsList(chatId), { minGapMs: 300 });
-    } catch (e) {
-        return sock.sendMessage(chatId, { text: atheerCard('تعذر جلب الطلبات.', `تأكد أن البوت مشرف:\n${e?.message}`) }, { quoted: msg });
+    // رفض فوري لأصحاب رابطان أو أكثر (زر «رفض أصحاب الرابطين»).
+    if (sub === 'رفض_مزدوج' || sub === 'رابطان' || sub === 'رفض_رابطين_الآن') {
+        return rejectRequestsMatching(
+            sock, msg, chatId, 'أصحاب رابطان أو أكثر',
+            (b) => [...b.blocked, ...b.double]
+        );
     }
 
-    const items = Array.isArray(list) ? list : [];
-    if (!items.length) {
-        return sendInteractiveCard(sock, chatId, {
-            title: 'طلبات الانضمام.',
-            body:
-                `لا توجد طلبات معلقة هنا.\n` +
-                `قبول الآمنين: ${guard.autoApproveNoDevice ? 'مفعّل' : 'متوقف'} · رفض الرابطين: ${guard.rejectLinkedRequests ? 'مفعّل' : 'متوقف'}`,
-            buttons: [
-                quickButton('إعدادات الطلبات', '.طلبات اعدادات'),
-                quickButton('كل القروبات', '.طلبات كل'),
-            ],
-            fallbackHint: '`.طلبات اعدادات` | `.طلبات كل`',
-            quoted: msg,
-        });
+    // رفض فوري لكل من لديه أي جهاز مرتبط (رابط واحد أو أكثر).
+    if (sub === 'رفض_مرتبط' || sub === 'مرتبط' || sub === 'رفض_كل_المرتبطين') {
+        return rejectRequestsMatching(
+            sock, msg, chatId, 'كل المرتبطين',
+            (b) => [...b.blocked, ...b.double, ...b.single]
+        );
     }
 
-    const parsed = items.map(extractParticipantInfo).filter((x) => x.jid);
-    const devMap = await checkUsersLinkedDevices(sock, parsed.map((p) => p.pn || p.jid));
-
-    const cleanNoDevice = [];
-    const linkedUsers = [];
-    const blocked = [];
-
-    for (const info of parsed) {
-        const check = inspectCandidate([info.jid, info.pn]);
-        if (check.blocked) {
-            blocked.push({ ...info, reason: check.reason });
-            continue;
+    // قبول فوري للنظيف فقط (بلا أي رابط جهاز).
+    if (sub === 'قبول_نظيف' || sub === 'نظيف' || sub === 'قبول_الامنين') {
+        const result = await loadRequests(sock, msg, chatId);
+        if (!result) return;
+        const targets = result.buckets.none;
+        if (!targets.length) {
+            return sock.sendMessage(chatId, { text: 'لا توجد طلبات نظيفة (بلا روابط) لقبولها.' }, { quoted: msg });
         }
-        const dev = devMap.get(info.pure);
-        if (dev?.verified && dev.hasLinkedDevice) {
-            linkedUsers.push({ ...info, devices: dev.linkedDevices });
-        } else {
-            cleanNoDevice.push(info);
-        }
+        await pacedCall(
+            'joinRequest',
+            () => sock.groupRequestParticipantsUpdate(chatId, targets.map((x) => x.jid), 'approve'),
+            { minGapMs: 300 }
+        );
+        return sock.sendMessage(chatId, { text: `تم قبول ${targets.length} طلباً نظيفاً (بلا روابط).` }, { quoted: msg });
     }
 
     if (sub === 'فحص') {
+        const result = await loadRequests(sock, msg, chatId);
+        if (!result) return;
+        const { parsed, buckets } = result;
+        const linked = [...buckets.double, ...buckets.single];
         const toReject = [
-            ...blocked,
-            ...(guard.rejectLinkedRequests ? linkedUsers : []),
+            ...buckets.blocked,
+            ...(guard.rejectLinkedRequests ? linked : []),
         ];
         if (toReject.length > 0) {
             await pacedCall(
@@ -655,20 +790,26 @@ async function handleRequestsCommand(sock, msg, args, chatId) {
         return sock.sendMessage(chatId, {
             text:
                 `🛡️ *نتيجة فحص الطلبات المعلقة (${parsed.length}):*\n\n` +
-                `✅ نظيف (بدون جهاز مرتبط): ${cleanNoDevice.length}\n` +
-                `💻 لديه جهاز/بوت مرتبط: ${linkedUsers.length}${guard.rejectLinkedRequests ? ' (تم رفضهم)' : ' (معلق)'}\n` +
-                `⛔ محظور/وهمي (تم رفضهم): ${blocked.length}`,
+                `✅ نظيف (بلا روابط): ${buckets.none.length}\n` +
+                `💻 رابطان أو أكثر: ${buckets.double.length}${guard.rejectLinkedRequests ? ' (تم رفضهم)' : ' (معلق)'}\n` +
+                `📱 رابط واحد: ${buckets.single.length}${guard.rejectLinkedRequests ? ' (تم رفضهم)' : ' (معلق)'}\n` +
+                `❔ تعذر التحقق: ${buckets.unverified.length}\n` +
+                `⛔ محظور/وهمي (تم رفضهم): ${buckets.blocked.length}`,
         }, { quoted: msg });
     }
 
     if (sub === 'قبول' || sub === 'قبول_الكل') {
+        const result = await loadRequests(sock, msg, chatId);
+        if (!result) return;
+        const { buckets } = result;
+        const linked = [...buckets.double, ...buckets.single];
         const toReject = [
-            ...blocked,
-            ...(guard.rejectLinkedRequests ? linkedUsers : []),
+            ...buckets.blocked,
+            ...(guard.rejectLinkedRequests ? linked : []),
         ];
         const toApprove = (guard.autoApproveNoDevice || guard.rejectLinkedRequests)
-            ? cleanNoDevice
-            : [...cleanNoDevice, ...linkedUsers];
+            ? buckets.none
+            : [...buckets.none, ...linked];
 
         if (toReject.length > 0) {
             await pacedCall(
@@ -689,16 +830,18 @@ async function handleRequestsCommand(sock, msg, args, chatId) {
                 `✅ *تم تنفيذ القبول الذكي:*\n` +
                 `• تم قبولهم: ${toApprove.length}\n` +
                 `• تم رفضهم (محظورين/رابطين): ${toReject.length}` +
-                (!guard.rejectLinkedRequests && guard.autoApproveNoDevice && linkedUsers.length
-                    ? `\n• متروكون للمشرفين (رابطي أجهزة): ${linkedUsers.length}`
+                (!guard.rejectLinkedRequests && guard.autoApproveNoDevice && linked.length
+                    ? `\n• متروكون للمشرفين (رابطو أجهزة): ${linked.length}`
                     : ''),
         }, { quoted: msg });
     }
 
     if (sub === 'رفض_سؤال') {
+        const result = await loadRequests(sock, msg, chatId);
+        if (!result) return;
         return sendInteractiveCard(sock, chatId, {
             title: 'تأكيد رفض الكل.',
-            body: `سيتم رفض جميع الطلبات المعلقة (${parsed.length}).`,
+            body: `سيتم رفض جميع الطلبات المعلقة (${result.parsed.length}).`,
             buttons: [
                 quickButton('تأكيد الرفض', '.طلبات رفض'),
                 quickButton('إلغاء', '.طلبات'),
@@ -708,34 +851,18 @@ async function handleRequestsCommand(sock, msg, args, chatId) {
     }
 
     if (sub === 'رفض' || sub === 'رفض_الكل') {
+        const result = await loadRequests(sock, msg, chatId);
+        if (!result) return;
         await pacedCall(
             'joinRequest',
-            () => sock.groupRequestParticipantsUpdate(chatId, parsed.map((p) => p.jid), 'reject'),
+            () => sock.groupRequestParticipantsUpdate(chatId, result.parsed.map((p) => p.jid), 'reject'),
             { minGapMs: 300 }
         );
-        return sock.sendMessage(chatId, { text: `تم رفض جميع الطلبات المعلقة (${parsed.length}).` }, { quoted: msg });
+        return sock.sendMessage(chatId, { text: `تم رفض جميع الطلبات المعلقة (${result.parsed.length}).` }, { quoted: msg });
     }
 
-    return sendInteractiveCard(sock, chatId, {
-        title: `طلبات الانضمام (${parsed.length}).`,
-        body: `آمنون: ${cleanNoDevice.length} · رابطو أجهزة: ${linkedUsers.length} · محظورون: ${blocked.length}`,
-        buttons: [
-            quickButton('قبول الآمنين', '.طلبات قبول'),
-            selectMenuButton('إجراءات أخرى', [{
-                title: 'إدارة الطلبات',
-                rows: [
-                    { title: 'فحص المشبوهين', id: '.طلبات فحص' },
-                    { title: 'رفض الكل', id: '.طلبات رفض_سؤال' },
-                    { title: 'الإعدادات', id: '.طلبات اعدادات' },
-                    { title: 'إعدادات القروب', id: '.ضبط' },
-                    { title: 'كل القروبات', id: '.طلبات كل' },
-                ],
-            }]),
-            quickButton('كل القروبات', '.طلبات كل'),
-        ],
-        fallbackHint: '`.طلبات قبول` | `.طلبات فحص` | `.طلبات رفض` | `.طلبات اعدادات`',
-        quoted: msg,
-    });
+    // الفحص الافتراضي: تصنيف واضح لمن لديه رابطان ومن لديه أقل، مع أزرار الإجراء.
+    return sendRequestsScanCard(sock, msg, chatId);
 }
 
 async function handleBlacklistCommand(sock, msg, args, chatId, isUnban) {

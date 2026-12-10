@@ -53,9 +53,12 @@ function makeHarness() {
         isElite: async () => false,
         groupMetadata: async (jid) => ({ id: jid, subject: 'قروب', participants: [] }),
         groupFetchAllParticipating: async () => ({
-            [GROUP_A]: { id: GROUP_A, subject: 'القروب الأول' },
-            [GROUP_B]: { id: GROUP_B, subject: 'القروب الثاني' },
+            [GROUP_A]: { id: GROUP_A, subject: 'القروب الأول', participants: [{ id: STRANGER, admin: 'admin' }] },
+            [GROUP_B]: { id: GROUP_B, subject: 'القروب الثاني', participants: [{ id: STRANGER, admin: 'admin' }] },
         }),
+        groupRequestParticipantsList: async () => [],
+        groupRequestParticipantsUpdate: async () => [],
+        getUSyncDevices: async () => [],
         readMessages: async () => {},
         updateMediaMessage: async (m) => m,
         onWhatsApp: async (num) => [{ jid: num }],
@@ -179,7 +182,9 @@ test('وضع النخبة off: أمر قروب من الخاص يعرض منتق
 test('منتقي أوامر القروبات يعرض الاسم الكامل ويقبل الاختيار بالرقم', async () => {
     const longName = 'قروب اختبار طويل الاسم لعرضه كاملاً في البطاقة';
     const { sock, sent } = makeHarness();
-    sock.groupFetchAllParticipating = async () => ({ [GROUP_A]: { id: GROUP_A, subject: longName } });
+    sock.groupFetchAllParticipating = async () => ({
+        [GROUP_A]: { id: GROUP_A, subject: longName, participants: [{ id: STRANGER, admin: 'admin' }] },
+    });
 
     const picker = await run(sock, sent, message('.طلبات'));
     assert.equal(picker.length, 1);

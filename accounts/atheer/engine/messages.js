@@ -367,13 +367,60 @@ async function listParticipatingGroups(sock) {
     .sort((a, b) => a.name.localeCompare(b.name, "ar"));
 }
 
+const pureIdOf = (value) => String(value || "").split("@")[0].split(":")[0];
+
+/** هل أحد المعرّفات الممرّرة مشرف (admin/superadmin) في بيانات هذا القروب؟ */
+function metaHasAdmin(meta, ids) {
+  const targets = new Set((ids || []).map(pureIdOf).filter(Boolean));
+  if (!targets.size) return false;
+  return (Array.isArray(meta?.participants) ? meta.participants : []).some((p) => {
+    if (!p?.admin) return false;
+    return [p.id, p.lid, p.jid, p.phoneNumber]
+      .some((field) => {
+        const id = pureIdOf(field);
+        return id && targets.has(id);
+      });
+  });
+}
+
+/** قروبات يشارك فيها البوت ويكون المرسل مشرفاً فيها — نفس ترتيب الأسماء. */
+async function listAdminGroups(sock, ids) {
+  let groups = {};
+  try {
+    groups = await sock.groupFetchAllParticipating();
+  } catch {}
+  return Object.entries(groups || {})
+    .filter(([id]) => String(id).endsWith("@g.us"))
+    .filter(([, meta]) => metaHasAdmin(meta, ids))
+    .map(([jid, meta]) => ({ jid, name: String(meta?.subject || jid) }))
+    .sort((a, b) => a.name.localeCompare(b.name, "ar"));
+}
+
+/** معرّفات المرسل بكل الصيغ (رقم / lid / بديل) لمطابقة قوائم المشرفين. */
+function callerIdentityIds(sender, msg, chatId) {
+  const ids = [
+    sender?.pn,
+    sender?.lid,
+    msg?.key?.participant,
+    msg?.key?.participantAlt,
+    msg?.key?.participantPn,
+    msg?.key?.remoteJidAlt,
+    msg?.key?.remoteJidPn,
+    chatId,
+  ];
+  if (msg?.key?.fromMe) ids.push(sender?.pn, sender?.lid);
+  return [...new Set(ids.filter(Boolean))];
+}
+
 /** يحوّل وسيطاً (رقم في القائمة / اسم قروب / jid) إلى معرّف قروب. */
-async function resolveGroupArg(sock, raw) {
+async function resolveGroupArg(sock, raw, { adminOnly = false, ids = [] } = {}) {
   const value = toWesternDigits(String(raw || '').trim());
   if (!value) return "";
   if (GROUP_JID_RE.test(value)) return value;
 
-  const entries = await listParticipatingGroups(sock);
+  const entries = adminOnly
+    ? await listAdminGroups(sock, ids)
+    : await listParticipatingGroups(sock);
   const index = Number(value);
   if (Number.isInteger(index) && index >= 1 && index <= entries.length) {
     return entries[index - 1].jid;
@@ -388,15 +435,23 @@ async function resolveGroupArg(sock, raw) {
  * يرسل بطاقة اختيار قروب عند استخدام أمر قروب من الخاص.
  * الضغط على أي قروب يرسل أمراً كاملاً: `.الأمر <jid>` والرد يبقى في الخاص.
  */
-async function sendPrivateGroupPicker(sock, chatId, command, msg, prefix) {
-  // نفس ترتيب resolveGroupArg حتى يطابق رقم القروب ما تراه في البطاقة.
-  const all = await listParticipatingGroups(sock);
+async function sendPrivateGroupPicker(sock, chatId, command, msg, prefix, sender = null) {
+  // أمر الطلبات يعرض فقط القروبات التي المرسل مشرف فيها؛ بقية الأوامر تعرض كل القروبات.
+  const adminOnly = command === "طلبات";
+  const all = adminOnly
+    ? await listAdminGroups(sock, callerIdentityIds(sender, msg, chatId))
+    : await listParticipatingGroups(sock);
   // واتساب يحدّ قوائم الاختيار: نعرض 30 قروباً كحد أقصى، والبقية عبر `.الأمر <jid>`.
   const entries = all.slice(0, 30);
   const currentTarget = privateGroupTargets.get(chatId) || "";
   if (!entries.length) {
     return safeSendMessage(sock, chatId, {
-      text: atheerCard("تنفيذ الأمر في قروب.", "لا توجد قروبات يشارك فيها البوت حالياً."),
+      text: atheerCard(
+        adminOnly ? "اختيار قروب للإشراف." : "تنفيذ الأمر في قروب.",
+        adminOnly
+          ? "لا توجد قروبات يشارك فيها البوت وأنت مشرف فيها.\nتأكد أنك مشرف في القروب وأن بيانات الأعضاء متاحة."
+          : "لا توجد قروبات يشارك فيها البوت حالياً."
+      ),
     }, { quoted: msg });
   }
 
@@ -426,10 +481,13 @@ async function sendPrivateGroupPicker(sock, chatId, command, msg, prefix) {
 
   const current = currentTarget;
   return sendInteractiveCard(sock, chatId, {
-    title: `تنفيذ .${command} في قروب.`,
+    title: adminOnly ? "اختر قروباً أنت مشرف فيه." : `تنفيذ .${command} في قروب.`,
     body:
-      "هذا الأمر يخص قروباً واحداً. اختر القروب من الزر وسيُنفَّذ عليه،"
-      + " والرد يصلك هنا في الخاص."
+      (adminOnly
+        ? "هذا الأمر يفحص طلبات قروب واحد. اختر من القروبات التي أنت مشرف فيها،"
+          + " وسيُفحص القروب ويصلك الرد هنا في الخاص."
+        : "هذا الأمر يخص قروباً واحداً. اختر القروب من الزر وسيُنفَّذ عليه،"
+          + " والرد يصلك هنا في الخاص.")
       + (current ? `\n\nالمحدد حالياً: \`${current}\`` : "")
       + `\n\n*القروبات (اكتب رقم القروب لتحديده):*\n${fullList}`
       + (all.length > entries.length ? `\n\nلديك ${all.length} قروباً؛ تُعرض أول ${entries.length}. استخدم \`${prefix}${command} <jid>\` للباقي.` : ""),
@@ -679,14 +737,17 @@ ELITE  : ${eliteStatus}`;
       args = args.filter((a) => a !== gidArg);
     } else if (args.length) {
       // اختيار القروب برقمه في القائمة أو باسمه (مثل: .طلبات 2 / .طلبات اسم القروب).
-      const resolved = await resolveGroupArg(sock, args[0]);
+      const resolved = await resolveGroupArg(sock, args[0], {
+        adminOnly: command === "طلبات",
+        ids: callerIdentityIds(sender, msg, chatId),
+      });
       if (resolved) {
         gidArg = resolved;
         args = args.slice(1);
       }
     }
     const target = gidArg || privateGroupTargets.get(chatId) || "";
-    if (!target) return await sendPrivateGroupPicker(sock, chatId, command, msg, prefix);
+    if (!target) return await sendPrivateGroupPicker(sock, chatId, command, msg, prefix, sender);
     privateGroupTargets.set(chatId, target);
     execChatId = target;
     msg = {
