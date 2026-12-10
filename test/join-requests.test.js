@@ -371,3 +371,13 @@ test('داخل القروب: .طلبات يفحص طلبات القروب نفس
     assert.match(String(replies[0].text || ''), /فحص الطلبات/);
     assert.match(String(replies[0].text || ''), /رابطان أو أكثر/);
 });
+
+test('كل التحكم من الخاص: .سكيب لا يرسل أي شيء إلى القروب', async () => {
+    const { sock, sent } = makeHarness();
+    await run(sock, sent, message('.الهدف ازالة'), 250);
+
+    const replies = await run(sock, sent, message(`.سكيب ${GROUP_A}`), 1400);
+    assert.ok(replies.length >= 1, 'يوجد رد في الخاص');
+    assert.ok(replies.every((r) => r.jid === ADMIN), 'كل الردود في الخاص');
+    assert.ok(!replies.some((r) => r.jid === GROUP_A), 'ولا رسالة واحدة في القروب');
+});

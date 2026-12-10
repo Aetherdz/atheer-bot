@@ -1028,13 +1028,15 @@ ELITE  : ${eliteStatus}`;
       // Zero-cost prototype delegation; per-message isElite is race-free.
       const scopedSock = Object.create(sock);
       if (execChatId !== replyChatId) {
-        // نُجري العمل على القروب المختار، لكن كل الردود تظهر في الخاص.
+        // نُجري العمل على القروب المختار، لكن كل شيء يبقى في الخاص.
         const originalSend = sock.sendMessage.bind(sock);
         scopedSock.sendMessage = (jid, content, opts) => {
-          if (jid !== execChatId) return originalSend(jid, content, opts);
+          // منع مطلق: أي إرسال إلى قروب أثناء التحكم من الخاص يُعاد إلى الخاص.
+          const toGroup = String(jid || '').endsWith('@g.us');
+          const target = (jid === execChatId || toGroup) ? replyChatId : jid;
           // لا نقتبس رسالة من القروب في رد يُرسل إلى الخاص.
           const { quoted, ...rest } = opts || {};
-          return originalSend(replyChatId, content, rest);
+          return originalSend(target, content, target === replyChatId ? rest : opts);
         };
         // علامة أن كل الردود في الخاص (تُستخدم لمنع الاقتباس ولتوجيه الإضافات).
         scopedSock.privateOrigin = true;
