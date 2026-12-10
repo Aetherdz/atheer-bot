@@ -951,7 +951,10 @@ ELITE  : ${eliteStatus}`;
     } catch (err) {
       console.error(`[ERROR] ${command}:`, err);
       logToHistory(`__________________\n[ERROR] EXECUTION FAILED\nCMD: ${command}\nMSG: ${err.message}\n__________________`);
-      await safeSendMessage(sock, chatId, { text: `❌ خطأ برمجي:\n${err.message}` }, { quoted: msg });
+      // لا نكشف مسارات/تفاصيل داخلية للمستخدم؛ التفاصيل في اللوق أعلاه.
+      await safeSendMessage(sock, chatId, {
+        text: '❌ حدث خطأ غير متوقع أثناء تنفيذ الأمر.\nتم تسجيل التفاصيل في السجل.',
+      }, { quoted: msg });
     }
   };
 
@@ -959,26 +962,37 @@ ELITE  : ${eliteStatus}`;
 }
 
 /**
- * قفل تنفيذ حقيقي لكل محادثة: يمنع معالجة أمرين في نفس اللحظة فقط.
- * لا يمنع أوامر لاحقة ولا يتأثر بجلسات تفاعلية مثل توجيه الخانات في `.قروب`
- * (كان ذلك يحجب كل أوامر الخاص والضغطات بصمت حتى انتهاء الجلسة).
+ * طابور تنفيذ لكل مرسل على حدة: كل رسالة تُنفَّذ بعد التي قبلها من نفس المرسل
+ * (ترتيب مضمون بلا إسقاط)، بينما أعضاء القروب الآخرون لا ينتظرون.
+ * كان القفل السابق يُسقط أي رسالة تصل أثناء أمر طويل، ويحجب كل القروب برسالة عضو واحد.
  */
-const inFlightChats = new WeakMap(); // sock -> Set<chatId>
+const chatQueues = new WeakMap(); // sock -> Map<`chatId::sender`, Promise>
+
+function senderQueueKey(msg, chatId) {
+  const key = msg?.key || {};
+  const raw = key.participant || key.participantAlt || key.participantPn
+    || key.remoteJidAlt || key.remoteJid || "unknown";
+  // تجاهل رقم الجهاز حتى لا تُفصل رسائل نفس الشخص بين أجهزته.
+  const [local, domain = ""] = String(raw).split("@");
+  return `${chatId}::${local.split(":")[0]}@${domain}`;
+}
 
 async function handleSingleMessage(sock, msg) {
   const chatId = msg?.key?.remoteJid;
   if (!chatId) return processSingleMessage(sock, msg);
 
-  let chats = inFlightChats.get(sock);
-  if (!chats) {
-    chats = new Set();
-    inFlightChats.set(sock, chats);
+  let queues = chatQueues.get(sock);
+  if (!queues) {
+    queues = new Map();
+    chatQueues.set(sock, queues);
   }
-  if (chats.has(chatId)) return;
-  chats.add(chatId);
-  try {
-    return await processSingleMessage(sock, msg);
-  } finally {
-    chats.delete(chatId);
-  }
+
+  const queueKey = senderQueueKey(msg, chatId);
+  const previous = queues.get(queueKey) || Promise.resolve();
+  const run = previous.catch(() => {}).then(() => processSingleMessage(sock, msg));
+  queues.set(queueKey, run);
+  run.finally(() => {
+    if (queues.get(queueKey) === run) queues.delete(queueKey);
+  }).catch(() => {});
+  return run;
 }
