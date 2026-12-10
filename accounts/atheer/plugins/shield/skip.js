@@ -17,11 +17,12 @@ import {
     clearSkippedMembers,
 } from '../../core/botLinkProtection.js';
 import { getCachedGroupMetadata, isGroupAdminFast, normalizePureId } from '../../engine/waCache.js';
-import { checkUsersLinkedDevices } from './join-guard.js';
+import { checkUsersLinkedDevices, scanRequestsForSkip } from './join-guard.js';
 import {
     atheerCard,
     sendInteractiveCard,
     quickButton,
+    startAtheerLoader,
     formatArabicDeviceCount,
 } from '../../core/ui.js';
 
@@ -154,7 +155,94 @@ function displayTag(entry, index) {
         ? `@${normalizePureId(mention)}`
         : `\`${entry.pure}\``;
     const name = entry.name ? ` (${entry.name})` : '';
-    return `${index}. ${label}${name} — ${formatArabicDeviceCount(entry.linkedDevices.length)}`;
+    const count = Array.isArray(entry.linkedDevices)
+        ? entry.linkedDevices.length
+        : (Number.isFinite(entry.count) ? entry.count : null);
+    const devices = count === null ? 'تعذر التحقق' : formatArabicDeviceCount(count);
+    return `${index}. ${label}${name} — ${devices}`;
+}
+
+/** يُزيل رسالة التحميل بعد انتهاء الفحص. */
+async function dismissLoader(sock, chatId, loader) {
+    if (!loader?.key) return;
+    try {
+        await sock.sendMessage(chatId, { delete: loader.key });
+    } catch {}
+}
+
+/** بطاقة الاختيار بعد تحديد القروب: طلبات الانضمام أو الأعضاء. */
+async function sendTargetChoice(sock, chatId, msg) {
+    return sendInteractiveCard(sock, chatId, {
+        title: 'سكيب.',
+        body:
+            'اختر ما تريد فحصه في القروب المحدد:\n\n' +
+            '• *الطلبات*: طلبات الانضمام المعلقة وأجهزتها المرتبطة.\n' +
+            '• *الأعضاء*: أعضاء القروب الحاليون وأجهزتهم المرتبطة.\n\n' +
+            'بعد عرض القائمة المرقّمة أرسل الأرقام لاستثنائهم، مثل `.سكيب 1 2`.',
+        buttons: [
+            quickButton('الطلبات', '.سكيب طلبات'),
+            quickButton('الأعضاء', '.سكيب اعضاء'),
+        ],
+        fallbackHint: '`.سكيب طلبات` | `.سكيب اعضاء`',
+        quoted: sock.privateOrigin ? null : msg,
+    });
+}
+
+/** فحص طلبات الانضمام في القروب المحدد وعرضها مرقّمة للاستثناء. */
+async function showRequestsScan(sock, chatId, msg) {
+    const loader = await startAtheerLoader(
+        sock, chatId, 'فحص الطلبات.', 'جارٍ جلب الطلبات وفحص الأجهزة المرتبطة...',
+        sock.privateOrigin ? null : msg, 20
+    );
+    let result = null;
+    try {
+        result = await scanRequestsForSkip(sock, chatId);
+    } catch (e) {
+        await dismissLoader(sock, chatId, loader);
+        return sock.sendMessage(chatId, {
+            text: atheerCard('تعذر جلب الطلبات.', `تأكد أن البوت مشرف في القروب:\n${e?.message || e}`),
+        }, { quoted: sock.privateOrigin ? undefined : msg });
+    }
+    await dismissLoader(sock, chatId, loader);
+
+    const { groupName, list } = result;
+    if (!list.length) {
+        setLastScan(chatId, []);
+        return sendToGroupOrChat(sock, chatId, {
+            text: atheerCard('سكيب الطلبات.', `القروب «${groupName}» لا توجد فيه طلبات انضمام معلقة.`),
+        }, msg);
+    }
+
+    const shown = list.slice(0, MAX_LISTED);
+    setLastScan(chatId, shown);
+
+    const mentions = shown.map(mentionOf).filter(Boolean);
+    const lines = shown.map((entry, index) => displayTag(entry, index + 1));
+    const extra = list.length > shown.length
+        ? `\n\nتُعرض أول ${shown.length} من ${list.length}.`
+        : '';
+    const body = [
+        `القروب: ${groupName}`,
+        `طلبات الانضمام (${list.length}):`,
+        '',
+        lines.join('\n'),
+        extra,
+        '',
+        'اكتب أرقامهم بالترتيب لاستثنائهم، مثل:',
+        '`.سكيب 1 2` — يستثني أول اثنين.',
+    ].join('\n');
+
+    return sendInteractiveCard(sock, chatId, {
+        title: 'سكيب الطلبات.',
+        body,
+        mentions,
+        buttons: [
+            quickButton('فحص الأعضاء', '.سكيب اعضاء'),
+            quickButton('قائمة المستثنين', '.سكيب قائمة'),
+        ],
+        fallbackHint: '`.سكيب 1 2` | `.سكيب اعضاء` | `.سكيب قائمة`',
+        quoted: sock.privateOrigin ? null : msg,
+    });
 }
 
 async function sendToGroupOrChat(sock, chatId, content, msg) {
@@ -200,7 +288,12 @@ async function listSkipped(sock, chatId, msg) {
 }
 
 async function showScan(sock, chatId, msg) {
+    const loader = await startAtheerLoader(
+        sock, chatId, 'فحص الأعضاء.', 'جارٍ فحص أجهزة أعضاء القروب...',
+        sock.privateOrigin ? null : msg, 20
+    );
     const { groupName, scanned, found } = await collectLinkedMembers(sock, chatId);
+    await dismissLoader(sock, chatId, loader);
     if (!found.length) {
         setLastScan(chatId, []);
         return sendToGroupOrChat(sock, chatId, {
@@ -297,6 +390,14 @@ async function execute({ sock, msg, args, sender }) {
         return listSkipped(sock, chatId, msg);
     }
 
+    if (sub === 'طلبات' || sub === 'الطلبات') {
+        return showRequestsScan(sock, chatId, msg);
+    }
+
+    if (['اعضاء', 'أعضاء', 'الاعضاء', 'الأعضاء'].includes(sub)) {
+        return showScan(sock, chatId, msg);
+    }
+
     if (['فحص', 'تحديث', 'عرض'].includes(sub)) {
         return showScan(sock, chatId, msg);
     }
@@ -363,24 +464,27 @@ async function execute({ sock, msg, args, sender }) {
     }
 
     if (!args.length) {
-        return showScan(sock, chatId, msg);
+        return sendTargetChoice(sock, chatId, msg);
     }
 
     return sendInteractiveCard(sock, chatId, {
         title: 'سكيب رابطي الأجهزة.',
         body:
-            '`.سكيب` — يعرض رابطي الأجهزة مرقّمين بالترتيب.\n' +
+            '`.سكيب` — يعرض الطلبات أو الأعضاء بعد اختيار القروب.\n' +
+            '`.سكيب طلبات` — فحص طلبات الانضمام في القروب المحدد.\n' +
+            '`.سكيب اعضاء` — فحص أعضاء القروب المحدد.\n' +
             '`.سكيب 1 2 3` — يستثني أول ثلاثة بالترتيب.\n' +
-            '`.سكيب فحص` — إعادة فحص القروب الحالي.\n' +
+            '`.سكيب فحص` — إعادة فحص الأعضاء.\n' +
             '`.سكيب قائمة` — المستثنون حالياً.\n' +
             '`.سكيب ازالة <رقم>` — إعادة عضو للحماية.\n' +
             '`.سكيب اضافة <رقم>` — استثناء مباشر برقم.\n' +
             '`.سكيب مسح` — حذف كل القائمة.',
         buttons: [
-            quickButton('عرض رابطي الأجهزة', '.سكيب'),
+            quickButton('فحص الطلبات', '.سكيب طلبات'),
+            quickButton('فحص الأعضاء', '.سكيب اعضاء'),
             quickButton('قائمة المستثنين', '.سكيب قائمة'),
         ],
-        fallbackHint: '`.سكيب` | `.سكيب 1 2 3` | `.سكيب قائمة` | `.سكيب ازالة <رقم>`',
+        fallbackHint: '`.سكيب` | `.سكيب طلبات` | `.سكيب اعضاء` | `.سكيب 1 2 3` | `.سكيب قائمة`',
         quoted: msg,
     });
 }

@@ -85,13 +85,15 @@ function message(text, { fromMe = false, jid = STRANGER, group = false, lidOnly 
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+const loaderNoise = (r) => Boolean(r.delete) || /▰|▱/.test(String(r.text || ''));
+
 async function run(sock, sent, msg) {
     // ضمان إضافي: التقييد مطفأ لحظة الإرسال (قد يعيده ملف اختبار آخر).
     protection.setCommandCooldown({ enabled: false });
     sent.length = 0;
     await engine.handleMessages(sock, { messages: [msg] });
     await sleep(350);
-    return sent.slice();
+    return sent.slice().filter((r) => !loaderNoise(r));
 }
 
 test.before(async () => {

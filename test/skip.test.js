@@ -163,7 +163,7 @@ test('«.سكيب» يعرض رابطي الأجهزة مرقّمين ثم «.س
     const msg = { key: { remoteJid: gid, fromMe: false }, message: { conversation: '.سكيب' } };
     const sender = { pn: '213550000777@s.whatsapp.net' };
 
-    await skipPlugin.execute({ sock, msg, args: [], sender });
+    await skipPlugin.execute({ sock, msg, args: ['اعضاء'], sender });
     const listed = sock.sends.at(-1)?.payload?.text || '';
     assert.match(listed, /رابطو الأجهزة\/البوتات \(1\)/);
     assert.match(listed, /1\./);
@@ -174,6 +174,6 @@ test('«.سكيب» يعرض رابطي الأجهزة مرقّمين ثم «.س
 
     // إعادة العرض لا تُظهر المستثنى.
     guard.clearDeviceCheckCache();
-    await skipPlugin.execute({ sock, msg, args: [], sender });
+    await skipPlugin.execute({ sock, msg, args: ['اعضاء'], sender });
     assert.match(sock.sends.at(-1)?.payload?.text || '', /نظيف|لا يوجد من ربط/);
 });

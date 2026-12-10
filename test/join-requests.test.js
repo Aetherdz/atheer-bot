@@ -24,6 +24,7 @@ const protBackup = fs.readFileSync(PROTECTION_PATH, 'utf8');
 const engine = await import('../accounts/atheer/engine/messages.js');
 const protection = await import('../accounts/atheer/core/protectionConfig.js');
 const joinGuard = await import('../accounts/atheer/plugins/shield/join-guard.js');
+const waCache = await import('../accounts/atheer/engine/waCache.js');
 
 const ADMIN = '213599999999@s.whatsapp.net';
 const GROUP_A = '120363400000000001@g.us';
@@ -119,12 +120,15 @@ function message(text, { fromMe = false, jid = ADMIN, group = false } = {}) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function run(sock, sent, msg, wait = 700) {
+const loaderNoise = (r) => Boolean(r.delete) || /▰|▱/.test(String(r.text || ''));
+
+async function run(sock, sent, msg, wait = 700, { raw = false } = {}) {
     protection.setCommandCooldown({ enabled: false });
     sent.length = 0;
     await engine.handleMessages(sock, { messages: [msg] });
     await sleep(wait);
-    return sent.slice();
+    const out = sent.slice();
+    return raw ? out : out.filter((r) => !loaderNoise(r));
 }
 
 function buttonsOf(reply) {
@@ -149,6 +153,7 @@ test.beforeEach(() => {
     protection.setCommandCooldown({ enabled: false, seconds: 0 });
     joinGuard.clearDeviceCheckCache();
     joinGuard.clearIdentityCache();
+    waCache.groupMetaStore.clear();
     // نُبقي الهدف محدداً بين الاختبارات؛ لذا نمسحه قبل كل حالة عبر .الهدف.
 });
 
@@ -380,4 +385,50 @@ test('كل التحكم من الخاص: .سكيب لا يرسل أي شيء إ�
     assert.ok(replies.length >= 1, 'يوجد رد في الخاص');
     assert.ok(replies.every((r) => r.jid === ADMIN), 'كل الردود في الخاص');
     assert.ok(!replies.some((r) => r.jid === GROUP_A), 'ولا رسالة واحدة في القروب');
+});
+
+test('.سكيب من الخاص يعرض كل قروبات البوت لا قروبات الإشراف فقط', async () => {
+    const { sock, sent } = makeHarness();
+
+    const replies = await run(sock, sent, message('.سكيب'), 800);
+    assert.equal(replies.length, 1);
+    const ids = allButtonIds(replies[0]).concat(buttonsOf(replies[0]).map((r) => r.id));
+    assert.ok(ids.includes(`.سكيب ${GROUP_A}`), 'قروب الإشراف');
+    assert.ok(ids.includes(`.سكيب ${GROUP_B}`), 'قروب آخر لا إشراف للمرسل فيه');
+});
+
+test('بعد اختيار القروب في .سكيب يظهر زرّا الطلبات والأعضاء', async () => {
+    const { sock, sent } = makeHarness();
+
+    const replies = await run(sock, sent, message(`.سكيب ${GROUP_A}`), 1800);
+    assert.equal(replies.length, 1);
+    assert.equal(replies[0].jid, ADMIN, 'البطاقة في الخاص');
+    const ids = allButtonIds(replies[0]);
+    assert.ok(ids.includes('.سكيب طلبات'), 'زر الطلبات');
+    assert.ok(ids.includes('.سكيب اعضاء'), 'زر الأعضاء');
+});
+
+test('.سكيب طلبات يفحص الطلبات ويذكر أصحابها في الخاص فقط', async () => {
+    const { sock, sent } = makeHarness();
+    await run(sock, sent, message(`.سكيب ${GROUP_A}`), 1800);
+
+    const replies = await run(sock, sent, message('.سكيب طلبات'), 3200);
+    assert.equal(replies.length, 1);
+    const card = replies[0];
+    assert.equal(card.jid, ADMIN, 'النتيجة في الخاص');
+    assert.ok(!replies.some((r) => r.jid === GROUP_A), 'لا شيء في القروب');
+    const text = String(card.text || '');
+    assert.match(text, /طلبات الانضمام \(4\)/);
+    assert.match(text, /@213111111111/, 'منشن صاحب الرابطين');
+    assert.ok(Array.isArray(card.mentions) && card.mentions.includes(REQ_DOUBLE), 'jid المنشن الحقيقي');
+});
+
+test('فحص .طلبات يعرض مؤشر تحميل ثم يزيله', async () => {
+    const { sock, sent } = makeHarness();
+
+    const raw = await run(sock, sent, message(`.طلبات ${GROUP_A}`), 1600, { raw: true });
+    assert.ok(raw.some((r) => /▰|▱/.test(String(r.text || ''))), 'رسالة تحميل أثناء الفحص');
+    assert.ok(raw.some((r) => r.delete), 'تُحذف رسالة التحميل بعد الفحص');
+    assert.ok(raw.some((r) => r.jid === ADMIN && String(r.text || '').includes('فحص الطلبات')), 'البطاقة النهائية');
+    assert.ok(!raw.some((r) => r.jid === GROUP_A), 'ولا رسالة إلى القروب');
 });

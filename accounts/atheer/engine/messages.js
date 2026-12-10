@@ -667,9 +667,9 @@ async function resolveGroupArg(sock, raw, { adminOnly = false, ids = [] } = {}) 
  * - الأوامر الأخرى: بطاقة أزرار كالسابق.
  */
 async function sendPrivateGroupPicker(sock, chatId, command, msg, prefix, sender = null, isOwner = false, { invalid = null } = {}) {
-  // .طلبات: كل قروبات البوت بلا شرط عضوية المرسل أو إشرافه فيها.
-  // .رابط/.سكيب: الأونر يرى كل القروبات، وغيره يرى قروبات إشرافه فقط.
-  const adminOnly = !isOwner && (command === "رابط" || command === "سكيب");
+  // .طلبات و.سكيب: كل قروبات البوت بلا شرط عضوية المرسل أو إشرافه فيها.
+  // .رابط: الأونر يرى كل القروبات، وغيره يرى قروبات إشرافه فقط.
+  const adminOnly = !isOwner && command === "رابط";
   const all = adminOnly
     ? await listAdminGroups(sock, callerIdentityIds(sender, msg, chatId))
     : await listParticipatingGroups(sock);
@@ -725,7 +725,7 @@ async function sendPrivateGroupPicker(sock, chatId, command, msg, prefix, sender
   const purpose = command === "رابط"
     ? "هذا الأمر يجلب رابط دعوة قروب واحد من قروباتك التي أنت مشرف فيها."
     : command === "سكيب"
-      ? "هذا الأمر يعرض رابطي الأجهزة في قروب واحد من قروباتك التي أنت مشرف فيها لتستثنيهم من الطرد."
+      ? "هذا الأمر يفحص الطلبات أو الأعضاء في أي قروب يدخله البوت، ثم تستثني الأرقام التي تختارها."
       : "هذا الأمر يفحص طلبات قروب واحد من قروباتك التي أنت مشرف فيها.";
   return sendInteractiveCard(sock, chatId, {
     title: adminOnly ? "اختر قروباً أنت مشرف فيه." : `تنفيذ .${command} في قروب.`,
@@ -983,8 +983,8 @@ ELITE  : ${eliteStatus}`;
     } else if (args.length && command !== "سكيب") {
       // اختيار القروب برقمه في القائمة أو باسمه (مثل: .طلبات 2 / .طلبات اسم القروب).
       // أمر سكيب يستثنى: أرقامه اختيار من قائمة رابطي الأجهزة لا رقم قروب.
-      // .طلبات يختار من كل قروبات البوت؛ .رابط/.سكيب يختار من قروبات الإشراف لغير الأونر.
-      const adminOnly = !isOwner && (command === "رابط" || command === "سكيب");
+      // .طلبات/.سكيب يختاران من كل قروبات البوت؛ .رابط يختار من قروبات الإشراف لغير الأونر.
+      const adminOnly = !isOwner && command === "رابط";
       const resolved = await resolveGroupArg(sock, args[0], {
         adminOnly,
         ids: callerIdentityIds(sender, msg, chatId),

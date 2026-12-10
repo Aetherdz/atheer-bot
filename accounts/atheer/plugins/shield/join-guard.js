@@ -92,20 +92,22 @@ export function clearIdentityCache() {
 }
 
 function extractParticipantInfo(entry) {
-    if (!entry) return { jid: '', pn: '', lid: '', pure: '' };
+    if (!entry) return { jid: '', pn: '', lid: '', pure: '', name: '' };
     if (typeof entry === 'string') {
         return {
             jid: entry,
             pn: entry.endsWith('@s.whatsapp.net') ? entry : '',
             lid: entry.endsWith('@lid') ? entry : '',
             pure: normalizePureId(entry),
+            name: '',
         };
     }
     const jid = entry.jid || entry.id || entry.participant || entry.phoneNumber || entry.phone_number || '';
     const pn = entry.phoneNumber || entry.phone_number || entry.participantPn || (String(jid).endsWith('@s.whatsapp.net') ? jid : '');
     const lid = entry.lid || entry.lidJid || entry.participantLid || (String(jid).endsWith('@lid') ? jid : '');
     const pure = normalizePureId(pn || jid);
-    return { jid: String(jid), pn: String(pn), lid: String(lid || ''), pure };
+    const name = String(entry.notify || entry.name || entry.pushName || '').trim();
+    return { jid: String(jid), pn: String(pn), lid: String(lid || ''), pure, name };
 }
 
 function inspectCandidate(candidates) {
@@ -307,7 +309,7 @@ async function joinRequestHandler(sock, event) {
                             `🛡️ *فحص الطلبات — رفض رابط جهاز/بوت*\n\n` +
                             `🏷️ القروب: ${groupName}\n` +
                             `👤 الرقم: ${mentionJid ? '@' + pure : pure}\n` +
-                            `💻 الأجهزة المرتبطة: ${devInfo.linkedDevices.join(', ')}\n` +
+                            `💻 الأجهزة المرتبطة: ${formatArabicDeviceCount(devInfo.linkedDevices.length)}\n` +
                             `🕒 الوقت: ${new Date().toLocaleString('ar-DZ', { hour12: false })}`,
                             mentionJid ? [mentionJid] : []
                         );
@@ -321,7 +323,7 @@ async function joinRequestHandler(sock, event) {
                         `⚠️ *طلب انضمام معلق (لديه جهاز مرتبط)*\n\n` +
                         `🏷️ القروب: ${groupName}\n` +
                         `👤 الرقم: ${mentionJid ? '@' + pure : pure}\n` +
-                        `💻 أجهزة مرتبطة: ${devInfo.linkedDevices.join(', ')}\n` +
+                        `💻 أجهزة مرتبطة: ${formatArabicDeviceCount(devInfo.linkedDevices.length)}\n` +
                         `📌 لم يتم قبوله تلقائياً، بانتظار قرار المشرفين.`,
                         mentionJid ? [mentionJid] : []
                     );
@@ -572,13 +574,13 @@ async function handleAllGroupRequests(sock, msg, chatId) {
 function mentionOf(info) {
     const pn = normalizePureId(info?.pn);
     if (/^\d{6,}$/.test(pn)) return { label: `@${pn}`, jid: `${pn}@s.whatsapp.net` };
-    if (info?.mentionJid) {
+    // لا نضع @ على معرّف lid لا يمكن منشنه فعلياً؛ نعرض الرقم نصاً بدلاً من منشن مكسور.
+    if (String(info?.mentionJid || '').endsWith('@s.whatsapp.net')) {
         const pure = normalizePureId(info.mentionJid);
         if (/^\d{6,}$/.test(pure)) return { label: `@${pure}`, jid: String(info.mentionJid) };
     }
-    const jidPure = normalizePureId(info?.jid);
-    if (/^\d{6,}$/.test(jidPure)) return { label: `@${jidPure}`, jid: String(info.jid) };
-    return { label: 'عضو', jid: null };
+    const fallback = String(info?.pure || normalizePureId(info?.jid) || '').trim();
+    return { label: fallback || 'عضو', jid: null };
 }
 
 /** يحلّ هوية كل طالب (lid → رقم) قبل الفحص حتى يُمنشن برقمه الحقيقي. */
@@ -652,18 +654,45 @@ async function classifyGroupRequests(sock, gid) {
     const buckets = { double: [], single: [], none: [], unverified: [], blocked: [] };
     for (const info of parsed) {
         const check = inspectCandidate([info.jid, info.pn]);
+        const dev = devMap.get(info.pure) || devMap.get(info.queryPure);
+        const count = linkedCountOf(dev);
+        info.count = count;
+        info.devices = Array.isArray(dev?.linkedDevices) ? dev.linkedDevices : [];
         if (check.blocked) {
             buckets.blocked.push({ ...info, reason: check.reason });
             continue;
         }
-        const dev = devMap.get(info.pure) || devMap.get(info.queryPure);
-        const count = linkedCountOf(dev);
         if (count === null) buckets.unverified.push(info);
         else if (count >= 2) buckets.double.push({ ...info, count, devices: dev.linkedDevices || [] });
         else if (count === 1) buckets.single.push({ ...info, count, devices: dev.linkedDevices || [] });
         else buckets.none.push(info);
     }
     return { parsed, buckets };
+}
+
+/**
+ * قائمة طلبات الانضمام للاستثناء عبر «.سكيب»: كل طلب مع عدد أجهزته المرتبطة.
+ * تُرجع الطلبات بترتيبها الأصلي، وتستبعد المستثنى مسبقاً.
+ */
+export async function scanRequestsForSkip(sock, gid) {
+    const { parsed } = await classifyGroupRequests(sock, gid);
+    let groupName = gid;
+    try {
+        const meta = await getCachedGroupMetadata(sock, gid);
+        if (meta?.subject) groupName = meta.subject;
+    } catch {}
+    const list = parsed
+        .filter((info) => !isSkippedMember(gid, [info.jid, info.pn, info.lid, info.mentionJid].filter(Boolean)))
+        .map((info) => ({
+            pure: info.pure,
+            jid: info.jid,
+            queryJid: info.pn || info.jid,
+            candidates: [...new Set([info.jid, info.pn, info.lid, info.mentionJid].filter(Boolean))],
+            name: String(info.name || '').trim(),
+            linkedDevices: Array.isArray(info.devices) ? info.devices : [],
+            count: Number.isFinite(info.count) ? info.count : null,
+        }));
+    return { groupName, list };
 }
 
 async function loadRequests(sock, msg, chatId) {
@@ -675,6 +704,14 @@ async function loadRequests(sock, msg, chatId) {
         }, { quoted: msg });
         return null;
     }
+}
+
+/** يُزيل رسالة التحميل بعد انتهاء الفحص، ويترك البطاقة النهائية وحدها. */
+async function dismissLoader(sock, chatId, loader) {
+    if (!loader?.key) return;
+    try {
+        await sock.sendMessage(chatId, { delete: loader.key });
+    } catch {}
 }
 
 function formatRequestBucket(title, list, withDevices, mentions) {
@@ -716,7 +753,12 @@ async function sendRequestsScanCard(sock, msg, chatId) {
         if (meta?.subject) groupName = meta.subject;
     } catch {}
 
+    const loader = await startAtheerLoader(
+        sock, chatId, 'فحص الطلبات.', 'جارٍ جلب الطلبات وفحص الأجهزة المرتبطة...',
+        sock.privateOrigin ? null : msg, 20
+    );
     const result = await loadRequests(sock, msg, chatId);
+    await dismissLoader(sock, chatId, loader);
     if (!result) return;
     const { parsed, buckets } = result;
     const guard = getJoinGuardForGroup(chatId);
