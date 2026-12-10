@@ -312,6 +312,82 @@ test('أربعة قروبات: جسر lid→رقم يوسّع هوية المر�
     }
 });
 
+test('جسر lid→رقم يجعل الأونر الممنوح معروفاً فيرى كل قروبات البوت', async () => {
+    const { sock, sent } = makeHarness();
+    const owners = await import('../accounts/atheer/core/owners.js');
+    const OWNER_PN = '213599999999@s.whatsapp.net';
+    const OWNER_LID = '99998888777766@lid';
+    const OWNERS_PATH = path.join(ROOT, 'accounts', 'atheer', 'core', 'data', 'owners.json');
+    const ownersExisted = fs.existsSync(OWNERS_PATH);
+    owners.addGrantedOwners([OWNER_PN]);
+    sock.groupFetchAllParticipating = async () => ({
+        [GROUP_A]: { id: GROUP_A, subject: 'قروب أ', participants: [{ id: '213577777777@s.whatsapp.net', admin: 'admin' }] },
+        [GROUP_B]: { id: GROUP_B, subject: 'قروب ب', participants: [{ id: '213588888888@s.whatsapp.net', admin: null }] },
+    });
+    sock.signalRepository = {
+        lidMapping: { getPNForLID: async (lid) => (lid === OWNER_LID ? OWNER_PN : null) },
+    };
+
+    try {
+        const replies = await run(sock, sent, message('.طلبات', { jid: OWNER_LID, lidOnly: true }));
+        const body = String(replies[0].text);
+        assert.ok(body.includes('قروب أ'), 'قروب الأونر');
+        assert.ok(body.includes('قروب ب'), 'الأونر يرى كل قروبات البوت بعد جسر الهوية');
+    } finally {
+        owners.removeGrantedOwners([OWNER_PN]);
+        if (!ownersExisted) fs.rmSync(OWNERS_PATH, { force: true });
+    }
+});
+
+test('قروب في كاش الميتاداتا لا يُرجعه استعلام المشاركة يظهر في .طلبات', async () => {
+    const { sock, sent } = makeHarness();
+    const waCache = await import('../accounts/atheer/engine/waCache.js');
+    const GROUP_C = '120363400000000019@g.us';
+    sock.groupFetchAllParticipating = async () => ({
+        [GROUP_A]: { id: GROUP_A, subject: 'قروب أ', participants: [{ id: STRANGER, admin: 'admin' }] },
+    });
+    sock.groupMetadata = async (jid) => (jid === GROUP_C
+        ? { id: GROUP_C, subject: 'قروب من الكاش', participants: [{ id: STRANGER, admin: 'admin' }] }
+        : { id: jid, subject: 'قروب', participants: [] });
+    waCache.groupMetaStore.set(GROUP_C, {
+        value: { id: GROUP_C },
+        storedAt: Date.now(),
+        expiresAt: Date.now() + 60_000,
+        adminSet: new Set(),
+    });
+
+    try {
+        const replies = await run(sock, sent, message('.طلبات'));
+        assert.ok(String(replies[0].text).includes('قروب من الكاش'));
+    } finally {
+        waCache.groupMetaStore.delete(GROUP_C);
+    }
+});
+
+test('قائمة .طلبات تكشف فجوة العدد عندما يُستبعد قروب لست مشرفاً فيه', async () => {
+    const { sock, sent } = makeHarness();
+    sock.groupFetchAllParticipating = async () => ({
+        [GROUP_A]: {
+            id: GROUP_A,
+            subject: 'قروب إشرافي',
+            participants: [{ id: STRANGER, admin: 'admin' }],
+        },
+        [GROUP_B]: {
+            id: GROUP_B,
+            subject: 'قروب عضو عادي',
+            participants: [{ id: STRANGER, admin: null }, { id: '213577777777@s.whatsapp.net', admin: 'admin' }],
+        },
+    });
+
+    const replies = await run(sock, sent, message('.طلبات'));
+    const body = String(replies[0].text);
+    assert.ok(body.includes('قروب إشرافي'));
+    assert.ok(!body.includes('قروب عضو عادي'));
+    assert.ok(body.includes('ملاحظة'), 'تظهر ملاحظة الفجوة');
+    assert.match(body, /مشارك في 2/);
+    assert.match(body, /تظهر لك 1/);
+});
+
 test('بيانات قروب ناقصة بلا علامة إشراف: يظهر بدل إسقاطه', async () => {
     const { sock, sent } = makeHarness();
     sock.groupFetchAllParticipating = async () => ({

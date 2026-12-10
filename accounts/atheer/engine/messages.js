@@ -7,7 +7,7 @@ import path from "path";
 import chalk from "chalk";
 import { DisconnectReason } from "@whiskeysockets/baileys";
 import { fileURLToPath } from "url";
-import { isRateLimitError } from "./waCache.js";
+import { isRateLimitError, groupMetaStore } from "./waCache.js";
 import { extractMessageInput, sendInteractiveCard, selectMenuButton, quickButton, atheerCard } from "../core/ui.js";
 import { isEliteModeOn, isBotEnabled } from "../core/modeState.js";
 import { rawLog, isCommandLogsEnabled } from "../core/logControl.js";
@@ -357,12 +357,8 @@ const foldGroupName = (value) => String(value || '')
 
 /** قائمة قروبات البوت مرتبة بالاسم — نفس الترتيب في العرض والاختيار بالرقم. */
 async function listParticipatingGroups(sock) {
-  let groups = {};
-  try {
-    groups = await sock.groupFetchAllParticipating();
-  } catch {}
-  return Object.entries(groups || {})
-    .filter(([id]) => String(id).endsWith("@g.us"))
+  const entries = await fetchGroupEntries(sock);
+  return entries
     .map(([jid, meta]) => ({ jid, name: String(meta?.subject || jid) }))
     .sort((a, b) => a.name.localeCompare(b.name, "ar"));
 }
@@ -438,6 +434,33 @@ async function freshGroupMeta(sock, jid) {
   return meta;
 }
 
+/**
+ * كل قروبات البوت من واتساب، مدموجة مع أي قروب معروف في كاش الميتاداتا.
+ * بعض حسابات واتساب لا تُرجع كل القروبات في استعلام participating دفعة واحدة،
+ * أو تكون القائمة مخزّنة مؤقتاً؛ الدمج يمنع سقوط قروب حقيقي من القوائم.
+ * القروبات المعروفة فقط تُجلب لها البيانات عند الحاجة وبحد أقصى، والباقي يُتجاهل.
+ */
+async function fetchGroupEntries(sock) {
+  let groups = {};
+  try {
+    groups = await sock.groupFetchAllParticipating();
+  } catch {}
+  const map = new Map(
+    Object.entries(groups || {}).filter(([id]) => String(id).endsWith("@g.us"))
+  );
+  let extras = 0;
+  for (const jid of groupMetaStore.keys()) {
+    if (extras >= 50) break;
+    if (!String(jid).endsWith("@g.us") || map.has(jid)) continue;
+    extras += 1;
+    const fresh = await freshGroupMeta(sock, jid);
+    if (fresh && Array.isArray(fresh.participants) && fresh.participants.length) {
+      map.set(jid, fresh.id ? fresh : { ...fresh, id: jid });
+    }
+  }
+  return [...map.entries()];
+}
+
 /** تحويل lid إلى رقم هاتف من مخزن واتساب المحلي (بلا أي طلب شبكة). */
 async function resolveLidToPn(sock, lidJid) {
   const lid = String(lidJid || "");
@@ -478,22 +501,35 @@ async function resolvePnToLid(sock, pnJid) {
 }
 
 /**
+ * جسر هوية المرسل في كلا الاتجاهين بلا لمس معرّفات القروبات:
+ * يُستخدم قبل فحص الأونر حتى يُطابق الرقم المخزَّن ولو وصل بـ lid فقط.
+ */
+async function bridgeSenderIds(sock, ids) {
+  const out = [];
+  for (const raw of ids || []) {
+    const value = String(raw || "");
+    if (!value || value.endsWith("@g.us")) continue;
+    if (value.endsWith("@lid")) {
+      const pn = await resolveLidToPn(sock, value);
+      if (pn) out.push(pn);
+    } else {
+      const lid = await resolvePnToLid(sock, value);
+      if (lid) out.push(lid);
+    }
+  }
+  return out;
+}
+
+/**
  * توسيع معرّفات هوية المرسل في كلا الاتجاهين (رقم ↔ lid) من مخزن واتساب المحلي.
  * الخاص غالباً يصل بـ lid فقط، بينما بيانات القروب قد تخزّن المشرف برقمه؛
  * التوسيع يقلّل الاعتماد على اتجاه جسر واحد قد يكون ناقصاً في الجهاز.
  */
 async function expandIdentityTargets(sock, ids) {
   const out = new Set((ids || []).map(pureIdOf).filter(Boolean));
-  for (const raw of ids || []) {
-    const value = String(raw || "");
-    if (!value) continue;
-    if (value.endsWith("@lid")) {
-      const pn = await resolveLidToPn(sock, value);
-      if (pn) out.add(pn);
-    } else {
-      const lid = await resolvePnToLid(sock, value);
-      if (lid) out.add(lid);
-    }
+  for (const bridged of await bridgeSenderIds(sock, ids)) {
+    const pure = pureIdOf(bridged);
+    if (pure) out.add(pure);
   }
   return [...out];
 }
@@ -542,14 +578,14 @@ async function metaHasAdminDeep(sock, meta, ids) {
  *   الإشراف من بيانات واتساب (بيانات مبتورة/قديمة). يُستخدم لأمر .طلبات حتى
  *   لا يسقط قروب صحيح من القائمة.
  */
-async function listAdminGroups(sock, ids, { includeParticipant = false } = {}) {
+async function listAdminGroups(sock, ids, { includeParticipant = false, stats = null } = {}) {
   const targets = new Set(await expandIdentityTargets(sock, ids));
   if (!targets.size) return [];
-  let groups = {};
-  try {
-    groups = await sock.groupFetchAllParticipating();
-  } catch {}
-  const entries = Object.entries(groups || {}).filter(([id]) => String(id).endsWith("@g.us"));
+  const entries = await fetchGroupEntries(sock);
+  if (stats) {
+    stats.totalParticipating = entries.length;
+    stats.matched = 0;
+  }
   const found = new Map();
   // حد أقصى لجلب البيانات الطازجة في الطلب الواحد حتى لا نُثقل واتساب.
   let freshTries = 0;
@@ -619,6 +655,7 @@ async function listAdminGroups(sock, ids, { includeParticipant = false } = {}) {
       }
     }
   }
+  if (stats) stats.matched = found.size;
   return [...found.entries()]
     .map(([jid, name]) => ({ jid, name }))
     .sort((a, b) => a.name.localeCompare(b.name, "ar"));
@@ -672,9 +709,11 @@ async function resolveGroupArg(sock, raw, { adminOnly = false, ids = [], include
 async function sendPrivateGroupPicker(sock, chatId, command, msg, prefix, sender = null, isOwner = false, { invalid = null } = {}) {
   // أمر الطلبات وسكيب: الأونر يرى كل قروبات البوت، وغيره يرى قروبات إشرافه فقط.
   const adminOnly = !isOwner && (command === "طلبات" || command === "رابط" || command === "سكيب");
+  const stats = {};
   const all = adminOnly
     ? await listAdminGroups(sock, callerIdentityIds(sender, msg, chatId), {
       includeParticipant: command === "طلبات",
+      stats,
     })
     : await listParticipatingGroups(sock);
   // واتساب يحدّ قوائم الاختيار: نعرض 30 قروباً كحد أقصى، والبقية عبر `.الأمر <jid>`.
@@ -698,11 +737,18 @@ async function sendPrivateGroupPicker(sock, chatId, command, msg, prefix, sender
       ? `الرقم «${toWesternDigits(String(invalid))}» غير موجود في القائمة.\n\n`
       : "";
     const lines = entries.map((entry, index) => `${index + 1}. ${nameOf(entry)}`);
+    const totalParticipating = adminOnly
+      ? (Number.isFinite(stats.totalParticipating) ? stats.totalParticipating : all.length)
+      : all.length;
+    const gapNote = all.length < totalParticipating
+      ? `\n\nملاحظة: البوت مشارك في ${totalParticipating} قروباً، وتظهر لك ${all.length} منها فقط (الباقي لست عضواً/مشرفاً فيها أو بياناتها غير متاحة).`
+      : "";
     const body = `${invalidText}قروبات البوت التي يمكنك فحص طلباتها:\n\n${lines.join("\n")}\n\n`
       + `أرسل رقم القروب ليُفحص ويتأكد:\n${prefix}طلبات <الرقم>\n`
       + `مثال: ${prefix}طلبات 1`
       + (currentTarget ? `\n\nالمحدد حالياً: \`${currentTarget}\`` : "")
-      + (all.length > entries.length ? `\n\nلديك ${all.length} قروباً؛ تُعرض أول ${entries.length}. استخدم \`${prefix}طلبات <jid>\` للباقي.` : "");
+      + (all.length > entries.length ? `\n\nلديك ${all.length} قروباً؛ تُعرض أول ${entries.length}. استخدم \`${prefix}طلبات <jid>\` للباقي.` : "")
+      + gapNote;
     return safeSendMessage(sock, chatId, {
       text: atheerCard("اختيار قروب.", body),
     }, { quoted: msg });
@@ -831,9 +877,13 @@ async function processSingleMessage(sock, msg) {
     msg.key?.remoteJidPn,
     msg.key?.remoteJid,
   ].filter(Boolean);
-  const isGranted = isGrantedOwner(senderIds);
+  // جسر هوية المرسل (lid ↔ رقم) قبل فحص الأونر: الأونر قد يُخزَّن برقمه
+  // بينما الخاص يصل بـ lid فقط، فلا يُعرف أونراً ويسقط في مسار الإشراف.
+  const bridgedSenderIds = await bridgeSenderIds(sock, senderIds);
+  const identityIds = [...new Set([...senderIds, ...bridgedSenderIds])];
+  const isGranted = isGrantedOwner(identityIds);
   // مطابقة الأونر بالرقم الصرف عبر كل صيغ المعرّف (pn/lid/device) لا بصيغة واحدة فقط.
-  const isOwner = isGranted || Boolean(ownerNumber && senderIds.some((id) => normalizeJid(id) === ownerNumber));
+  const isOwner = isGranted || Boolean(ownerNumber && identityIds.some((id) => normalizeJid(id) === ownerNumber));
 
   // ── تقييد ردود البوت (Cooldown) لمنع سبام الأوامر و 429 (يستثني الأونر والبوت) ──
   if (!msg.key.fromMe && !isOwner) {
