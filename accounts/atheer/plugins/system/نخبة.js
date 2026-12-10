@@ -20,6 +20,7 @@ import {
     noteBlock,
 } from '../../core/ui.js';
 import { addElite, rmElite, getEliteList, linkEliteAlias, eliteReset } from '../../engine/elite-pro.js';
+import { formatMention } from '../../core/mentions.js';
 
 const Atheer = {
     command: ['نخبة', 'النخبة', 'نخبه', 'elite'],
@@ -101,9 +102,14 @@ async function resolveDisplayList(sock, chatId, entries) {
 async function showPanel(sock, chatId, msg) {
     const p = config.prefix || '.';
     const list = getEliteList();
+    const metadata = chatId.endsWith('@g.us')
+        ? await getCachedGroupMetadata(sock, chatId).catch(() => null)
+        : null;
+    const addressingMode = String(metadata?.addressingMode || '').toLowerCase();
     const resolved = await resolveDisplayList(sock, chatId, list.entries.slice(0, 5));
-    const sample = resolved.map((info) => `◈ ${info.label}`).join('\n');
-    const mentions = [...new Set(resolved.map((i) => i.mentionJid).filter(Boolean))];
+    const shown = resolved.map((info) => formatMention(info, { chatId, addressingMode }));
+    const sample = shown.map((m) => `◈ ${m.label}`).join('\n');
+    const mentions = [...new Set(shown.flatMap((m) => m.mentions))];
 
     return sendInteractiveCard(sock, chatId, {
         title: 'النخبة.',
@@ -132,6 +138,7 @@ async function applyEliteChange(sock, chatId, replyMsg, isAdd, rawTargets) {
     const resolvedTargets = await Promise.all(
         rawTargets.map((t) => resolveIdentityAsync(sock, chatId, t, metadata))
     );
+    const addressingMode = String(metadata?.addressingMode || '').toLowerCase();
 
     const okLines = [];
     const failLines = [];
@@ -156,14 +163,18 @@ async function applyEliteChange(sock, chatId, replyMsg, isAdd, rawTargets) {
 
         if (info.mentionJid) mentions.push(info.mentionJid);
 
+        // الاسم/المنشن حسب وجهة الإرسال: قروب = @معرّف بصيغته، خاص = اسم بلا @.
+        const who = formatMention(info, { chatId, addressingMode });
+        if (who.jid) mentions.push(...who.mentions);
+
         if ((res.success || []).length > 0) {
-            okLines.push(`✓ ${info.label}`);
+            okLines.push(`✓ ${who.label}`);
         } else {
             const firstErr = res.fail?.[0]?.error;
             const reason = firstErr === 'exist_already' ? 'موجود مسبقاً'
                 : firstErr === 'not_exist' ? 'غير موجود'
                 : (firstErr || 'فشل');
-            failLines.push(`✕ ${info.label} ⪼〔${reason}〕`);
+            failLines.push(`✕ ${who.label} ⪼〔${reason}〕`);
         }
     }
 
@@ -210,9 +221,14 @@ async function execute({ sock, msg, args }) {
             });
         }
         const resolved = await resolveDisplayList(sock, chatId, list.entries.slice(0, 30));
-        const lines = resolved.map((info, i) => `${i + 1}. ${info.label}`).join('\n');
+        const metadata = chatId.endsWith('@g.us')
+            ? await getCachedGroupMetadata(sock, chatId).catch(() => null)
+            : null;
+        const addressingMode = String(metadata?.addressingMode || '').toLowerCase();
+        const shown = resolved.map((info) => formatMention(info, { chatId, addressingMode }));
+        const lines = shown.map((m, i) => `${i + 1}. ${m.label}`).join('\n');
         const extra = list.count > resolved.length ? `\n◈ +${list.count - resolved.length} آخرين` : '';
-        const mentions = [...new Set(resolved.map((i) => i.mentionJid).filter(Boolean))];
+        const mentions = [...new Set(shown.flatMap((m) => m.mentions))];
 
         // إرسال القائمة كـ extendedTextMessage لتفعيل المنشن الحي لكل عضو (رقم أو يوزر)
         return sock.sendMessage(chatId, {

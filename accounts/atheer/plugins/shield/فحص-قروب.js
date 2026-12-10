@@ -7,6 +7,7 @@
 
 import { getCachedGroupMetadata } from '../../engine/waCache.js';
 import { resolveIdentityAsync, getLinkedDevicesBatch, pureId } from '../../core/identity.js';
+import { formatMention } from '../../core/mentions.js';
 import {
     atheerCard,
     startAtheerLoader,
@@ -88,12 +89,20 @@ async function scan(sock, chat, group, msg) {
             return loader.finish('نتيجة الكشف.', `${header}\n\n✓ القروب نظيف — لا توجد أجهزة مرتبطة.`);
         }
 
+        // المنشن حسب وجهة الإرسال: داخل القروب @معرّف حقيقي بصيغة القروب،
+        // ومن الخاص لا منشن أصلاً فنعرض اسماً أو رقماً بدل @رقم خام.
+        const destChat = sock.privateOrigin ? '' : chat;
+        const mode = meta?.addressingMode || '';
+        const rowFor = (identity, devices, index) => {
+            const m = formatMention(identity, { chatId: destChat, addressingMode: mode });
+            return { line: `${index}. ${m.label} ⪼〔${devices.size} جهاز〕`, mentions: m.mentions };
+        };
+
         // كل من ربط جهازاً يُعرض باسمه: لا سقف يخفي أحداً.
-        const rows = found.map(({ identity, devices }, i) => `${i + 1}. ${identity.label} ⪼〔${devices.size} جهاز〕`);
-        const mentions = found.map(({ identity }) => identity.mentionJid).filter(Boolean);
+        const rows = found.map(({ identity, devices }, i) => rowFor(identity, devices, i + 1));
         const INLINE_MAX = 40;
         const inlineCount = found.length <= INLINE_MAX ? found.length : 10;
-        const inlineRows = rows.slice(0, inlineCount).join('\n');
+        const inlineRows = rows.slice(0, inlineCount).map((r) => r.line).join('\n');
         const restCount = found.length - inlineCount;
 
         // رسالة نهائية واحدة: نحذف رسالة التحميل ونرسل البطاقة بالمنشن، أو نعدّلها
@@ -101,17 +110,16 @@ async function scan(sock, chat, group, msg) {
         await loader.finish(
             'أصحاب الأجهزة المرتبطة.',
             `${header}\n\n${inlineRows}${restCount > 0 ? `\n\n+${restCount} في الرسائل التالية` : ''}`,
-            { mentions: found.slice(0, inlineCount).map(({ identity }) => identity.mentionJid).filter(Boolean) }
+            { mentions: [...new Set(rows.slice(0, inlineCount).flatMap((r) => r.mentions))] }
         );
 
         if (restCount > 0) {
             const chatId = msg?.key?.remoteJid;
             for (let i = inlineCount; i < found.length; i += 35) {
-                const slice = found.slice(i, i + 35);
-                const chunkRows = slice.map(({ identity, devices }, k) => `${i + k + 1}. ${identity.label} ⪼〔${devices.size} جهاز〕`);
+                const slice = rows.slice(i, i + 35);
                 await sock.sendMessage(chatId, {
-                    text: atheerCard('أصحاب الأجهزة — تكملة', chunkRows.join('\n')),
-                    mentions: slice.map(({ identity }) => identity.mentionJid).filter(Boolean),
+                    text: atheerCard('أصحاب الأجهزة — تكملة', slice.map((r) => r.line).join('\n')),
+                    mentions: [...new Set(slice.flatMap((r) => r.mentions))],
                 });
             }
         }

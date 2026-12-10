@@ -1,0 +1,98 @@
+// ══════════════════════════════════════════════════════════════════════════════
+//  mentions.test.js — قواعد المنشن الصحيح لكل سياق (v2.4.34)
+//  • قروب يوزرات (addressingMode = lid): النص @lid + [pn, lid] في mentions.
+//  • قروب مرقّم (addressingMode = pn): النص @pn + [pn, lid].
+//  • الخاص: لا منشن ثالث؛ يُعرض اسم مقروء أو رقم بلا @.
+//  • هوية بلا معرّف صالح: اسم بديل بلا منشن مكسور.
+// ══════════════════════════════════════════════════════════════════════════════
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+const {
+    formatMention,
+    preferredJid,
+    identityJids,
+    displayName,
+    isPnJid,
+    isLidJid,
+    isGroupChat,
+    pushMentions,
+} = await import('../accounts/atheer/core/mentions.js');
+
+const PN = '213555000111@s.whatsapp.net';
+const LID = '99887766554433@lid';
+const GROUP = '120363000000000001@g.us';
+const WHO = { pn: PN, lid: LID, name: 'أحمد' };
+
+test('قروب يوزرات: النص بالـ lid والمنشن يحمل الصيغتين', () => {
+    const m = formatMention(WHO, { chatId: GROUP, addressingMode: 'lid' });
+    assert.equal(m.label, '@99887766554433');
+    assert.equal(m.jid, LID);
+    assert.deepEqual(m.mentions.sort(), [PN, LID].sort());
+});
+
+test('قروب مرقّم: النص بالرقم والمنشن يحمل الصيغتين', () => {
+    const m = formatMention(WHO, { chatId: GROUP, addressingMode: 'pn' });
+    assert.equal(m.label, `@${PN.split('@')[0]}`);
+    assert.equal(m.jid, PN);
+    assert.ok(m.mentions.includes(PN));
+    assert.ok(m.mentions.includes(LID));
+});
+
+test('قروب يوزرات بلا رقم معروف: منشن lid يعمل بدل السقوط لاسم', () => {
+    const m = formatMention({ lid: LID, name: 'أحمد' }, { chatId: GROUP, addressingMode: 'lid' });
+    assert.equal(m.label, '@99887766554433');
+    assert.deepEqual(m.mentions, [LID]);
+});
+
+test('الخاص: اسم مقروء بلا @ ولا منشنات', () => {
+    const m = formatMention(WHO, { chatId: '213555000111@s.whatsapp.net' });
+    assert.equal(m.label, 'أحمد');
+    assert.equal(m.jid, null);
+    assert.deepEqual(m.mentions, []);
+});
+
+test('الخاص بلا اسم: رقم مقروء بدل @ خام', () => {
+    const m = formatMention({ pn: PN }, { chatId: '213555000111@s.whatsapp.net' });
+    assert.equal(m.label, '+213555000111');
+    assert.deepEqual(m.mentions, []);
+});
+
+test('الهوية بلا اسم ولا رقم: اسم بديل «عضو» بلا @', () => {
+    const m = formatMention({}, { chatId: '213555000111@s.whatsapp.net' });
+    assert.equal(m.label, 'عضو');
+    assert.deepEqual(m.mentions, []);
+});
+
+test('inGroup يغني عن معرّف القروب عند بناء إشعار لقروب آخر', () => {
+    const m = formatMention(WHO, { inGroup: true, addressingMode: 'pn' });
+    assert.equal(m.jid, PN);
+    assert.ok(m.mentions.length >= 1);
+});
+
+test('هوية بلا معرّف داخل قروب: اسم فقط بلا منشن مكسور', () => {
+    const m = formatMention({ name: 'زائر' }, { chatId: GROUP, addressingMode: 'lid' });
+    assert.equal(m.label, 'زائر');
+    assert.equal(m.jid, null);
+    assert.deepEqual(m.mentions, []);
+});
+
+test('أدوات مساعدة: تمييز الصيغ والأرقام والدمج بلا تكرار', () => {
+    assert.equal(isPnJid(PN), true);
+    assert.equal(isLidJid(LID), true);
+    assert.equal(isGroupChat(GROUP), true);
+    assert.equal(isGroupChat('213555000111@s.whatsapp.net'), false);
+
+    const ids = identityJids({ jid: LID, phoneNumber: '213555000111', id: '213555000111:3@lid' });
+    assert.deepEqual(ids.pn, [PN]);
+    assert.deepEqual(ids.lid.sort(), ['213555000111@lid', LID].sort());
+
+    const list = [];
+    pushMentions(list, [PN, LID, PN]);
+    assert.deepEqual(list.sort(), [PN, LID].sort());
+
+    assert.equal(preferredJid(WHO, 'lid'), LID);
+    assert.equal(preferredJid(WHO, 'pn'), PN);
+    assert.equal(displayName({ lid: LID }), `عضو ${LID.split('@')[0].slice(-4)}`);
+});

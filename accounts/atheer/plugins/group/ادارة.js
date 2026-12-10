@@ -8,6 +8,7 @@ import config from '../../core/config.js';
 import { getCachedGroupMetadata, pacedCall, normalizePureId } from '../../engine/waCache.js';
 import { resolveIdentityAsync, isBotIdentity, cleanDigits } from '../../core/identity.js';
 import { sendInteractiveCard, quickButton, extractMessageInput } from '../../core/ui.js';
+import { formatMention } from '../../core/mentions.js';
 
 const Atheer = {
     command: ['طرد', 'ترقية', 'ترقيه', 'تنزيل', 'قروبات', 'القروبات'],
@@ -118,10 +119,14 @@ async function execute({ sock, msg, args }) {
     try {
         await pacedCall('groupMemberAction', () => sock.groupParticipantsUpdate(chatId, [actionJid], action), { minGapMs: 250 });
         const verb = action === 'remove' ? 'تم طرد' : (action === 'promote' ? 'تمت ترقية' : 'تم تنزيل');
-        const mentions = info.mentionJid ? [info.mentionJid] : [];
+        // المنشن بصيغة القروب نفسها (رقم أو lid)؛ في الخاص يظهر الاسم بدل @ خام.
+        const who = formatMention(info, {
+            chatId,
+            addressingMode: metadata?.addressingMode || info.addressingMode || '',
+        });
         return sock.sendMessage(chatId, {
-            text: `${verb} ${info.label}.`,
-            ...(mentions.length ? { mentions } : {}),
+            text: `${verb} ${who.label}.`,
+            ...(who.mentions.length ? { mentions: who.mentions } : {}),
         }, { quoted: msg });
     } catch (err) {
         return sock.sendMessage(chatId, { text: `تعذر التنفيذ (تأكد أن البوت مشرف): ${err?.message || err}` }, { quoted: msg });

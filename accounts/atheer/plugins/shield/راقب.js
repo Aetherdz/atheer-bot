@@ -102,9 +102,10 @@ async function scanGroup(sock, groupId, joined = []) {
                         if (code) inviteLine = kvRow('الـرابـط', `https://chat.whatsapp.com/${code}`);
                     } catch {}
                 }
+                const who = formatMention(info, { inGroup: true, addressingMode: 'pn' });
                 const body = [
                     kvRow('الـقـروب', meta?.subject || groupId),
-                    kvRow('الـعـضـو', info.label),
+                    kvRow('الـعـضـو', who.label),
                     kvRow('الأجـهـزة', formatDeviceCount(devices.length)),
                     kvRow('الـحـالـة', 'انضم ومعه جهاز مرتبط'),
                     inviteLine,
@@ -112,7 +113,7 @@ async function scanGroup(sock, groupId, joined = []) {
                 ].filter(Boolean).join('\n');
                 await sendRoutedAlert(sock, groupId, {
                     text: atheerCard('رقيب الأجهزة.', body),
-                    mentions: [info.mentionJid].filter(Boolean),
+                    mentions: who.mentions,
                 });
                 alertsSent++;
             }
@@ -127,9 +128,10 @@ async function scanGroup(sock, groupId, joined = []) {
                         if (code) inviteLine = kvRow('الـرابـط', `https://chat.whatsapp.com/${code}`);
                     } catch {}
                 }
+                const who = formatMention(info, { inGroup: true, addressingMode: 'pn' });
                 const body = [
                     kvRow('الـقـروب', meta?.subject || groupId),
-                    kvRow('الـعـضـو', info.label),
+                    kvRow('الـعـضـو', who.label),
                     kvRow('الأجـهـزة', isJoin ? formatDeviceCount(devices.length) : formatDeviceCount(devices.length, oldDevices.length)),
                     kvRow('الـحـالـة', isJoin ? 'انضم ومعه جهاز مرتبط' : 'ربط جهازاً جديداً بعد الدخول'),
                     inviteLine,
@@ -137,7 +139,7 @@ async function scanGroup(sock, groupId, joined = []) {
                 ].filter(Boolean).join('\n');
                 await sendRoutedAlert(sock, groupId, {
                     text: atheerCard('رقيب الأجهزة.', body),
-                    mentions: [info.mentionJid].filter(Boolean),
+                    mentions: who.mentions,
                 });
                 alertsSent++;
             }

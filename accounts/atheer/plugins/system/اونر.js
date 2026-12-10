@@ -17,6 +17,8 @@ import {
     normalizeOwnerId,
 } from '../../core/owners.js';
 import { rememberLidPn, resolvePnJidForLid, isLidId } from '../../core/lid-map.js';
+import { getCachedGroupMetadata } from '../../engine/waCache.js';
+import { formatMention, isPnJid, isLidJid } from '../../core/mentions.js';
 
 const OWNER_NUMBER = config?.owner ? String(config.owner).replace(/\D/g, '') : '';
 
@@ -69,11 +71,6 @@ async function expandTargets(sock, target) {
     return { ids: [...set], lid, pn };
 }
 
-function mentionText(jid) {
-    const pure = normalizeOwnerId(jid);
-    return pure ? `@${pure}` : '';
-}
-
 const Atheer = {
     command: ['اونر', 'owner'],
     description: 'يمنح صلاحية الأونر الكاملة بالردّ على شخص أو بمنشنه (وبدون باسورد)',
@@ -85,6 +82,16 @@ const Atheer = {
 
 async function execute({ sock, msg, args = [], sender }) {
     const chat = msg.key.remoteJid;
+    const meta = String(chat).endsWith('@g.us')
+        ? await getCachedGroupMetadata(sock, chat).catch(() => null)
+        : null;
+    const addressingMode = String(meta?.addressingMode || '').toLowerCase();
+    /** منشن صحيح لوجهة الإرسال: قروب = @معرّف، خاص = اسم/رقم بلا @. */
+    const whoOf = (ids = []) => formatMention({
+        jid: ids.find((v) => v) || '',
+        pn: ids.find((v) => isPnJid(v)) || '',
+        lid: ids.find((v) => isLidJid(v)) || '',
+    }, { chatId: chat, addressingMode });
     const actorIds = [
         msg.key?.participantAlt,
         msg.key?.participant,
@@ -151,19 +158,20 @@ async function execute({ sock, msg, args = [], sender }) {
 
     if (removeMode) {
         const expansion = await expandAll();
+        const who = whoOf(expansion.ids.length ? expansion.ids : targetIds);
         const res = removeGrantedOwners(expansion.ids);
         if (!res.removed.length) {
             return sock.sendMessage(chat, {
                 text: atheerCard('سحب الأونر.', `${kvRow('الـحـالـة', 'هذا الشخص ليس أونراً ممنوحاً')}`),
-                mentions: targetPure ? [target] : [],
+                mentions: who.mentions,
             }, { quoted: msg });
         }
         return sock.sendMessage(chat, {
             text: atheerCard(
                 'تم سحب الأونر.',
-                `${kvRow('الـعـضـو', mentionText(targetPure))}\n${kvRow('الـحـالـة', 'أُزيلت صلاحية الأونر')}`
+                `${kvRow('الـعـضـو', who.label)}\n${kvRow('الـحـالـة', 'أُزيلت صلاحية الأونر')}`
             ),
-            mentions: targetPure ? [target] : [],
+            mentions: who.mentions,
         }, { quoted: msg });
     }
 
@@ -177,27 +185,28 @@ async function execute({ sock, msg, args = [], sender }) {
 
     const expansion = await expandAll();
     for (const [lid, pn] of expansion.pairs) rememberLidPn(lid, pn);
-    // صاحب اليوزر (@lid) لا يُمنشن؛ نحل رقمه من السجل ليظهر منشناً أخضر حقيقياً.
+    // صاحب اليوزر (@lid) لا يُمنشن بالرقم وحده: نبني المنشن من كل الصيغ المتاحة.
     let mentionJid = target;
     if (isLidId(target)) {
         mentionJid = (await resolvePnJidForLid(sock, target)) || '';
     }
+    const who = whoOf([...expansion.ids, mentionJid, target].filter(Boolean));
     const res = addGrantedOwners(expansion.ids, expansion.pairs);
     if (res.existing.length && !res.added.length) {
         return sock.sendMessage(chat, {
-            text: atheerCard('صلاحية الأونر.', `${kvRow('الـعـضـو', mentionText(mentionJid || targetPure))}\n${kvRow('الـحـالـة', 'أونر ممنوح بالفعل')}`),
-            mentions: mentionJid ? [mentionJid] : [],
+            text: atheerCard('صلاحية الأونر.', `${kvRow('الـعـضـو', who.label)}\n${kvRow('الـحـالـة', 'أونر ممنوح بالفعل')}`),
+            mentions: who.mentions,
         }, { quoted: msg });
     }
 
     return sock.sendMessage(chat, {
         text: atheerCard(
             'تم منح الأونر.',
-            `${kvRow('الـعـضـو', mentionText(mentionJid || targetPure))}\n` +
+            `${kvRow('الـعـضـو', who.label)}\n` +
             `${kvRow('الـصـلاحـيـات', 'كامل الإعدادات بدون باسورد + النخبة')}\n` +
             `${kvRow('يـسـتـطـيـع', 'منح غيره عبر .اونر')}`
         ),
-        mentions: mentionJid ? [mentionJid] : [],
+        mentions: who.mentions,
     }, { quoted: msg });
 }
 
@@ -209,13 +218,23 @@ async function sendList(sock, chat, msg) {
         }, { quoted: msg });
     }
 
-    const lines = owners.map((jid, i) => `${i + 1}. ${mentionText(jid)}`).join('\n');
+    const meta = String(chat).endsWith('@g.us')
+        ? await getCachedGroupMetadata(sock, chat).catch(() => null)
+        : null;
+    const addressingMode = String(meta?.addressingMode || '').toLowerCase();
+    const shown = owners.map((jid) => formatMention({
+        jid,
+        pn: isPnJid(jid) ? jid : '',
+        lid: isLidJid(jid) ? jid : '',
+    }, { chatId: chat, addressingMode }));
+    const lines = shown.map((m, i) => `${i + 1}. ${m.label}`).join('\n');
+    const mentions = [...new Set(shown.flatMap((m) => m.mentions))];
     return sock.sendMessage(chat, {
         text: atheerCard(
             'الأونر الممنوحون.',
             `${kvRow('الـعـدد', String(owners.length))}\n\n${lines}`
         ),
-        mentions: owners,
+        mentions,
     }, { quoted: msg });
 }
 

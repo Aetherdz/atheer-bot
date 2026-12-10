@@ -7,6 +7,7 @@
 import { atheerCard, kvRow, formatArabicDeviceCount } from './ui.js';
 import { sendRoutedAlert } from './notifyRouter.js';
 import { resolveIdentityAsync } from './identity.js';
+import { formatMention } from './mentions.js';
 import { getCachedGroupMetadata, getCachedInviteCode } from '../engine/waCache.js';
 
 function victimDeviceCount(victim) {
@@ -54,13 +55,17 @@ export async function notifyDeviceKicks(sock, groupId, victims, options = {}) {
             );
         } catch { info = null; }
 
-        // المنشن لا يعمل إلا برقم حقيقي؛ معرّف lid لا يُقبل في mentions.
-        const isPn = (jid) => /@(s\.whatsapp\.net|c\.us)$/i.test(String(jid || ''));
-        const mentionJid = [info?.mentionJid, victim.pn, victim.queryJid, victim.jid]
-            .find((jid) => isPn(jid)) || null;
-        const label = info?.label || (victim.pure ? `@${victim.pure}` : 'عضو');
-        if (mentionJid) mentions.push(mentionJid);
+        // الإشعار يذهب لقروب إشعارات غالباً مرقّم: نفضّل الرقم، ونمرّر معه lid
+        // أيضاً لأن واتساب يطابق النص مع أي صيغة في mentionedJid.
+        const who = formatMention({
+            jid: info?.lidJid || victim.jid,
+            pn: info?.pnJid || victim.pn || victim.queryJid,
+            lid: info?.lidJid || victim.jid,
+            name: info?.name || info?.pushName || '',
+        }, { inGroup: true, addressingMode: 'pn' });
+        mentions.push(...who.mentions);
 
+        const label = who.label;
         const count = victimDeviceCount(victim);
         const status = victim.status || victim.reason || defaultStatus;
 

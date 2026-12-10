@@ -12,6 +12,7 @@ import {
     rememberFromKey,
     rememberFromParticipants,
 } from './lid-map.js';
+import { preferredJid } from './mentions.js';
 
 export function cleanDigits(value) {
     return String(value || '').replace(/\D/g, '');
@@ -36,7 +37,9 @@ export function resolveIdentity(input, metadata = null, extra = {}) {
     let pnJid = '';
     let lidJid = '';
     let username = normalizeUsername(extra.username);
-    const pushName = String(extra.pushName || '').trim();
+    const pushName = String(
+        extra.pushName || input?.notify || input?.name || input?.pushName || ''
+    ).trim();
 
     const absorbJid = (val) => {
         if (!val || typeof val !== 'string') return;
@@ -96,29 +99,29 @@ export function resolveIdentity(input, metadata = null, extra = {}) {
         if (found) absorbObj(found);
     }
 
-    // المنشن الأخضر الحقيقي يحتاج رقماً (@s.whatsapp.net). معرّف lid لا يُمنشن،
-    // فنتركه null كي لا يظهر رقم lid خام كنص منشن مكسور.
-    const mentionJid = pnJid || null;
+    // المنشن لا يعمل إلا إذا طابق نصه صيغة معرّف المحادثة نفسها:
+    // قروب رقمي → @رقم، قروب يوزرات (lid) → @lid. نختار على هذا الأساس،
+    // ونحتفظ بالصيغتين كي تستطيع طبقة الإرسال تمرير الاثنين معاً.
+    const addressingMode = String(metadata?.addressingMode || '').toLowerCase();
+    const mentionJid = preferredJid({ pnJid, lidJid }, addressingMode) || null;
+    // pureId يبقى الرقم أولاً لأنه مفتاح فحوص الأجهزة والصلاحيات في بقية البوت.
     const idBase = pureId(pnJid || lidJid);
 
-    // صيغة عرض قصيرة وواضحة على واتساب: منشن نظيف فقط بدون أقواس أو أسماء.
-    // - لو فيه رقم: @213...
-    // - لو LID فقط: @lid
     let label = 'غير معروف';
-    if (pnJid) {
-        label = `@${pureId(pnJid)}`;
+    if (mentionJid) {
+        label = `@${pureId(mentionJid)}`;
     } else if (username) {
         label = `@${username}`;
     } else if (pushName) {
         label = pushName;
-    } else if (lidJid) {
-        label = 'عضو بلا رقم ظاهر';
     }
 
     return {
         pnJid: pnJid || null,
         lidJid: lidJid || null,
         mentionJid,
+        addressingMode: addressingMode || null,
+        name: pushName || null,
         username: username || null,
         pushName: pushName || null,
         pureId: idBase,
@@ -141,9 +144,11 @@ export async function resolveIdentityAsync(sock, groupId, input, metadata = null
             const digits = pureId(resolvedPn);
             if (digits) {
                 info.pnJid = `${digits}@s.whatsapp.net`;
-                info.mentionJid = info.pnJid;
+                // الرقم الجديد لا يغيّر صيغة المنشن: القروب الـ lid يبقى @lid،
+                // والرقمي يبقى @رقم. نعيد الحساب بدل فرض الرقم دائماً.
+                info.mentionJid = preferredJid(info, info.addressingMode) || info.pnJid;
                 info.pureId = digits;
-                info.label = `@${digits}`;
+                info.label = `@${pureId(info.mentionJid)}`;
             }
         }
     }

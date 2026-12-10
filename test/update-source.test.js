@@ -19,8 +19,8 @@ test('يختار الحزمة المصدرية الحقيقية بدل تخمي�
 });
 
 test('يقبل الأسماء غير القياسية التي كانت تُسبب 404', () => {
-    const onlyReady = [asset('atheer-bot-v2.4.33-ready.zip')];
-    assert.equal(src.pickReleaseAsset(onlyReady, 'v2.4.33').name, 'atheer-bot-v2.4.33-ready.zip');
+    const onlyReady = [asset('atheer-bot-v2.4.34-ready.zip')];
+    assert.equal(src.pickReleaseAsset(onlyReady, 'v2.4.34').name, 'atheer-bot-v2.4.34-ready.zip');
 
     const prefixed = [asset('atheer-bot-2.4.34.zip')];
     assert.equal(src.pickReleaseAsset(prefixed, '2.4.34').name, 'atheer-bot-2.4.34.zip');
@@ -46,24 +46,24 @@ test('أسماء المرشحات تغطي الصيغتين المصدرية و�
 });
 
 test('مقارنة الإصدارات: لا تحديث للأسفل ولا عند التساوي', () => {
-    assert.equal(src.compareVersions('2.4.33', '2.4.32'), 1);
-    assert.equal(src.compareVersions('2.4.32', '2.4.33'), -1);
+    assert.equal(src.compareVersions('2.4.34', '2.4.32'), 1);
+    assert.equal(src.compareVersions('2.4.32', '2.4.34'), -1);
     assert.equal(src.compareVersions('v2.4.32', '2.4.32'), 0);
     assert.equal(src.compareVersions('2.5.0', '2.4.99'), 1);
     assert.equal(src.compareVersions('2.4.32', '2.4.32-beta'), 1, 'النهائي أحدث من التجريبي');
     assert.equal(src.isNewerVersion('2.4.32', '2.4.32'), false);
     assert.equal(src.isNewerVersion('2.4.31', '2.4.32'), false, 'لا رجوع للخلف');
-    assert.equal(src.isNewerVersion('2.4.33', '2.4.32'), true);
+    assert.equal(src.isNewerVersion('2.4.34', '2.4.32'), true);
     assert.equal(src.isNewerVersion('', '2.4.32'), false);
 });
 
 test('روابط التنزيل تُبنى من الوسم أو من latest', () => {
     assert.equal(
-        src.tagDownloadUrl('v2.4.33', 'atheer-bot-v2.4.33.zip'),
-        'https://github.com/Aetherdz/atheer-bot/releases/download/v2.4.33/atheer-bot-v2.4.33.zip'
+        src.tagDownloadUrl('v2.4.34', 'atheer-bot-v2.4.34.zip'),
+        'https://github.com/Aetherdz/atheer-bot/releases/download/v2.4.34/atheer-bot-v2.4.34.zip'
     );
     assert.equal(
-        src.latestDownloadUrl('atheer-bot-v2.4.33.zip'),
-        'https://github.com/Aetherdz/atheer-bot/releases/latest/download/atheer-bot-v2.4.33.zip'
+        src.latestDownloadUrl('atheer-bot-v2.4.34.zip'),
+        'https://github.com/Aetherdz/atheer-bot/releases/latest/download/atheer-bot-v2.4.34.zip'
     );
 });

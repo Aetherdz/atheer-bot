@@ -42,7 +42,7 @@ const msg = { key: { remoteJid: CHAT, participant: CHAT, fromMe: true, id: 'S1' 
 
 const finals = (sent) => sent.filter((m) => String(m.text || '').includes('أصحاب الأجهزة المرتبطة'));
 
-test('.كشف يرسل نتيجة واحدة فقط مع منشن (لا نسخة مكررة)', async () => {
+test('.كشف يرسل نتيجة واحدة فقط بأسماء مقروءة في الخاص (لا نسخة مكررة)', async () => {
     const { sock, sent } = makeSock();
 
     await scanPlugin.execute({ sock, msg, args: [GROUP] });
@@ -50,9 +50,13 @@ test('.كشف يرسل نتيجة واحدة فقط مع منشن (لا نسخة
     const results = finals(sent);
     assert.equal(results.length, 1, 'بطاقة نتيجة واحدة فقط');
     assert.equal(results[0].jid, CHAT, 'الرد يبقى في الخاص');
-    assert.ok(Array.isArray(results[0].mentions) && results[0].mentions.includes(MEMBER), 'منشن فعلي للعضو');
-    // رسالة التحميل حُذفت قبل إرسال النتيجة.
-    assert.equal(sent.filter((m) => m.delete).length, 1, 'يُحذف مؤشر التحميل');
+    // البطاقة في الخاص: لا منشن أخضر لطرف ثالث، فيظهر الرقم مقروءاً بلا @.
+    assert.ok(String(results[0].text).includes('+213511111111'), 'رقم العضو ظاهر');
+    assert.ok(!String(results[0].text).includes('@213511111111'), 'لا @ خام في الخاص');
+    assert.ok(!Array.isArray(results[0].mentions) || results[0].mentions.length === 0, 'لا منشنات في الخاص');
+    // لا منشن في الخاص، فتُعدَّل رسالة التحميل نفسها بلا نسخة ثانية.
+    assert.ok(results[0].edit, 'تُعدَّل رسالة التحميل بالنتيجة');
+    assert.equal(finals(sent).length, 1, 'لا نسخة مكررة');
 });
 
 test('.كشف بلا صلاحية حذف: يعدّل نفس الرسالة بلا نسخة ثانية', async () => {
@@ -63,7 +67,8 @@ test('.كشف بلا صلاحية حذف: يعدّل نفس الرسالة بل�
     const results = finals(sent);
     assert.equal(results.length, 1, 'لا يُرسل إلا نص نهائي واحد');
     assert.ok(results[0].edit, 'يُعدّل رسالة التحميل نفسها');
-    assert.ok(Array.isArray(results[0].mentions) && results[0].mentions.includes(MEMBER));
+    assert.ok(String(results[0].text).includes('+213511111111'), 'رقم العضو ظاهر');
+    assert.ok(!Array.isArray(results[0].mentions) || results[0].mentions.length === 0, 'لا منشنات في الخاص');
 });
 
 test('.كشف يعدّ الأجهزة المرتبطة فقط ويستبعد الهاتف الرئيسي', async () => {

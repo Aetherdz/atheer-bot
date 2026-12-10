@@ -19,6 +19,7 @@ import {
 import { getCachedGroupMetadata, isGroupAdminFast, normalizePureId } from '../../engine/waCache.js';
 import { checkUsersLinkedDevices, scanRequestsForSkip } from './join-guard.js';
 import { rememberFromParticipants, resolvePnJidForLid } from '../../core/lid-map.js';
+import { formatMention } from '../../core/mentions.js';
 import {
     atheerCard,
     sendInteractiveCard,
@@ -49,9 +50,9 @@ const MAX_LISTED = 40;
 const isArabicRemove = (s) => ['ازالة', 'إزالة', 'حذف', 'الغاء', 'إلغاء', 'remove'].includes(s);
 const isArabicList = (s) => ['قائمة', 'المستثنين', 'المستثنون', 'list'].includes(s);
 
-function setLastScan(chatId, list) {
+function setLastScan(chatId, list, addressingMode = '') {
     lastScan.delete(chatId);
-    lastScan.set(chatId, { at: Date.now(), list });
+    lastScan.set(chatId, { at: Date.now(), list, addressingMode });
     if (lastScan.size <= LAST_SCAN_LIMIT) return;
     const cutoff = Date.now() - LAST_SCAN_TTL_MS;
     for (const [key, value] of lastScan) {
@@ -159,8 +160,10 @@ async function collectLinkedMembers(sock, chatId) {
         }));
     }
 
+    const addressingMode = String(meta?.addressingMode || '').toLowerCase();
+
     if (!candidatesList.length) {
-        return { groupName: String(meta?.subject || chatId), scanned: 0, found: [] };
+        return { groupName: String(meta?.subject || chatId), scanned: 0, found: [], addressingMode };
     }
 
     const devMap = await checkUsersLinkedDevices(sock, candidatesList.map((entry) => entry.queryJid));
@@ -171,28 +174,23 @@ async function collectLinkedMembers(sock, chatId) {
         found.push({ ...entry, linkedDevices: info.linkedDevices || [] });
     }
 
-    return { groupName: String(meta?.subject || chatId), scanned: candidatesList.length, found };
+    return { groupName: String(meta?.subject || chatId), scanned: candidatesList.length, found, addressingMode };
 }
 
-/** منشن أخضر إن أمكن (رقم حقيقي فقط)، وإلا الاسم أو لاحقة قصيرة بدل lid الخام. */
-function mentionOf(entry) {
-    if (String(entry?.pn || '').endsWith('@s.whatsapp.net')) return entry.pn;
-    if (String(entry?.queryJid || '').endsWith('@s.whatsapp.net')) return entry.queryJid;
-    if (String(entry?.jid || '').endsWith('@s.whatsapp.net')) return entry.jid;
-    return '';
+/** نتيجة منشن جاهزة حسب وجهة الإرسال (قروب = @معرّف، خاص = اسم/رقم). */
+function mentionFor(entry, destChat, addressingMode) {
+    return formatMention(entry, { chatId: destChat, addressingMode });
 }
 
-function displayTag(entry, index) {
-    const mention = mentionOf(entry);
+function displayTag(entry, index, { destChat = '', addressingMode = '' } = {}) {
+    const m = mentionFor(entry, destChat, addressingMode);
     const name = entry.name ? ` (${entry.name})` : '';
-    const label = mention
-        ? `@${normalizePureId(mention)}`
-        : (entry.name || `عضو ${String(entry.pure || '').slice(-4)}`);
+    const hasMention = Boolean(m.jid);
     const count = Array.isArray(entry.linkedDevices)
         ? entry.linkedDevices.length
         : (Number.isFinite(entry.count) ? entry.count : null);
     const devices = count === null ? 'تعذر التحقق' : formatArabicDeviceCount(count);
-    return `${index}. ${label}${mention ? name : ''} — ${devices}`;
+    return `${index}. ${m.label}${hasMention ? name : ''} — ${devices}`;
 }
 
 /** يُزيل رسالة التحميل بعد انتهاء الفحص. */
@@ -238,7 +236,7 @@ async function showRequestsScan(sock, chatId, msg) {
     }
     await dismissLoader(sock, chatId, loader);
 
-    const { groupName, list } = result;
+    const { groupName, list, addressingMode } = result;
     if (!list.length) {
         setLastScan(chatId, []);
         return sendToGroupOrChat(sock, chatId, {
@@ -247,10 +245,11 @@ async function showRequestsScan(sock, chatId, msg) {
     }
 
     const shown = list.slice(0, MAX_LISTED);
-    setLastScan(chatId, shown);
+    setLastScan(chatId, shown, addressingMode);
 
-    const mentions = shown.map(mentionOf).filter(Boolean);
-    const lines = shown.map((entry, index) => displayTag(entry, index + 1));
+    const destChat = sock.privateOrigin ? '' : chatId;
+    const mentions = [...new Set(shown.flatMap((entry) => mentionFor(entry, destChat, addressingMode).mentions))];
+    const lines = shown.map((entry, index) => displayTag(entry, index + 1, { destChat, addressingMode }));
     const extra = list.length > shown.length
         ? `\n\nتُعرض أول ${shown.length} من ${list.length}.`
         : '';
@@ -325,7 +324,7 @@ async function showScan(sock, chatId, msg) {
         sock, chatId, 'فحص الأعضاء.', 'جارٍ فحص أجهزة أعضاء القروب...',
         sock.privateOrigin ? null : msg, 20
     );
-    const { groupName, scanned, found } = await collectLinkedMembers(sock, chatId);
+    const { groupName, scanned, found, addressingMode } = await collectLinkedMembers(sock, chatId);
     await dismissLoader(sock, chatId, loader);
     if (!found.length) {
         setLastScan(chatId, []);
@@ -335,10 +334,11 @@ async function showScan(sock, chatId, msg) {
     }
 
     const shown = found.slice(0, MAX_LISTED);
-    setLastScan(chatId, shown);
+    setLastScan(chatId, shown, addressingMode);
 
-    const mentions = shown.map(mentionOf).filter(Boolean);
-    const lines = shown.map((entry, index) => displayTag(entry, index + 1));
+    const destChat = sock.privateOrigin ? '' : chatId;
+    const mentions = [...new Set(shown.flatMap((entry) => mentionFor(entry, destChat, addressingMode).mentions))];
+    const lines = shown.map((entry, index) => displayTag(entry, index + 1, { destChat, addressingMode }));
     const extra = found.length > shown.length
         ? `\n\nتُعرض أول ${shown.length} من ${found.length}.`
         : '';
@@ -384,8 +384,12 @@ async function addByNumbers(sock, chatId, msg, args) {
 
     addSkippedMembers(chatId, picked.flatMap((member) => [member.pure, member.jid, ...(member.candidates || [])]));
 
-    const mentions = picked.map(mentionOf).filter(Boolean);
-    const lines = picked.map((member, index) => displayTag(member, index + 1));
+    const destChat = sock.privateOrigin ? '' : chatId;
+    const mentions = [...new Set(picked.flatMap((member) => mentionFor(member, destChat, entry.addressingMode).mentions))];
+    const lines = picked.map((member, index) => displayTag(member, index + 1, {
+        destChat,
+        addressingMode: entry.addressingMode,
+    }));
     const invalidNote = invalid.length ? `\n\nأرقام خارج القائمة تم تجاهلها: ${invalid.join(', ')}` : '';
     await sendToGroupOrChat(sock, chatId, {
         text: atheerCard('تم الاستثناء من الطرد.', `لن يُطرد هؤلاء حتى لو ربطوا جهازاً أو بوتاً لاحقاً:\n\n${lines.join('\n')}${invalidNote}\n\nلإعادتهم للحماية: \`.سكيب ازالة <رقم>\``),

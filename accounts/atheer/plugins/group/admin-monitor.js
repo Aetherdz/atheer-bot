@@ -9,6 +9,7 @@ import chalk from 'chalk';
 import { getCachedGroupMetadata, getCachedInviteCode } from '../../engine/waCache.js';
 import { getProtectionConfig, updateProtectionConfig, getNotifyGroup } from '../../core/protectionConfig.js';
 import { resolveIdentityAsync, isBotIdentity } from '../../core/identity.js';
+import { formatMention } from '../../core/mentions.js';
 import { sendRoutedAlert } from '../../core/notifyRouter.js';
 import { wasNoticed } from '../../core/noticeMark.js';
 import { sendInteractiveCard, quickButton, atheerCard, kvRow, statusMark } from '../../core/ui.js';
@@ -110,12 +111,15 @@ const handler = async (sock, update) => {
                 if (wasNoticed(groupId, targetInfo.aliases, targetInfo.digits, targetInfo.pureId)) continue;
             }
 
-            const mentions = [...new Set([targetInfo.mentionJid, authorInfo.mentionJid].filter(Boolean))];
+            // التنبيه يذهب لقروب الإشعارات لا لقروب الحدث: نبني المنشن لوجهته.
+            const targetWho = formatMention(targetInfo, { inGroup: true, addressingMode: 'pn' });
+            const authorWho = formatMention(authorInfo, { inGroup: true, addressingMode: 'pn' });
+            const mentions = [...new Set([...targetWho.mentions, ...authorWho.mentions])];
 
             const body = [
                 kvRow('القروب', groupName),
-                kvRow('العضو', targetInfo.label),
-                kvRow('المنفّذ', authorInfo.label),
+                kvRow('العضو', targetWho.label),
+                kvRow('المنفّذ', authorWho.label),
                 kvRow('الوقت', timeStr),
                 inviteLine,
             ].filter(Boolean).join('\n');

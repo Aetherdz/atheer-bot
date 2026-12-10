@@ -33,6 +33,7 @@ import { sendInteractiveCard, quickButton, selectMenuButton, atheerCard, startAt
 import { markNoticed } from '../../core/noticeMark.js';
 import { notifyDeviceKicks } from '../../core/kickNotice.js';
 import { getLinkedDevicesBatch, pureId, resolveIdentityAsync } from '../../core/identity.js';
+import { formatMention, pushMentions, preferredJid } from '../../core/mentions.js';
 import {
     resolvePnJidForLid,
     rememberLidPn,
@@ -98,7 +99,7 @@ export function clearIdentityCache() {
 }
 
 function extractParticipantInfo(entry) {
-    if (!entry) return { jid: '', pn: '', lid: '', pure: '', name: '' };
+    if (!entry) return { jid: '', pn: '', lid: '', pure: '', name: '', username: '' };
     if (typeof entry === 'string') {
         return {
             jid: entry,
@@ -106,6 +107,7 @@ function extractParticipantInfo(entry) {
             lid: entry.endsWith('@lid') ? entry : '',
             pure: normalizePureId(entry),
             name: '',
+            username: '',
         };
     }
     // طلب الانضمام لأصحاب اليوزر يصل كـ lid ومعه phone_number في نفس العقدة،
@@ -121,7 +123,18 @@ function extractParticipantInfo(entry) {
         || (String(jid).endsWith('@lid') ? jid : '');
     const pure = normalizePureId(pn || jid);
     const name = String(entry.notify || entry.name || entry.pushName || entry.display_name || '').trim();
-    return { jid: String(jid), pn, lid: String(lidRaw || ''), pure, name };
+    const username = String(entry.username || entry.participantUsername || entry.authorUsername || '')
+        .replace(/^@+/, '')
+        .trim();
+    return {
+        jid: String(jid),
+        pn,
+        lid: String(lidRaw || ''),
+        pure,
+        name,
+        username,
+        addressingMode: String(entry.addressingMode || '').toLowerCase(),
+    };
 }
 
 function inspectCandidate(candidates) {
@@ -252,6 +265,21 @@ async function notifyMainGroup(sock, text, mentions = []) {
 /*            1) مستمع طلبات الانضمام التلقائي (group.join-request)            */
 /* ========================================================================== */
 
+/** سياق وجهة التنبيهات: قروب الإشعارات وصيغته (رقم أو lid) لبناء منشن صحيح. */
+async function notifyMentionContext(sock) {
+    const chatId = getNotifyGroup();
+    // بلا قروب إشعارات: التنبيه يذهب للأونر في الخاص، فلا منشن أخضر هناك.
+    if (!chatId || !String(chatId).endsWith('@g.us')) {
+        return { chatId: chatId || '', addressingMode: '' };
+    }
+    let addressingMode = '';
+    try {
+        const meta = await getCachedGroupMetadata(sock, chatId);
+        addressingMode = String(meta?.addressingMode || '').toLowerCase();
+    } catch {}
+    return { chatId, addressingMode };
+}
+
 async function joinRequestHandler(sock, event) {
     try {
         if (!event || typeof event !== 'object') return;
@@ -290,6 +318,13 @@ async function joinRequestHandler(sock, event) {
             }
         }
 
+        const notifyCtx = await notifyMentionContext(sock);
+        const who = formatMention({
+            jid: targetJid,
+            lid: event.participant,
+            pn: event.participantPn || mentionJid,
+        }, notifyCtx);
+
         // 1. فحص القائمة السوداء ومفاتيح الدول
         if (check.blocked) {
             try {
@@ -303,10 +338,10 @@ async function joinRequestHandler(sock, event) {
                     sock,
                     `🛡️ *فحص الطلبات — رفض تلقائي*\n\n` +
                     `🏷️ القروب: ${groupName}\n` +
-                    `👤 الرقم: ${mentionJid ? '@' + pure : pure}\n` +
+                    `👤 العضو: ${who.label}\n` +
                     `📌 السبب: ${check.reason}\n` +
                     `🕒 الوقت: ${new Date().toLocaleString('ar-DZ', { hour12: false })}`,
-                    mentionJid ? [mentionJid] : []
+                    who.mentions
                 );
             } catch (err) {
                 console.log(chalk.yellow(`[JOIN GUARD] تعذر رفض الطلب لـ ${pure}: ${err?.message || err}`));
@@ -320,7 +355,20 @@ async function joinRequestHandler(sock, event) {
             && !isSkippedMember(groupId, [targetJid, ...candidates])) {
             const queryJid = event.participantPn || targetJid;
             const devMap = await checkUsersLinkedDevices(sock, [queryJid]);
-            const devInfo = devMap.get(pure);
+            let devInfo = devMap.get(pure) || devMap.get(normalizePureId(queryJid));
+            // إن فشل الفحص بالصيغة الأولى (lid غالباً) نعيده بالصيغة البديلة قبل الحكم.
+            if (!devInfo?.verified) {
+                const alt = [event.participantPn, targetJid, event.participant, mentionJid]
+                    .filter(Boolean)
+                    .find((jid) => normalizePureId(jid) !== normalizePureId(queryJid));
+                if (alt) {
+                    try {
+                        const altMap = await checkUsersLinkedDevices(sock, [alt]);
+                        devInfo = altMap.get(normalizePureId(alt)) || devInfo;
+                        if (altMap.get(normalizePureId(alt))) pure = normalizePureId(alt);
+                    } catch {}
+                }
+            }
 
             if (devInfo?.verified && devInfo.hasLinkedDevice) {
                 if (guard.rejectLinkedRequests) {
@@ -335,10 +383,10 @@ async function joinRequestHandler(sock, event) {
                             sock,
                             `🛡️ *فحص الطلبات — رفض رابط جهاز/بوت*\n\n` +
                             `🏷️ القروب: ${groupName}\n` +
-                            `👤 الرقم: ${mentionJid ? '@' + pure : pure}\n` +
+                            `👤 العضو: ${who.label}\n` +
                             `💻 الأجهزة المرتبطة: ${formatArabicDeviceCount(devInfo.linkedDevices.length)}\n` +
                             `🕒 الوقت: ${new Date().toLocaleString('ar-DZ', { hour12: false })}`,
-                            mentionJid ? [mentionJid] : []
+                            who.mentions
                         );
                     } catch (err) {
                         console.log(chalk.yellow(`[JOIN GUARD] تعذر رفض رابط الجهاز ${pure}: ${err?.message || err}`));
@@ -349,10 +397,10 @@ async function joinRequestHandler(sock, event) {
                         sock,
                         `⚠️ *طلب انضمام معلق (لديه جهاز مرتبط)*\n\n` +
                         `🏷️ القروب: ${groupName}\n` +
-                        `👤 الرقم: ${mentionJid ? '@' + pure : pure}\n` +
+                        `👤 العضو: ${who.label}\n` +
                         `💻 أجهزة مرتبطة: ${formatArabicDeviceCount(devInfo.linkedDevices.length)}\n` +
                         `📌 لم يتم قبوله تلقائياً، بانتظار قرار المشرفين.`,
-                        mentionJid ? [mentionJid] : []
+                        who.mentions
                     );
                 }
                 return;
@@ -556,22 +604,19 @@ async function handleAllGroupRequests(sock, msg, chatId) {
             const [gid] = managed[i];
             const guard = getJoinGuardForGroup(gid);
             try {
-                const list = await pacedCall('joinRequestList', () => sock.groupRequestParticipantsList(gid), { minGapMs: 350 });
-                const parsed = (Array.isArray(list) ? list : []).map(extractParticipantInfo).filter((x) => x.jid);
+                // التصنيف نفسه المستخدم في أمر .طلبات: يحل lid→رقم ويفحص الأجهزة
+                // بالصيغتين، فلا يُرفض أحد خطأً ولا يبقى «تعذر التحقق» بلا داعٍ.
+                const { parsed, buckets } = await classifyGroupRequests(sock, gid);
                 pending += parsed.length;
-                const devMap = await checkUsersLinkedDevices(sock, parsed.map((u) => u.pn || u.jid));
-                const toReject = [];
-                for (const candidate of parsed) {
-                    const check = inspectCandidate([candidate.jid, candidate.pn]);
-                    const device = devMap.get(candidate.pure);
-                    if (check.blocked || (guard.rejectLinkedRequests && device?.verified && device.hasLinkedDevice)) {
-                        toReject.push(candidate.jid);
-                        if (!check.blocked) linked++;
-                    }
-                }
-                if (toReject.length) {
-                    await pacedCall('joinRequest', () => sock.groupRequestParticipantsUpdate(gid, toReject, 'reject'), { minGapMs: 350 });
-                    rejected += toReject.length;
+                const linkedMatches = [...buckets.double, ...buckets.single];
+                const toReject = guard.rejectLinkedRequests
+                    ? [...buckets.blocked, ...linkedMatches].map((entry) => entry.jid)
+                    : buckets.blocked.map((entry) => entry.jid);
+                if (guard.rejectLinkedRequests) linked += linkedMatches.length;
+                const uniqueRejects = [...new Set(toReject)];
+                if (uniqueRejects.length) {
+                    await pacedCall('joinRequest', () => sock.groupRequestParticipantsUpdate(gid, uniqueRejects, 'reject'), { minGapMs: 350 });
+                    rejected += uniqueRejects.length;
                 }
                 scannedGroups++;
             } catch (error) {
@@ -594,21 +639,12 @@ async function handleAllGroupRequests(sock, msg, chatId) {
 }
 
 /**
- * منشن حقيقي للعضو: النص @الرقم + jid في قائمة mentions.
- * يُحلّ الـ lid إلى رقم الهاتف أولاً (من جلسة البوت/ميتاداتا القروب)،
- * وإن تعذر يبقى منشن lid صالحاً داخل قروبات الـ lid.
+ * منشن حقيقي للعضو حسب وجهة الإرسال:
+ * - داخل قروب: النص @المعرّف + كل صيغ jid المتاحة (pn و lid).
+ * - من الخاص: لا منشن أخضر ممكناً، فنعرض الاسم أو الرقم بدل @معرّف خام.
  */
-function mentionOf(info) {
-    const pn = normalizePureId(info?.pn);
-    if (/^\d{6,}$/.test(pn)) return { label: `@${pn}`, jid: `${pn}@s.whatsapp.net` };
-    // لا نضع @ على معرّف lid لا يمكن منشنه فعلياً؛ نعرض الاسم إن وُجد بدلاً من منشن مكسور.
-    if (String(info?.mentionJid || '').endsWith('@s.whatsapp.net')) {
-        const pure = normalizePureId(info.mentionJid);
-        if (/^\d{6,}$/.test(pure)) return { label: `@${pure}`, jid: String(info.mentionJid) };
-    }
-    const name = String(info?.name || '').trim();
-    const tail = String(info?.pure || normalizePureId(info?.jid) || '').slice(-4);
-    return { label: name || (tail ? `عضو ${tail}` : 'عضو'), jid: null };
+function mentionOf(info, { chatId = '', addressingMode = '' } = {}) {
+    return formatMention(info, { chatId, addressingMode });
 }
 
 /** يحلّ هوية كل طالب (lid → رقم) قبل الفحص حتى يُمنشن برقمه الحقيقي. */
@@ -619,7 +655,7 @@ async function resolveRequestIdentities(sock, gid, parsed) {
     const now = Date.now();
     await Promise.all(parsed.map(async (info) => {
         if (info.pn) {
-            info.mentionJid = info.pn;
+            info.mentionJid = preferredJid(info, info.addressingMode) || info.pn;
             return;
         }
         const key = normalizePureId(info.lid || info.jid);
@@ -639,6 +675,9 @@ async function resolveRequestIdentities(sock, gid, parsed) {
                 info.pure = normalizePureId(id.pnJid);
             }
             info.mentionJid = id?.mentionJid || info.jid;
+            // نلتقط أي اسم متاح (pushName/username) ليظهر مقروءاً في بطاقات الخاص.
+            if (!info.name && id?.name) info.name = id.name;
+            if (!info.username && id?.username) info.username = id.username;
             if (key && id?.pnJid) {
                 setBoundedCache(identityCache, key, {
                     pnJid: id.pnJid,
@@ -676,12 +715,31 @@ function storeLidMappingsInSession(sock, parsed) {
     } catch {}
 }
 
+/** يختار سجل الأجهزة المناسب لهوية ما من خريطة الفحص بأي صيغة مفتاح. */
+function deviceRecordFor(info, devMap) {
+    if (!devMap) return undefined;
+    if (info?.pure && devMap.has(info.pure)) return devMap.get(info.pure);
+    if (info?.queryPure && devMap.has(info.queryPure)) return devMap.get(info.queryPure);
+    const pnPure = normalizePureId(info?.pn || info?.pnJid);
+    if (pnPure && devMap.has(pnPure)) return devMap.get(pnPure);
+    const lidPure = normalizePureId(info?.lid || info?.lidJid
+        || (String(info?.jid || '').endsWith('@lid') ? info.jid : ''));
+    if (lidPure && devMap.has(lidPure)) return devMap.get(lidPure);
+    return undefined;
+}
+
 /** يجلب طلبات القروب ويصنّفها: رابطان أو أكثر / رابط واحد / بلا روابط / تعذر التحقق / محظور. */
 async function classifyGroupRequests(sock, gid) {
     const list = await pacedCall('joinRequestList', () => sock.groupRequestParticipantsList(gid), { minGapMs: 300 });
     const parsed = (Array.isArray(list) ? list : []).map(extractParticipantInfo).filter((x) => x.jid);
     // نحتفظ بمفتاح الفحص الأصلي (lid أو رقم) لأن USync يُخزّن خريطة lid→pn بجانبه.
     for (const info of parsed) info.queryPure = info.pure;
+
+    // صيغة القروب تحدد شكل المنشن الصحيح: @رقم في القروبات الرقمية و@lid في قروبات اليوزرات.
+    let meta = null;
+    try { meta = await getCachedGroupMetadata(sock, gid); } catch {}
+    const addressingMode = String(meta?.addressingMode || '').toLowerCase();
+    for (const info of parsed) info.addressingMode = addressingMode;
 
     // 1) خرائط lid→pn المرفقة بالطلبات نفسها: تُخزّن فوراً في السجل ومكتبة الجلسة.
     rememberFromParticipants(parsed.map((info) => ({
@@ -695,7 +753,7 @@ async function classifyGroupRequests(sock, gid) {
     //    ثم نحصد كل القروبات (محمي بمهلة) قبل أن نستسلم لعرض lid خام.
     if (parsed.some((info) => !info.pn)) {
         try {
-            const meta = await getCachedGroupMetadata(sock, gid, { forceRefresh: true });
+            meta = await getCachedGroupMetadata(sock, gid, { forceRefresh: true }) || meta;
             rememberFromParticipants(meta?.participants);
         } catch {}
         await harvestGroups(sock).catch(() => 0);
@@ -709,15 +767,31 @@ async function classifyGroupRequests(sock, gid) {
         }));
     }
 
+    // الفحص بالرقم أولاً لأنه أوضح دلالةً لدى واتساب من lid، ثم نجرب الأصل عند الفشل.
     const devMap = parsed.length
         ? await checkUsersLinkedDevices(sock, parsed.map((p) => p.pn || p.jid))
         : new Map();
     // بعد USync صارت خريطة lid→pn متاحة داخل المكتبة، فنحل الهوية الآن لمنشن فعلي.
     await resolveRequestIdentities(sock, gid, parsed);
+
+    // بعض الطلبات تُفحص أولاً بـ lid فلا يعود لها جهاز معروف؛ بعد حلّ رقمها
+    // نعيد فحصها بالرقم مرة واحدة حتى لا يظهر «تعذر التحقق» بلا سبب.
+    const retryWithPn = parsed.filter((info) => {
+        if (linkedCountOf(deviceRecordFor(info, devMap)) !== null) return false;
+        const pnPure = normalizePureId(info.pn);
+        return Boolean(pnPure && pnPure !== normalizePureId(info.queryPure));
+    });
+    if (retryWithPn.length && typeof sock?.getUSyncDevices === 'function') {
+        try {
+            const second = await checkUsersLinkedDevices(sock, retryWithPn.map((info) => info.pn));
+            for (const [key, value] of second.entries()) devMap.set(key, value);
+        } catch {}
+    }
+
     const buckets = { double: [], single: [], none: [], unverified: [], blocked: [] };
     for (const info of parsed) {
         const check = inspectCandidate([info.jid, info.pn]);
-        const dev = devMap.get(info.pure) || devMap.get(info.queryPure);
+        const dev = deviceRecordFor(info, devMap);
         const count = linkedCountOf(dev);
         info.count = count;
         info.devices = Array.isArray(dev?.linkedDevices) ? dev.linkedDevices : [];
@@ -740,9 +814,11 @@ async function classifyGroupRequests(sock, gid) {
 export async function scanRequestsForSkip(sock, gid) {
     const { parsed } = await classifyGroupRequests(sock, gid);
     let groupName = gid;
+    let addressingMode = '';
     try {
         const meta = await getCachedGroupMetadata(sock, gid);
         if (meta?.subject) groupName = meta.subject;
+        addressingMode = String(meta?.addressingMode || '').toLowerCase();
     } catch {}
     const list = parsed
         .filter((info) => !isSkippedMember(gid, [info.jid, info.pn, info.lid, info.mentionJid].filter(Boolean)))
@@ -756,7 +832,7 @@ export async function scanRequestsForSkip(sock, gid) {
             linkedDevices: Array.isArray(info.devices) ? info.devices : [],
             count: Number.isFinite(info.count) ? info.count : null,
         }));
-    return { groupName, list };
+    return { groupName, list, addressingMode };
 }
 
 async function loadRequests(sock, msg, chatId) {
@@ -784,9 +860,13 @@ const TEXT_CHUNK_CHARS = 2600;  // حد الأحرف في الرسالة الت�
 const OUTCOME_PREVIEW_LINES = 8; // ما يُعرض داخل بطاقة النتيجة قبل التفصيل
 
 /** سطر واحد لطالب: منشن حقيقي + الاسم + عدد الأجهزة + السبب عند الحظر. */
-function requestLine(info, index, mentions, { withDevices = false } = {}) {
-    const m = mentionOf(info);
-    if (m.jid && !mentions.includes(m.jid)) mentions.push(m.jid);
+function requestLine(info, index, mentions, { withDevices = false, privateOrigin = false } = {}) {
+    // من الخاص لا منشن: نعرض اسماً مقروءاً. داخل القروب نمنشن بصيغة القروب نفسها.
+    const m = mentionOf(info, {
+        inGroup: !privateOrigin,
+        addressingMode: info.addressingMode || '',
+    });
+    pushMentions(mentions, m.jid ? m.mentions : []);
     const name = m.jid && info.name ? ` (${info.name})` : '';
     const count = withDevices && Number.isFinite(info.count)
         ? ` — ${formatArabicDeviceCount(info.count)}`
@@ -855,7 +935,10 @@ async function sendSectionDetails(sock, chatId, sections, skipLines, quoted = nu
 async function sendOutcomeCard(sock, msg, chatId, {
     title, headline, entries, buttons, fallbackHint, note = '',
 }) {
-    const section = buildSection('*الأسماء*', entries, { withDevices: true });
+    const section = buildSection('*الأسماء*', entries, {
+        withDevices: true,
+        privateOrigin: Boolean(sock.privateOrigin),
+    });
     const limit = section.count <= OUTCOME_PREVIEW_LINES ? Infinity : OUTCOME_PREVIEW_LINES;
     const composed = section.count ? composeCardBody([section], limit) : { body: '', mentions: [] };
     const names = section.count ? `\n\n${composed.body}` : '';
@@ -878,12 +961,28 @@ async function sendOutcomeCard(sock, msg, chatId, {
 async function rejectRequestsMatching(sock, msg, chatId, title, pick) {
     const result = await loadRequests(sock, msg, chatId);
     if (!result) return;
-    const targets = pick(result.buckets);
+    const seen = new Set();
+    const targets = pick(result.buckets).filter((entry) => {
+        const jid = String(entry?.jid || '');
+        if (!jid || seen.has(jid)) return false;
+        seen.add(jid);
+        return true;
+    });
     if (!targets.length) {
+        // لا مرتبطين: لا نرسل أي أمر رفض، ونعلن الإلغاء صراحة بدل «تم الرفض 0».
         return sendInteractiveCard(sock, chatId, {
-            title: 'رفض الطلبات.',
-            body: `لا توجد طلبات مطابقة لـ «${title}» في هذا القروب.`,
-            buttons: [quickButton('إعادة الفحص', '.طلبات')],
+            title: 'أُلغيت العملية.',
+            body: [
+                `لا يوجد أي طلب مرتبط بجهاز أو بوت لـ «${title}» في هذا القروب.`,
+                `الطلبات النظيفة: ${result.buckets.none.length}`,
+                result.buckets.unverified.length
+                    ? `تعذر التحقق من: ${result.buckets.unverified.length} — أعد الفحص بعد قليل.`
+                    : '',
+            ].filter(Boolean).join('\n'),
+            buttons: [
+                quickButton('إعادة الفحص', '.طلبات'),
+                ...(result.buckets.none.length ? [quickButton('قبول النظيف', '.طلبات قبول_نظيف')] : []),
+            ],
             quoted: sock.privateOrigin ? null : msg,
         });
     }
@@ -939,9 +1038,36 @@ async function sendRequestsScanCard(sock, msg, chatId) {
         });
     }
 
+    const linkedTotal = buckets.double.length + buckets.single.length + buckets.blocked.length;
+    const privateOrigin = Boolean(sock.privateOrigin);
+
+    // لا مرتبط ولا محظور ولا مجهول الحالة: لا شيء يستدعي الفحص أو الرفض. يُلغى العرض
+    // ويُكتفى بملخص نظيف، بدل بطاقة طويلة كل أقسامها «لا أحد».
+    if (!linkedTotal && !buckets.unverified.length) {
+        return sendInteractiveCard(sock, chatId, {
+            title: 'فحص الطلبات — لا مرتبطين.',
+            body: [
+                DECOR_RULE,
+                decorRow('🏷️', 'الـقـروب', groupName),
+                decorRow('👥', 'الـطـلـبـات', parsed.length),
+                decorRow('✓', 'بلا أي جهاز مرتبط', buckets.none.length),
+                DECOR_RULE,
+                'لا يوجد أي طلب مرتبط بجهاز أو بوت، فأُلغيت عملية الرفض.',
+            ].join('\n\n'),
+            buttons: [
+                ...(buckets.none.length ? [quickButton('قبول النظيف', '.طلبات قبول_نظيف')] : []),
+                quickButton('إعادة الفحص', '.طلبات'),
+                quickButton('كل القروبات', '.طلبات كل'),
+            ],
+            fallbackHint: '`.طلبات قبول_نظيف` | `.طلبات`',
+            quoted: privateOrigin ? null : msg,
+        });
+    }
+
     const header = [
         decorRow('🏷️', 'الـقـروب', groupName),
         decorRow('👥', 'الـطـلـبـات', parsed.length),
+        decorRow('⛔', 'الـمـرتـبـطـون', linkedTotal),
         decorRow('⚠️', 'رابطان أو أكثر', buckets.double.length),
         decorRow('🔗', 'رابط واحد', buckets.single.length),
         decorRow('🆓', 'بلا روابط', buckets.none.length),
@@ -950,12 +1076,13 @@ async function sendRequestsScanCard(sock, msg, chatId) {
     ].filter(Boolean).join('\n');
 
     // كل الطلبات تُسرد بأسمائها: لا حذف ولا سقف. إن ضاقت البطاقة يُكمَل بتفصيل نصي.
+    const sectionOptions = { withDevices: true, privateOrigin };
     const sections = [
-        buildSection('*أصحاب رابطان أو أكثر*', buckets.double, { withDevices: true }),
-        buildSection('*أصحاب رابط واحد*', buckets.single, { withDevices: true }),
-        buildSection('*بلا روابط*', buckets.none),
-        buckets.unverified.length ? buildSection('*تعذر التحقق*', buckets.unverified) : null,
-        buckets.blocked.length ? buildSection('*محظورون*', buckets.blocked) : null,
+        buildSection('*أصحاب رابطان أو أكثر*', buckets.double, sectionOptions),
+        buildSection('*أصحاب رابط واحد*', buckets.single, sectionOptions),
+        buildSection('*بلا روابط*', buckets.none, sectionOptions),
+        buckets.unverified.length ? buildSection('*تعذر التحقق*', buckets.unverified, sectionOptions) : null,
+        buckets.blocked.length ? buildSection('*محظورون*', buckets.blocked, sectionOptions) : null,
     ].filter(Boolean);
     const totalRows = sections.reduce((sum, section) => sum + section.count, 0);
     const limit = totalRows <= CARD_MAX_LINES ? Infinity : 3;
@@ -1167,8 +1294,13 @@ async function handleRequestsCommand(sock, msg, args, chatId) {
                 { minGapMs: 300 }
             );
         }
-        const rejectedSection = buildSection('*المرفوضون*', toReject, { withDevices: true });
-        const approvedSection = buildSection('*المقبولون*', toApprove);
+        const rejectedSection = buildSection('*المرفوضون*', toReject, {
+            withDevices: true,
+            privateOrigin: Boolean(sock.privateOrigin),
+        });
+        const approvedSection = buildSection('*المقبولون*', toApprove, {
+            privateOrigin: Boolean(sock.privateOrigin),
+        });
         const totalRows = toReject.length + toApprove.length;
         const limit = totalRows <= CARD_MAX_LINES ? Infinity : 3;
         const composed = composeCardBody([rejectedSection, approvedSection], limit);

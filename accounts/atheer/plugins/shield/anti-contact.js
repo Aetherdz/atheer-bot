@@ -171,10 +171,11 @@ async function notifyContactDeleted(sock, chatId, msg, senderRaw, actionLabel, p
         } catch {}
 
         const kind = describeContactPayload(msg);
-        const mentions = who.mentionJid ? [who.mentionJid] : [];
+        const notified = formatMention(who, { inGroup: true, addressingMode: 'pn' });
+        const mentions = notified.mentions;
         const body = [
             kvRow('القروب', groupName),
-            kvRow('الشخص', who.label),
+            kvRow('الشخص', notified.label),
             kvRow('المحتوى', kind),
             kvRow('الإجراء', actionLabel),
             inviteLine,
