@@ -6,7 +6,7 @@
 
 import config from '../../core/config.js';
 import { getCachedGroupMetadata, pacedCall, normalizePureId } from '../../engine/waCache.js';
-import { resolveIdentity, isBotIdentity, cleanDigits } from '../../core/identity.js';
+import { resolveIdentityAsync, isBotIdentity, cleanDigits } from '../../core/identity.js';
 import { sendInteractiveCard, quickButton, extractMessageInput } from '../../core/ui.js';
 
 const Atheer = {
@@ -99,7 +99,8 @@ async function execute({ sock, msg, args }) {
 
     let metadata = null;
     try { metadata = await getCachedGroupMetadata(sock, chatId); } catch {}
-    const info = resolveIdentity(targetRaw, metadata);
+    // حل غير متزامن: يُترجم @lid إلى رقم فيصبح المنشن أخضر حقيقياً.
+    const info = await resolveIdentityAsync(sock, chatId, targetRaw, metadata);
     const ownerDigits = cleanDigits(config?.owner);
 
     const action = cmd === 'طرد' ? 'remove' : (cmd === 'تنزيل' ? 'demote' : 'promote');

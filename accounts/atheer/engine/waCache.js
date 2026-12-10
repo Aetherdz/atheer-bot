@@ -12,6 +12,8 @@
  * ---------------------------------------------------------------------------
  */
 
+import { rememberFromParticipants } from '../core/lid-map.js';
+
 const GROUP_META_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
 /**
@@ -199,6 +201,8 @@ function getAnyGroupMeta(jid) {
 }
 
 function setGroupMeta(jid, value) {
+  // كل بيانات قروب تُحصد فوراً لتغذية سجل lid↔pn الذي يعتمد عليه كل منشن.
+  try { rememberFromParticipants(value?.participants); } catch { /* never break cache */ }
   // Re-insert so the entry becomes the newest for simple oldest-eviction.
   if (groupMetaStore.has(jid)) groupMetaStore.delete(jid);
   const now = Date.now();
@@ -392,6 +396,7 @@ export function patchGroupParticipantsUpdate(event) {
 
     const participants = entry.value.participants.slice();
     let touched = false;
+    try { rememberFromParticipants(incoming); } catch { /* identity harvest is best-effort */ }
 
     for (const raw of incoming) {
       const rawJid = participantJid(raw);

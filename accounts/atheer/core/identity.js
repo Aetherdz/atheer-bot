@@ -6,6 +6,12 @@
 
 import config from './config.js';
 import { getNotifyGroup } from './protectionConfig.js';
+import {
+    resolvePnJidForLid,
+    rememberFromIdentity,
+    rememberFromKey,
+    rememberFromParticipants,
+} from './lid-map.js';
 
 export function cleanDigits(value) {
     return String(value || '').replace(/\D/g, '');
@@ -90,7 +96,9 @@ export function resolveIdentity(input, metadata = null, extra = {}) {
         if (found) absorbObj(found);
     }
 
-    const mentionJid = pnJid || lidJid || null;
+    // المنشن الأخضر الحقيقي يحتاج رقماً (@s.whatsapp.net). معرّف lid لا يُمنشن،
+    // فنتركه null كي لا يظهر رقم lid خام كنص منشن مكسور.
+    const mentionJid = pnJid || null;
     const idBase = pureId(pnJid || lidJid);
 
     // صيغة عرض قصيرة وواضحة على واتساب: منشن نظيف فقط بدون أقواس أو أسماء.
@@ -99,12 +107,12 @@ export function resolveIdentity(input, metadata = null, extra = {}) {
     let label = 'غير معروف';
     if (pnJid) {
         label = `@${pureId(pnJid)}`;
-    } else if (lidJid) {
-        label = `@${pureId(lidJid)}`;
     } else if (username) {
         label = `@${username}`;
     } else if (pushName) {
         label = pushName;
+    } else if (lidJid) {
+        label = 'عضو بلا رقم ظاهر';
     }
 
     return {
@@ -124,26 +132,12 @@ export async function resolveIdentityAsync(sock, groupId, input, metadata = null
         try { groupMetadata = await sock.groupMetadata(groupId); } catch {}
     }
     const info = resolveIdentity(input, groupMetadata, extra);
+    // أي مطابقة lid↔pn نراها تُخزّن فوراً ليستفيد منها البوت كله في المنشنات.
+    rememberFromKey(input && typeof input === 'object' ? input : null);
+    rememberFromParticipants(groupMetadata?.participants);
     if (!info.pnJid && info.lidJid) {
-        let resolvedPn = '';
-        if (sock?.signalRepository?.lidMapping?.getPNForLID) {
-            try {
-                const mapped = await sock.signalRepository.lidMapping.getPNForLID(info.lidJid);
-                const pn = typeof mapped === 'string' ? mapped : (mapped?.pn || mapped?.phoneNumber || mapped?.jid);
-                if (typeof pn === 'string' && pn.trim()) resolvedPn = pn.trim();
-            } catch {}
-        }
-        if (!resolvedPn && sock?.authState?.keys?.get) {
-            try {
-                const revKey = `${pureId(info.lidJid)}_reverse`;
-                const data = await sock.authState.keys.get('lid-mapping', [revKey]);
-                const val = data?.[revKey];
-                if (typeof val === 'string' && val.trim()) {
-                    resolvedPn = val.includes('@') ? val.trim() : `${pureId(val)}@s.whatsapp.net`;
-                }
-            } catch {}
-        }
-        if (resolvedPn && (resolvedPn.endsWith('@s.whatsapp.net') || /^\d{6,}$/.test(pureId(resolvedPn)))) {
+        const resolvedPn = await resolvePnJidForLid(sock, info.lidJid);
+        if (resolvedPn && /^\d{6,}$/.test(pureId(resolvedPn))) {
             const digits = pureId(resolvedPn);
             if (digits) {
                 info.pnJid = `${digits}@s.whatsapp.net`;
@@ -153,6 +147,7 @@ export async function resolveIdentityAsync(sock, groupId, input, metadata = null
             }
         }
     }
+    rememberFromIdentity(info);
     const purePn = info.pnJid ? pureId(info.pnJid) : '';
     const pureLid = info.lidJid ? pureId(info.lidJid) : '';
     info.aliases = [purePn, pureLid ? `l${pureLid}` : ''].filter(Boolean);

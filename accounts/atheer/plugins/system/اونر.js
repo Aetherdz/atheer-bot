@@ -16,6 +16,7 @@ import {
     isGrantedOwner,
     normalizeOwnerId,
 } from '../../core/owners.js';
+import { rememberLidPn, resolvePnJidForLid, isLidId } from '../../core/lid-map.js';
 
 const OWNER_NUMBER = config?.owner ? String(config.owner).replace(/\D/g, '') : '';
 
@@ -175,22 +176,28 @@ async function execute({ sock, msg, args = [], sender }) {
     }
 
     const expansion = await expandAll();
+    for (const [lid, pn] of expansion.pairs) rememberLidPn(lid, pn);
+    // صاحب اليوزر (@lid) لا يُمنشن؛ نحل رقمه من السجل ليظهر منشناً أخضر حقيقياً.
+    let mentionJid = target;
+    if (isLidId(target)) {
+        mentionJid = (await resolvePnJidForLid(sock, target)) || '';
+    }
     const res = addGrantedOwners(expansion.ids, expansion.pairs);
     if (res.existing.length && !res.added.length) {
         return sock.sendMessage(chat, {
-            text: atheerCard('صلاحية الأونر.', `${kvRow('الـعـضـو', mentionText(targetPure))}\n${kvRow('الـحـالـة', 'أونر ممنوح بالفعل')}`),
-            mentions: targetPure ? [target] : [],
+            text: atheerCard('صلاحية الأونر.', `${kvRow('الـعـضـو', mentionText(mentionJid || targetPure))}\n${kvRow('الـحـالـة', 'أونر ممنوح بالفعل')}`),
+            mentions: mentionJid ? [mentionJid] : [],
         }, { quoted: msg });
     }
 
     return sock.sendMessage(chat, {
         text: atheerCard(
             'تم منح الأونر.',
-            `${kvRow('الـعـضـو', mentionText(targetPure))}\n` +
+            `${kvRow('الـعـضـو', mentionText(mentionJid || targetPure))}\n` +
             `${kvRow('الـصـلاحـيـات', 'كامل الإعدادات بدون باسورد + النخبة')}\n` +
             `${kvRow('يـسـتـطـيـع', 'منح غيره عبر .اونر')}`
         ),
-        mentions: targetPure ? [target] : [],
+        mentions: mentionJid ? [mentionJid] : [],
     }, { quoted: msg });
 }
 

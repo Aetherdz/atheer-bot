@@ -34,6 +34,12 @@ import { markNoticed } from '../../core/noticeMark.js';
 import { notifyDeviceKicks } from '../../core/kickNotice.js';
 import { getLinkedDevicesBatch, pureId, resolveIdentityAsync } from '../../core/identity.js';
 import {
+    resolvePnJidForLid,
+    rememberLidPn,
+    rememberFromParticipants,
+    harvestGroups,
+} from '../../core/lid-map.js';
+import {
     getBotLinkGroupSettings,
     rememberMembers,
     setDeviceBaseline,
@@ -102,12 +108,20 @@ function extractParticipantInfo(entry) {
             name: '',
         };
     }
+    // طلب الانضمام لأصحاب اليوزر يصل كـ lid ومعه phone_number في نفس العقدة،
+    // وهذا الرقم هو ما يجعل المنشن أخضر حقيقياً بدل معرّف lid الخام.
     const jid = entry.jid || entry.id || entry.participant || entry.phoneNumber || entry.phone_number || '';
-    const pn = entry.phoneNumber || entry.phone_number || entry.participantPn || (String(jid).endsWith('@s.whatsapp.net') ? jid : '');
-    const lid = entry.lid || entry.lidJid || entry.participantLid || (String(jid).endsWith('@lid') ? jid : '');
+    const pnRaw = entry.phoneNumber || entry.phone_number || entry.participantPn || entry.pn
+        || (String(jid).endsWith('@s.whatsapp.net') ? jid : '');
+    const pnDigits = /^\d{6,}$/.test(String(pnRaw).trim())
+        ? String(pnRaw).trim()
+        : normalizePureId(pnRaw);
+    const pn = pnDigits ? `${pnDigits}@s.whatsapp.net` : '';
+    const lidRaw = entry.lid || entry.lidJid || entry.participantLid
+        || (String(jid).endsWith('@lid') ? jid : '');
     const pure = normalizePureId(pn || jid);
-    const name = String(entry.notify || entry.name || entry.pushName || '').trim();
-    return { jid: String(jid), pn: String(pn), lid: String(lid || ''), pure, name };
+    const name = String(entry.notify || entry.name || entry.pushName || entry.display_name || '').trim();
+    return { jid: String(jid), pn, lid: String(lidRaw || ''), pure, name };
 }
 
 function inspectCandidate(candidates) {
@@ -198,7 +212,11 @@ export async function checkUsersLinkedDevices(sock, jids) {
                     verified: devices.length > 0,
                     expiresAt: exp,
                 };
-                setBoundedCache(deviceCheckCache, pure, record, DEVICE_CACHE_LIMIT);
+                // لا نُخزّن نتيجة فارغة: غالباً تعني فشل الطلب أو سباقاً،
+                // وتخزينها يلوّث باقي الفحوص ويُظهر «تعذر التحقق» خطأً.
+                if (devices.length > 0) {
+                    setBoundedCache(deviceCheckCache, pure, record, DEVICE_CACHE_LIMIT);
+                }
                 results.set(pure, record);
             }
         } catch (err) {
@@ -250,7 +268,7 @@ async function joinRequestHandler(sock, event) {
         if (!targetJid) return;
 
         const candidates = [event.participant, event.participantPn].filter(Boolean);
-        const pure = normalizePureId(event.participantPn || event.participant);
+        let pure = normalizePureId(event.participantPn || event.participant);
         const check = inspectCandidate(candidates);
 
         let groupName = groupId;
@@ -259,9 +277,18 @@ async function joinRequestHandler(sock, event) {
             if (meta?.subject) groupName = meta.subject;
         } catch {}
 
-        const mentionJid = event.participantPn?.endsWith('@s.whatsapp.net')
+        let mentionJid = event.participantPn?.endsWith('@s.whatsapp.net')
             ? event.participantPn
             : (targetJid.endsWith('@s.whatsapp.net') ? targetJid : null);
+        // صاحب اليوزر يصل كـ lid بلا رقم: نحل رقمه حتى يكون التنبيه منشناً أخضر حقيقياً.
+        if (!mentionJid) {
+            const resolved = await resolvePnJidForLid(sock, event.participant || targetJid).catch(() => '');
+            if (resolved) {
+                mentionJid = resolved;
+                pure = normalizePureId(resolved);
+                if (!event.participantPn) event.participantPn = resolved;
+            }
+        }
 
         // 1. فحص القائمة السوداء ومفاتيح الدول
         if (check.blocked) {
@@ -574,13 +601,14 @@ async function handleAllGroupRequests(sock, msg, chatId) {
 function mentionOf(info) {
     const pn = normalizePureId(info?.pn);
     if (/^\d{6,}$/.test(pn)) return { label: `@${pn}`, jid: `${pn}@s.whatsapp.net` };
-    // لا نضع @ على معرّف lid لا يمكن منشنه فعلياً؛ نعرض الرقم نصاً بدلاً من منشن مكسور.
+    // لا نضع @ على معرّف lid لا يمكن منشنه فعلياً؛ نعرض الاسم إن وُجد بدلاً من منشن مكسور.
     if (String(info?.mentionJid || '').endsWith('@s.whatsapp.net')) {
         const pure = normalizePureId(info.mentionJid);
         if (/^\d{6,}$/.test(pure)) return { label: `@${pure}`, jid: String(info.mentionJid) };
     }
-    const fallback = String(info?.pure || normalizePureId(info?.jid) || '').trim();
-    return { label: fallback || 'عضو', jid: null };
+    const name = String(info?.name || '').trim();
+    const tail = String(info?.pure || normalizePureId(info?.jid) || '').slice(-4);
+    return { label: name || (tail ? `عضو ${tail}` : 'عضو'), jid: null };
 }
 
 /** يحلّ هوية كل طالب (lid → رقم) قبل الفحص حتى يُمنشن برقمه الحقيقي. */
@@ -624,20 +652,28 @@ async function resolveRequestIdentities(sock, gid, parsed) {
     }));
 }
 
-function pushMention(mentions, info) {
-    const m = mentionOf(info);
-    if (m.jid && !mentions.includes(m.jid)) mentions.push(m.jid);
-    return m.label;
-}
-
-function requestLabel(info) {
-    return mentionOf(info).label;
-}
-
 function linkedCountOf(dev) {
     if (!dev || !dev.verified) return null;
     if (Array.isArray(dev.linkedDevices)) return dev.linkedDevices.length;
     return dev.hasLinkedDevice ? 1 : 0;
+}
+
+/** يدفع أزواج lid→pn المكتشفة إلى مكتبة الجلسة حتى تُستخدم تلقائياً في بقية البوت. */
+function storeLidMappingsInSession(sock, parsed) {
+    const pairs = [];
+    for (const info of parsed || []) {
+        const lid = String(info.lid || '').endsWith('@lid')
+            ? String(info.lid)
+            : (String(info.jid || '').endsWith('@lid') ? String(info.jid) : '');
+        const pn = String(info.pn || '').endsWith('@s.whatsapp.net') ? String(info.pn) : '';
+        if (!lid || !pn) continue;
+        rememberLidPn(lid, pn);
+        pairs.push({ lid, pn });
+    }
+    if (!pairs.length) return;
+    try {
+        sock?.signalRepository?.lidMapping?.storeLIDPNMappings?.(pairs)?.catch?.(() => {});
+    } catch {}
 }
 
 /** يجلب طلبات القروب ويصنّفها: رابطان أو أكثر / رابط واحد / بلا روابط / تعذر التحقق / محظور. */
@@ -646,6 +682,33 @@ async function classifyGroupRequests(sock, gid) {
     const parsed = (Array.isArray(list) ? list : []).map(extractParticipantInfo).filter((x) => x.jid);
     // نحتفظ بمفتاح الفحص الأصلي (lid أو رقم) لأن USync يُخزّن خريطة lid→pn بجانبه.
     for (const info of parsed) info.queryPure = info.pure;
+
+    // 1) خرائط lid→pn المرفقة بالطلبات نفسها: تُخزّن فوراً في السجل ومكتبة الجلسة.
+    rememberFromParticipants(parsed.map((info) => ({
+        id: info.jid,
+        lid: info.lid,
+        phoneNumber: info.pn,
+    })));
+    storeLidMappingsInSession(sock, parsed);
+
+    // 2) من بقي بلا رقم: بيانات القروب الكاملة تحمل phone_number لأصحاب lid،
+    //    ثم نحصد كل القروبات (محمي بمهلة) قبل أن نستسلم لعرض lid خام.
+    if (parsed.some((info) => !info.pn)) {
+        try {
+            const meta = await getCachedGroupMetadata(sock, gid, { forceRefresh: true });
+            rememberFromParticipants(meta?.participants);
+        } catch {}
+        await harvestGroups(sock).catch(() => 0);
+        await Promise.all(parsed.filter((info) => !info.pn).map(async (info) => {
+            const resolved = await resolvePnJidForLid(sock, info.lid || info.jid).catch(() => '');
+            if (!resolved) return;
+            info.pn = resolved;
+            info.pure = normalizePureId(resolved);
+            info.queryPure = info.pure;
+            info.mentionJid = resolved;
+        }));
+    }
+
     const devMap = parsed.length
         ? await checkUsersLinkedDevices(sock, parsed.map((p) => p.pn || p.jid))
         : new Map();
@@ -686,6 +749,7 @@ export async function scanRequestsForSkip(sock, gid) {
         .map((info) => ({
             pure: info.pure,
             jid: info.jid,
+            pn: info.pn || '',
             queryJid: info.pn || info.jid,
             candidates: [...new Set([info.jid, info.pn, info.lid, info.mentionJid].filter(Boolean))],
             name: String(info.name || '').trim(),
@@ -714,21 +778,101 @@ async function dismissLoader(sock, chatId, loader) {
     } catch {}
 }
 
-function formatRequestBucket(title, list, withDevices, mentions) {
-    if (!list.length) return `${title}: لا أحد`;
-    const shown = list.slice(0, 20);
-    const lines = shown.map((info, i) => {
-        const label = pushMention(mentions, info);
-        const count = withDevices && Number.isFinite(info.count) ? ` 〔${formatArabicDeviceCount(info.count)}〕` : '';
-        return `${i + 1}. ${label}${count}`;
-    });
-    const extra = list.length > shown.length ? `\n+${list.length - shown.length} آخرين` : '';
-    return `${title} (${list.length}):\n${lines.join('\n')}${extra}`;
+const CARD_MAX_LINES = 12;      // ما يتحمله نص البطاقة التفاعلية بأمان
+const TEXT_CHUNK_LINES = 35;    // عدد الأسطر في كل رسالة تفصيلية
+const TEXT_CHUNK_CHARS = 2600;  // حد الأحرف في الرسالة التفصيلية
+const OUTCOME_PREVIEW_LINES = 8; // ما يُعرض داخل بطاقة النتيجة قبل التفصيل
+
+/** سطر واحد لطالب: منشن حقيقي + الاسم + عدد الأجهزة + السبب عند الحظر. */
+function requestLine(info, index, mentions, { withDevices = false } = {}) {
+    const m = mentionOf(info);
+    if (m.jid && !mentions.includes(m.jid)) mentions.push(m.jid);
+    const name = m.jid && info.name ? ` (${info.name})` : '';
+    const count = withDevices && Number.isFinite(info.count)
+        ? ` — ${formatArabicDeviceCount(info.count)}`
+        : '';
+    const reason = info.reason ? ` — ${info.reason}` : '';
+    return `${index + 1}. ${m.label}${name}${count}${reason}`;
 }
 
-/** غير المرتبطين (رابط واحد / بلا روابط / تعذر التحقق): عددهم فقط بلا سرد أسماء. */
-function nonLinkedCount(buckets) {
-    return buckets.single.length + buckets.none.length + buckets.unverified.length;
+/** يبني قسماً كاملاً (كل الأسطر) مع منشنات كل سطر، بلا أي سقف عددي. */
+function buildSection(title, list, options = {}) {
+    const rows = (list || []).map((info, index) => {
+        const mentions = [];
+        return { line: requestLine(info, index, mentions, options), mentions };
+    });
+    return { title, count: rows.length, rows };
+}
+
+/** نص البطاقة: أول `limit` سطراً من كل قسم مع منشناتها (Infinity = الكل). */
+function composeCardBody(sections, limit) {
+    const mentions = [];
+    const body = sections.map((section) => {
+        if (!section.count) return `${section.title}: لا أحد`;
+        const shown = Number.isFinite(limit) ? section.rows.slice(0, limit) : section.rows;
+        for (const row of shown) {
+            for (const jid of row.mentions) if (!mentions.includes(jid)) mentions.push(jid);
+        }
+        const rest = section.count - shown.length;
+        return `${section.title} (${section.count}):\n${shown.map((r) => r.line).join('\n')}`
+            + (rest > 0 ? `\n+${rest} آخرين في الرسائل التالية` : '');
+    }).join('\n\n');
+    return { body, mentions };
+}
+
+/**
+ * يرسل بقية الأسطر التي لم تتسع لها البطاقة، مقسّمة على رسائل نصية آمنة.
+ * بهذا لا يُخفى أي اسم مهما كثُر عدد الطلبات.
+ */
+async function sendSectionDetails(sock, chatId, sections, skipLines, quoted = null) {
+    for (const section of sections) {
+        const rows = section.rows.slice(skipLines);
+        if (!rows.length) continue;
+        let buffer = [];
+        let chars = 0;
+        let mentions = [];
+        const flush = async () => {
+            if (!buffer.length) return;
+            const text = atheerCard(`${section.title} — تكملة`, buffer.join('\n'));
+            await sock.sendMessage(chatId, { text, mentions: [...new Set(mentions)] }, quoted ? { quoted } : {});
+            buffer = [];
+            chars = 0;
+            mentions = [];
+        };
+        for (const row of rows) {
+            if (buffer.length && (buffer.length >= TEXT_CHUNK_LINES || chars + row.line.length > TEXT_CHUNK_CHARS)) {
+                await flush();
+            }
+            buffer.push(row.line);
+            chars += row.line.length + 1;
+            mentions.push(...row.mentions);
+        }
+        await flush();
+    }
+}
+
+/** بطاقة نتيجة (رفض/قبول) تعرض الأسماء كلها: مختصر ثم تفصيل بالبقية. */
+async function sendOutcomeCard(sock, msg, chatId, {
+    title, headline, entries, buttons, fallbackHint, note = '',
+}) {
+    const section = buildSection('*الأسماء*', entries, { withDevices: true });
+    const limit = section.count <= OUTCOME_PREVIEW_LINES ? Infinity : OUTCOME_PREVIEW_LINES;
+    const composed = section.count ? composeCardBody([section], limit) : { body: '', mentions: [] };
+    const names = section.count ? `\n\n${composed.body}` : '';
+    const mentions = composed.mentions;
+    const quoted = sock.privateOrigin ? null : msg;
+    const card = await sendInteractiveCard(sock, chatId, {
+        title,
+        body: `${headline}${names}${note ? `\n\n${note}` : ''}`,
+        mentions,
+        buttons,
+        fallbackHint,
+        quoted,
+    });
+    if (section.count) {
+        await sendSectionDetails(sock, chatId, [section], Number.isFinite(limit) ? limit : section.count, quoted);
+    }
+    return card;
 }
 
 async function rejectRequestsMatching(sock, msg, chatId, title, pick) {
@@ -736,14 +880,31 @@ async function rejectRequestsMatching(sock, msg, chatId, title, pick) {
     if (!result) return;
     const targets = pick(result.buckets);
     if (!targets.length) {
-        return sock.sendMessage(chatId, { text: `لا توجد طلبات مطابقة لـ «${title}».` }, { quoted: msg });
+        return sendInteractiveCard(sock, chatId, {
+            title: 'رفض الطلبات.',
+            body: `لا توجد طلبات مطابقة لـ «${title}» في هذا القروب.`,
+            buttons: [quickButton('إعادة الفحص', '.طلبات')],
+            quoted: sock.privateOrigin ? null : msg,
+        });
     }
     await pacedCall(
         'joinRequest',
         () => sock.groupRequestParticipantsUpdate(chatId, targets.map((x) => x.jid), 'reject'),
         { minGapMs: 300 }
     );
-    return sock.sendMessage(chatId, { text: `تم رفض ${targets.length} طلباً (${title}).` }, { quoted: msg });
+
+    // الرفض يُظهر كل من رُفض بالاسم والمنشن، لا عدداً مجرداً.
+    return sendOutcomeCard(sock, msg, chatId, {
+        title: 'تم الرفض.',
+        headline: `تم رفض ${targets.length} طلباً (${title}):`,
+        entries: targets,
+        buttons: [
+            quickButton('إعادة الفحص', '.طلبات'),
+            quickButton('المتبقي', `.طلبات ${chatId}`),
+        ],
+        fallbackHint: '`.طلبات` لإعادة عرض الطلبات المتبقية',
+        note: 'الحسابات التي لا يظهر رقمها لا يمكن منشنها بالأخضر، لكنها مرفوضة فعلياً.',
+    });
 }
 
 async function sendRequestsScanCard(sock, msg, chatId) {
@@ -788,39 +949,44 @@ async function sendRequestsScanCard(sock, msg, chatId) {
         buckets.blocked.length ? decorRow('⛔', 'محظورون', buckets.blocked.length) : null,
     ].filter(Boolean).join('\n');
 
-    const mentions = [];
-    const body = [
-        DECOR_RULE,
-        header,
-        DECOR_RULE,
-        formatRequestBucket('*أصحاب رابطان أو أكثر*', buckets.double, true, mentions),
-        `*غير المرتبطين*: ${nonLinkedCount(buckets)}`,
-        buckets.blocked.length ? formatRequestBucket('*محظورون*', buckets.blocked, false, mentions) : null,
-    ].filter((x) => x !== null).join('\n\n');
+    // كل الطلبات تُسرد بأسمائها: لا حذف ولا سقف. إن ضاقت البطاقة يُكمَل بتفصيل نصي.
+    const sections = [
+        buildSection('*أصحاب رابطان أو أكثر*', buckets.double, { withDevices: true }),
+        buildSection('*أصحاب رابط واحد*', buckets.single, { withDevices: true }),
+        buildSection('*بلا روابط*', buckets.none),
+        buckets.unverified.length ? buildSection('*تعذر التحقق*', buckets.unverified) : null,
+        buckets.blocked.length ? buildSection('*محظورون*', buckets.blocked) : null,
+    ].filter(Boolean);
+    const totalRows = sections.reduce((sum, section) => sum + section.count, 0);
+    const limit = totalRows <= CARD_MAX_LINES ? Infinity : 3;
+    const { body, mentions } = composeCardBody(sections, limit);
+    const quoted = sock.privateOrigin ? null : msg;
 
     // الرد يبقى في الخاص دائماً: لا تُرسل أي بطاقة إلى القروب.
     const card = await sendInteractiveCard(sock, chatId, {
         title: `فحص الطلبات — ${groupName}`,
-        body,
+        body: [DECOR_RULE, header, DECOR_RULE, body].join('\n\n'),
         mentions,
         buttons: [
-            quickButton('رفض أصحاب الرابطين', '.طلبات رفض_مزدوج'),
+            quickButton('رفض المرتبطين', '.طلبات رفض_مرتبط'),
             quickButton('قبول النظيف', '.طلبات قبول_نظيف'),
             selectMenuButton('إجراءات أخرى', [{
                 title: 'الطلبات',
                 rows: [
-                    { title: 'رفض كل المرتبطين', description: 'رابط واحد أو أكثر', id: '.طلبات رفض_مرتبط' },
+                    { title: 'رفض الرابطين فقط', description: 'من لديه جهازان أو أكثر', id: '.طلبات رفض_مزدوج' },
                     { title: 'فحص وإجراء تلقائي', id: '.طلبات فحص' },
+                    { title: 'قبول الكل', id: '.طلبات قبول' },
                     { title: 'رفض الكل', id: '.طلبات رفض_سؤال' },
                     { title: 'الإعدادات', id: '.طلبات اعدادات' },
                     { title: 'كل القروبات', id: '.طلبات كل' },
                 ],
             }]),
         ],
-        fallbackHint: '`.طلبات رفض_مزدوج` | `.طلبات رفض_مرتبط` | `.طلبات قبول_نظيف`',
-        quoted: sock.privateOrigin ? null : msg,
+        fallbackHint: '`.طلبات رفض_مرتبط` | `.طلبات رفض_مزدوج` | `.طلبات قبول_نظيف`',
+        quoted,
     });
 
+    await sendSectionDetails(sock, chatId, sections, Number.isFinite(limit) ? limit : totalRows, quoted);
     return card;
 }
 
@@ -929,7 +1095,13 @@ async function handleRequestsCommand(sock, msg, args, chatId) {
             () => sock.groupRequestParticipantsUpdate(chatId, targets.map((x) => x.jid), 'approve'),
             { minGapMs: 300 }
         );
-        return sock.sendMessage(chatId, { text: `تم قبول ${targets.length} طلباً نظيفاً (بلا روابط).` }, { quoted: msg });
+        return sendOutcomeCard(sock, msg, chatId, {
+            title: 'تم القبول.',
+            headline: `تم قبول ${targets.length} طلباً نظيفاً (بلا روابط):`,
+            entries: targets,
+            buttons: [quickButton('إعادة الفحص', '.طلبات')],
+            fallbackHint: '`.طلبات` لعرض الطلبات المتبقية',
+        });
     }
 
     if (sub === 'فحص') {
@@ -948,15 +1120,24 @@ async function handleRequestsCommand(sock, msg, args, chatId) {
                 { minGapMs: 300 }
             );
         }
-        return sock.sendMessage(chatId, {
-            text:
-                `🛡️ *نتيجة فحص الطلبات المعلقة (${parsed.length}):*\n\n` +
-                `✅ نظيف (بلا روابط): ${buckets.none.length}\n` +
-                `💻 رابطان أو أكثر: ${buckets.double.length}${guard.rejectLinkedRequests ? ' (تم رفضهم)' : ' (معلق)'}\n` +
-                `📱 رابط واحد: ${buckets.single.length}${guard.rejectLinkedRequests ? ' (تم رفضهم)' : ' (معلق)'}\n` +
-                `❔ تعذر التحقق: ${buckets.unverified.length}\n` +
-                `⛔ محظور/وهمي (تم رفضهم): ${buckets.blocked.length}`,
-        }, { quoted: msg });
+        const summary =
+            `نظيف (بلا روابط): ${buckets.none.length}\n` +
+            `رابطان أو أكثر: ${buckets.double.length}\n` +
+            `رابط واحد: ${buckets.single.length}\n` +
+            `تعذر التحقق: ${buckets.unverified.length}\n` +
+            `محظور/وهمي: ${buckets.blocked.length}`;
+        const rejectTitle = `تم الرفض تلقائياً (${toReject.length})`
+            + `${guard.rejectLinkedRequests ? '' : ' — المحظورون فقط'}:`;
+        return sendOutcomeCard(sock, msg, chatId, {
+            title: `نتيجة الفحص — ${parsed.length} طلباً`,
+            headline: `${summary}\n\n` + (toReject.length ? rejectTitle : 'لم يُرفض أحد في هذه الجولة.'),
+            entries: toReject,
+            buttons: [
+                quickButton('إعادة الفحص', '.طلبات'),
+                quickButton('قبول النظيف', '.طلبات قبول_نظيف'),
+            ],
+            fallbackHint: '`.طلبات` | `.طلبات قبول_نظيف`',
+        });
     }
 
     if (sub === 'قبول' || sub === 'قبول_الكل') {
@@ -986,15 +1167,31 @@ async function handleRequestsCommand(sock, msg, args, chatId) {
                 { minGapMs: 300 }
             );
         }
-        return sock.sendMessage(chatId, {
-            text:
-                `✅ *تم تنفيذ القبول الذكي:*\n` +
-                `• تم قبولهم: ${toApprove.length}\n` +
-                `• تم رفضهم (محظورين/رابطين): ${toReject.length}` +
+        const rejectedSection = buildSection('*المرفوضون*', toReject, { withDevices: true });
+        const approvedSection = buildSection('*المقبولون*', toApprove);
+        const totalRows = toReject.length + toApprove.length;
+        const limit = totalRows <= CARD_MAX_LINES ? Infinity : 3;
+        const composed = composeCardBody([rejectedSection, approvedSection], limit);
+        const card = await sendInteractiveCard(sock, chatId, {
+            title: 'تم تنفيذ القبول الذكي.',
+            body:
+                `تم قبولهم: ${toApprove.length}\n` +
+                `تم رفضهم (محظورين/رابطين): ${toReject.length}` +
                 (!guard.rejectLinkedRequests && guard.autoApproveNoDevice && linked.length
-                    ? `\n• متروكون للمشرفين (رابطو أجهزة): ${linked.length}`
-                    : ''),
-        }, { quoted: msg });
+                    ? `\nمتروكون للمشرفين (رابطو أجهزة): ${linked.length}`
+                    : '') +
+                `\n\n${composed.body}`,
+            mentions: composed.mentions,
+            buttons: [quickButton('إعادة الفحص', '.طلبات')],
+            fallbackHint: '`.طلبات` لعرض ما تبقى',
+            quoted: sock.privateOrigin ? null : msg,
+        });
+        await sendSectionDetails(
+            sock, chatId, [rejectedSection, approvedSection],
+            Number.isFinite(limit) ? limit : totalRows,
+            sock.privateOrigin ? null : msg
+        );
+        return card;
     }
 
     if (sub === 'رفض_سؤال') {
@@ -1007,19 +1204,33 @@ async function handleRequestsCommand(sock, msg, args, chatId) {
                 quickButton('تأكيد الرفض', '.طلبات رفض'),
                 quickButton('إلغاء', '.طلبات'),
             ],
-            quoted: msg,
+            quoted: sock.privateOrigin ? null : msg,
         });
     }
 
     if (sub === 'رفض' || sub === 'رفض_الكل') {
         const result = await loadRequests(sock, msg, chatId);
         if (!result) return;
+        if (!result.parsed.length) {
+            return sendInteractiveCard(sock, chatId, {
+                title: 'رفض الكل.',
+                body: 'لا توجد طلبات معلقة لرفضها.',
+                buttons: [quickButton('رجوع', '.طلبات')],
+                quoted: sock.privateOrigin ? null : msg,
+            });
+        }
         await pacedCall(
             'joinRequest',
             () => sock.groupRequestParticipantsUpdate(chatId, result.parsed.map((p) => p.jid), 'reject'),
             { minGapMs: 300 }
         );
-        return sock.sendMessage(chatId, { text: `تم رفض جميع الطلبات المعلقة (${result.parsed.length}).` }, { quoted: msg });
+        return sendOutcomeCard(sock, msg, chatId, {
+            title: 'تم رفض الكل.',
+            headline: `تم رفض جميع الطلبات المعلقة (${result.parsed.length}):`,
+            entries: result.parsed,
+            buttons: [quickButton('إعادة الفحص', '.طلبات')],
+            fallbackHint: '`.طلبات` لعرض ما تبقى',
+        });
     }
 
     // الفحص الافتراضي: تصنيف واضح لمن لديه رابطان ومن لديه أقل، مع أزرار الإجراء.

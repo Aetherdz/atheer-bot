@@ -8,6 +8,7 @@
 import { getCachedGroupMetadata } from '../../engine/waCache.js';
 import { resolveIdentityAsync, getLinkedDevicesBatch, pureId } from '../../core/identity.js';
 import {
+    atheerCard,
     startAtheerLoader,
     kvRow,
     noteBlock,
@@ -87,16 +88,33 @@ async function scan(sock, chat, group, msg) {
             return loader.finish('نتيجة الكشف.', `${header}\n\n✓ القروب نظيف — لا توجد أجهزة مرتبطة.`);
         }
 
-        const shown = found.slice(0, 25);
-        const rows = shown
-            .map(({ identity, devices }, i) => `${i + 1}. ${identity.label} ⪼〔${devices.size} جهاز〕`)
-            .join('\n');
-        const extra = found.length > 25 ? `\n+${found.length - 25} آخرين` : '';
-        const mentions = shown.map(({ identity }) => identity.mentionJid).filter(Boolean);
+        // كل من ربط جهازاً يُعرض باسمه: لا سقف يخفي أحداً.
+        const rows = found.map(({ identity, devices }, i) => `${i + 1}. ${identity.label} ⪼〔${devices.size} جهاز〕`);
+        const mentions = found.map(({ identity }) => identity.mentionJid).filter(Boolean);
+        const INLINE_MAX = 40;
+        const inlineCount = found.length <= INLINE_MAX ? found.length : 10;
+        const inlineRows = rows.slice(0, inlineCount).join('\n');
+        const restCount = found.length - inlineCount;
 
         // رسالة نهائية واحدة: نحذف رسالة التحميل ونرسل البطاقة بالمنشن، أو نعدّلها
         // إن تعذّر الحذف. لا تُرسل نسخة ثانية بعد التعديل أبداً.
-        await loader.finish('أصحاب الأجهزة المرتبطة.', `${header}\n\n${rows}${extra}`, { mentions });
+        await loader.finish(
+            'أصحاب الأجهزة المرتبطة.',
+            `${header}\n\n${inlineRows}${restCount > 0 ? `\n\n+${restCount} في الرسائل التالية` : ''}`,
+            { mentions: found.slice(0, inlineCount).map(({ identity }) => identity.mentionJid).filter(Boolean) }
+        );
+
+        if (restCount > 0) {
+            const chatId = msg?.key?.remoteJid;
+            for (let i = inlineCount; i < found.length; i += 35) {
+                const slice = found.slice(i, i + 35);
+                const chunkRows = slice.map(({ identity, devices }, k) => `${i + k + 1}. ${identity.label} ⪼〔${devices.size} جهاز〕`);
+                await sock.sendMessage(chatId, {
+                    text: atheerCard('أصحاب الأجهزة — تكملة', chunkRows.join('\n')),
+                    mentions: slice.map(({ identity }) => identity.mentionJid).filter(Boolean),
+                });
+            }
+        }
     } catch (error) {
         await loader.finish('تعذر الفحص.', error?.message || String(error));
     }

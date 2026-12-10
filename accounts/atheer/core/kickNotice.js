@@ -54,7 +54,10 @@ export async function notifyDeviceKicks(sock, groupId, victims, options = {}) {
             );
         } catch { info = null; }
 
-        const mentionJid = info?.mentionJid || victim.jid || victim.pn || null;
+        // المنشن لا يعمل إلا برقم حقيقي؛ معرّف lid لا يُقبل في mentions.
+        const isPn = (jid) => /@(s\.whatsapp\.net|c\.us)$/i.test(String(jid || ''));
+        const mentionJid = [info?.mentionJid, victim.pn, victim.queryJid, victim.jid]
+            .find((jid) => isPn(jid)) || null;
         const label = info?.label || (victim.pure ? `@${victim.pure}` : 'عضو');
         if (mentionJid) mentions.push(mentionJid);
 

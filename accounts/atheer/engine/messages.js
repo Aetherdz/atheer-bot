@@ -14,6 +14,7 @@ import { rawLog, isCommandLogsEnabled } from "../core/logControl.js";
 import { getCommandCooldown, isGroupBotStopped } from "../core/protectionConfig.js";
 import { isGrantedOwner } from "../core/owners.js";
 import { dispatchGroupParticipantsUpdate } from "./groupModerationDispatch.js";
+import { rememberFromKey } from "../core/lid-map.js";
 
 const userCmdCooldowns = new Map(); // pureJid -> lastTimestampMs
 
@@ -663,8 +664,9 @@ async function resolveGroupArg(sock, raw, { adminOnly = false, ids = [] } = {}) 
 
 /**
  * يرسل قائمة اختيار قروب عند استخدام أمر قروب من الخاص.
- * - .طلبات: رسالة نصية مرقّمة، ثم `.طلبات <رقم>` مع فحص الرقم والتأكد منه.
- * - الأوامر الأخرى: بطاقة أزرار كالسابق.
+ * - .طلبات و.سكيب و.رابط: بطاقة أزرار واحدة، والاختيار ينفّذ الأمر على القروب
+ *   مع بقاء كل الردود في الخاص.
+ * - يبقى الاختيار بالرقم أو بمعرّف القروب مدعوماً كمسار احتياطي.
  */
 async function sendPrivateGroupPicker(sock, chatId, command, msg, prefix, sender = null, isOwner = false, { invalid = null } = {}) {
   // .طلبات و.سكيب: كل قروبات البوت بلا شرط عضوية المرسل أو إشرافه فيها.
@@ -685,22 +687,6 @@ async function sendPrivateGroupPicker(sock, chatId, command, msg, prefix, sender
           ? "لا توجد قروبات يشارك فيها البوت وأنت مشرف فيها.\nتأكد أنك مشرف في القروب وأن بيانات الأعضاء متاحة."
           : "لا توجد قروبات يشارك فيها البوت حالياً."
       ),
-    }, { quoted: msg });
-  }
-
-  // .طلبات: قائمة نصية بسيطة + اختيار برقم مع فحص الرقم قبل التنفيذ.
-  if (command === "طلبات") {
-    const invalidText = invalid
-      ? `الرقم «${toWesternDigits(String(invalid))}» غير موجود في القائمة.\n\n`
-      : "";
-    const lines = entries.map((entry, index) => `${index + 1}. ${nameOf(entry)}`);
-    const body = `${invalidText}قروبات البوت التي يمكنك فحص طلباتها:\n\n${lines.join("\n")}\n\n`
-      + `أرسل رقم القروب ليُفحص ويتأكد:\n${prefix}طلبات <الرقم>\n`
-      + `مثال: ${prefix}طلبات 1`
-      + (currentTarget ? `\n\nالمحدد حالياً: \`${currentTarget}\`` : "")
-      + (all.length > entries.length ? `\n\nلديك ${all.length} قروباً؛ تُعرض أول ${entries.length}. استخدم \`${prefix}طلبات <jid>\` للباقي.` : "");
-    return safeSendMessage(sock, chatId, {
-      text: atheerCard("اختيار قروب.", body),
     }, { quoted: msg });
   }
 
@@ -726,21 +712,30 @@ async function sendPrivateGroupPicker(sock, chatId, command, msg, prefix, sender
     ? "هذا الأمر يجلب رابط دعوة قروب واحد من قروباتك التي أنت مشرف فيها."
     : command === "سكيب"
       ? "هذا الأمر يفحص الطلبات أو الأعضاء في أي قروب يدخله البوت، ثم تستثني الأرقام التي تختارها."
-      : "هذا الأمر يفحص طلبات قروب واحد من قروباتك التي أنت مشرف فيها.";
+      : "هذا الأمر يفحص طلبات قروب واحد من كل قروبات البوت.";
+  const invalidText = invalid
+    ? `الرقم «${toWesternDigits(String(invalid))}» غير موجود في القائمة.\n\n`
+    : "";
+  // قائمة مرقّمة داخل النص أيضاً: تبقى مرجعاً واضحاً لو فشلت الأزرار على جهاز ما،
+  // ويمكن دائماً الاختيار بالرقم أو بمعرّف القروب.
+  const numbered = command === "طلبات"
+    ? "\n\n*قروبات البوت:*\n" + entries.map((entry, index) => `${index + 1}. ${nameOf(entry)}`).join("\n")
+    : "";
   return sendInteractiveCard(sock, chatId, {
     title: adminOnly ? "اختر قروباً أنت مشرف فيه." : `تنفيذ .${command} في قروب.`,
     body:
+      invalidText +
       (adminOnly
         ? `${purpose} اختر القروب من القائمة، أو اكتب رقمه في الأمر.`
-        : "هذا الأمر يخص قروباً واحداً. اختر القروب من الزر وسيُنفَّذ عليه،"
-          + " والرد يصلك هنا في الخاص.")
+        : `${purpose} اختر القروب من زر القائمة، وسيُنفَّذ عليه مع بقاء الرد هنا في الخاص.`)
+      + numbered
       + (current ? `\n\nالمحدد حالياً: \`${current}\`` : "")
       + (all.length > entries.length ? `\n\nلديك ${all.length} قروباً؛ تُعرض أول ${entries.length}. استخدم \`${prefix}${command} <jid>\` للباقي.` : ""),
     buttons: [
       selectMenuButton("اختر القروب", sections),
       quickButton("إلغاء التحديد", `${prefix}الهدف ازالة`),
     ],
-    fallbackHint: "اضغط اختيار القروب، أو أرسل الأمر مع معرّف القروب، أو `.الهدف ازالة` للإلغاء.",
+    fallbackHint: "اضغط زر «اختر القروب»، أو أرسل الأمر مع معرّف القروب، أو `.الهدف ازالة` للإلغاء.",
     quoted: msg,
   });
 }
@@ -749,6 +744,9 @@ async function processSingleMessage(sock, msg) {
   if (!msg.message || !msg.key) return;
 
   const chatId = msg.key.remoteJid;
+
+  // كل رسالة تحمل غالباً (lid + رقم) لنفس المرسل: نثبّتها ليعمل المنشن الأخضر لاحقاً.
+  try { rememberFromKey(msg.key); } catch { /* identity harvest is best-effort */ }
 
   const isGroup = chatId.endsWith("@g.us");
   const messageText = extractMessageInput(msg);

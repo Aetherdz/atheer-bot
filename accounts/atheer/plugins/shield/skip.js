@@ -18,6 +18,7 @@ import {
 } from '../../core/botLinkProtection.js';
 import { getCachedGroupMetadata, isGroupAdminFast, normalizePureId } from '../../engine/waCache.js';
 import { checkUsersLinkedDevices, scanRequestsForSkip } from './join-guard.js';
+import { rememberFromParticipants, resolvePnJidForLid } from '../../core/lid-map.js';
 import {
     atheerCard,
     sendInteractiveCard,
@@ -89,8 +90,22 @@ function inputIds(args, msg) {
 
 /** يجمع كل من ربط جهازاً/بوتاً في القروب (باستثناء المشرفين والبوت والأونر والمستثنين). */
 async function collectLinkedMembers(sock, chatId) {
-    const meta = await getCachedGroupMetadata(sock, chatId);
-    const participants = Array.isArray(meta?.participants) ? meta.participants : [];
+    let meta = await getCachedGroupMetadata(sock, chatId);
+    let participants = Array.isArray(meta?.participants) ? meta.participants : [];
+    // قائمة المشاركة المختصرة قد تخلو من phoneNumber لأصحاب lid؛
+    // الجلب الكامل يحمل الرقم فيصبح المنشن أخضر حقيقياً بدل معرّف lid.
+    const needsNumbers = participants.some((p) => p && String(p.id || '').endsWith('@lid') && !p.phoneNumber && !p.phone_number);
+    if (needsNumbers) {
+        try {
+            const full = await getCachedGroupMetadata(sock, chatId, { forceRefresh: true });
+            if (Array.isArray(full?.participants) && full.participants.length) {
+                meta = full;
+                participants = full.participants;
+                rememberFromParticipants(participants);
+            }
+        } catch {}
+    }
+
     const botPure = normalizePureId(sock?.user?.id);
     const skipped = new Set(getSkippedMembers(chatId));
 
@@ -108,23 +123,40 @@ async function collectLinkedMembers(sock, chatId) {
         ].filter(Boolean).map(String);
         if (!ids.length) continue;
 
-        const pure = normalizePureId(participant.phoneNumber || ids[0]);
+        const pn = String(participant.phoneNumber || '').endsWith('@s.whatsapp.net')
+            ? String(participant.phoneNumber)
+            : (ids.find((id) => id.endsWith('@s.whatsapp.net')) || '');
+        const pure = normalizePureId(pn || ids[0]);
         if (!pure) continue;
         if (botPure && pure === botPure) continue;
         if (OWNER_NUMBER && pure === OWNER_NUMBER) continue;
         if (skipped.has(pure)) continue;
         if (ids.some((id) => skipped.has(normalizePureId(id)))) continue;
 
-        const queryJid = String(participant.phoneNumber
-            || ids.find((id) => id.endsWith('@s.whatsapp.net'))
-            || ids[0]);
+        const queryJid = pn || ids.find((id) => id.endsWith('@s.whatsapp.net')) || ids[0];
         candidatesList.push({
             pure,
+            pn,
             jid: String(participant.id || queryJid),
             queryJid,
             candidates: ids,
             name: String(participant.notify || participant.name || '').trim(),
         });
+    }
+
+    // لمن بقي بلا رقم: نحاول حله من السجل/الجلسة قبل عرض القائمة.
+    const unresolved = candidatesList.filter((entry) => !entry.pn);
+    if (unresolved.length) {
+        await Promise.all(unresolved.map(async (entry) => {
+            try {
+                const resolved = await resolvePnJidForLid(sock, entry.jid || entry.queryJid);
+                if (resolved) {
+                    entry.pn = resolved;
+                    entry.queryJid = resolved;
+                    if (!entry.candidates.includes(resolved)) entry.candidates.push(resolved);
+                }
+            } catch {}
+        }));
     }
 
     if (!candidatesList.length) {
@@ -134,7 +166,7 @@ async function collectLinkedMembers(sock, chatId) {
     const devMap = await checkUsersLinkedDevices(sock, candidatesList.map((entry) => entry.queryJid));
     const found = [];
     for (const entry of candidatesList) {
-        const info = devMap.get(entry.pure);
+        const info = devMap.get(entry.pure) || devMap.get(normalizePureId(entry.queryJid));
         if (!info?.verified || !info.hasLinkedDevice) continue;
         found.push({ ...entry, linkedDevices: info.linkedDevices || [] });
     }
@@ -142,24 +174,25 @@ async function collectLinkedMembers(sock, chatId) {
     return { groupName: String(meta?.subject || chatId), scanned: candidatesList.length, found };
 }
 
-/** منشن أخضر إن أمكن (رقم حقيقي فقط)، وإلا عرض الرقم نصاً. */
+/** منشن أخضر إن أمكن (رقم حقيقي فقط)، وإلا الاسم أو لاحقة قصيرة بدل lid الخام. */
 function mentionOf(entry) {
-    if (String(entry.queryJid || '').endsWith('@s.whatsapp.net')) return entry.queryJid;
-    if (String(entry.jid || '').endsWith('@s.whatsapp.net')) return entry.jid;
+    if (String(entry?.pn || '').endsWith('@s.whatsapp.net')) return entry.pn;
+    if (String(entry?.queryJid || '').endsWith('@s.whatsapp.net')) return entry.queryJid;
+    if (String(entry?.jid || '').endsWith('@s.whatsapp.net')) return entry.jid;
     return '';
 }
 
 function displayTag(entry, index) {
     const mention = mentionOf(entry);
+    const name = entry.name ? ` (${entry.name})` : '';
     const label = mention
         ? `@${normalizePureId(mention)}`
-        : `\`${entry.pure}\``;
-    const name = entry.name ? ` (${entry.name})` : '';
+        : (entry.name || `عضو ${String(entry.pure || '').slice(-4)}`);
     const count = Array.isArray(entry.linkedDevices)
         ? entry.linkedDevices.length
         : (Number.isFinite(entry.count) ? entry.count : null);
     const devices = count === null ? 'تعذر التحقق' : formatArabicDeviceCount(count);
-    return `${index}. ${label}${name} — ${devices}`;
+    return `${index}. ${label}${mention ? name : ''} — ${devices}`;
 }
 
 /** يُزيل رسالة التحميل بعد انتهاء الفحص. */

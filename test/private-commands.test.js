@@ -166,7 +166,7 @@ test('وضع النخبة on: أونر ممنوح بـ @lid فقط يتخطى ا
     owners.removeGrantedOwners([LID]);
 });
 
-test('وضع النخبة off: أمر قروب من الخاص يعرض قائمة نصية مرقّمة', async () => {
+test('وضع النخبة off: أمر قروب من الخاص يعرض أزرار اختيار القروب', async () => {
     const { sock, sent } = makeHarness();
 
     const replies = await run(sock, sent, message('.طلبات'));
@@ -174,10 +174,12 @@ test('وضع النخبة off: أمر قروب من الخاص يعرض قائم
     assert.equal(replies[0].jid, STRANGER, 'الرد يبقى في الخاص');
 
     const body = String(replies[0].text);
-    assert.equal(replies[0].interactiveButtons, undefined, 'طلبات صار نصياً بلا أزرار');
-    assert.ok(body.includes('1. القروب الأول'), 'الرقم والاسم الأول');
-    assert.ok(body.includes('2. القروب الثاني'), 'الرقم والاسم الثاني');
-    assert.ok(body.includes('.طلبات <الرقم>'), 'تعليمات الاختيار بالرقم');
+    assert.ok(Array.isArray(replies[0].interactiveButtons), 'الاختيار صار بأزرار');
+    const ids = JSON.stringify(replies[0].interactiveButtons);
+    assert.ok(ids.includes(`.طلبات ${GROUP_A}`), 'زر القروب الأول');
+    assert.ok(ids.includes(`.طلبات ${GROUP_B}`), 'زر القروب الثاني');
+    assert.ok(body.includes('1. القروب الأول'), 'القائمة النصية تبقى مرجعاً');
+    assert.ok(body.includes('2. القروب الثاني'), 'القائمة النصية تبقى مرجعاً');
 });
 
 test('منتقي أوامر القروبات يعرض كل قروب مرة واحدة ويقبل الاختيار بالرقم', async () => {

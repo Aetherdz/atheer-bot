@@ -25,6 +25,7 @@ const engine = await import('../accounts/atheer/engine/messages.js');
 const protection = await import('../accounts/atheer/core/protectionConfig.js');
 const joinGuard = await import('../accounts/atheer/plugins/shield/join-guard.js');
 const waCache = await import('../accounts/atheer/engine/waCache.js');
+const lidMap = await import('../accounts/atheer/core/lid-map.js');
 
 const ADMIN = '213599999999@s.whatsapp.net';
 const GROUP_A = '120363400000000001@g.us';
@@ -154,6 +155,7 @@ test.beforeEach(() => {
     joinGuard.clearDeviceCheckCache();
     joinGuard.clearIdentityCache();
     waCache.groupMetaStore.clear();
+    lidMap.resetLidMap();
     // نُبقي الهدف محدداً بين الاختبارات؛ لذا نمسحه قبل كل حالة عبر .الهدف.
 });
 
@@ -234,15 +236,16 @@ test('فحص طلبات القروب يمنشن الطلبات ويصنّف ال
     assert.equal(card.jid, ADMIN, 'البطاقة تُرسل إلى الخاص لا إلى القروب');
     assert.ok(!replies.some((r) => r.jid === GROUP_A), 'لا يُرسل أي شيء إلى القروب');
     const text = String(card.text || '');
-    // منشنات حقيقية لأصحاب الرابطين فقط، وبلا سرد لغير المرتبطين.
+    // كل الطلبات تُسرد بأسمائها ومنشناتها، لا أعداداً مجردة.
     assert.match(text, /@213111111111/);
-    assert.ok(!text.includes('@213222222222'), 'لا تُسرد أسماء غير المرتبطين');
-    assert.ok(!text.includes('@213333333333'), 'لا تُسرد أسماء غير المرتبطين');
-    assert.ok(!text.includes('@213444444444'), 'لا تُسرد أسماء غير المرتبطين');
+    assert.match(text, /@213222222222/);
+    assert.match(text, /@213333333333/);
+    assert.match(text, /@213444444444/);
     assert.ok(!text.includes('+213111111111'), 'لا أرقام بصيغة +');
-    assert.ok(Array.isArray(card.mentions) && card.mentions.includes(REQ_DOUBLE), 'منشن صاحب الجهازين');
-    assert.deepEqual(card.mentions.filter((j) => j !== REQ_DOUBLE), [], 'المنشنات لأصحاب الرابطين فقط');
-    assert.match(text, /غير المرتبطين\*: 3/, 'عدد غير المرتبطين فقط');
+    assert.ok(Array.isArray(card.mentions), 'قائمة منشنات');
+    for (const jid of [REQ_DOUBLE, REQ_SINGLE, REQ_NONE, REQ_UNKNOWN]) {
+        assert.ok(card.mentions.includes(jid), `منشن حقيقي لـ ${jid}`);
+    }
     // الأجهزة المرتبطة فقط هي التي تُعدّ.
     assert.match(text, /جهازان/);
     assert.match(text, /رابط واحد/);
@@ -250,7 +253,8 @@ test('فحص طلبات القروب يمنشن الطلبات ويصنّف ال
     assert.match(text, /تعذر التحقق/);
 
     const ids = allButtonIds(card).concat(buttonsOf(card).map((r) => r.id));
-    assert.ok(ids.includes('.طلبات رفض_مزدوج'), 'زر رفض أصحاب الرابطين');
+    assert.ok(ids.includes('.طلبات رفض_مرتبط'), 'زر رفض كل المرتبطين');
+    assert.ok(ids.includes('.طلبات رفض_مزدوج'), 'اختيار رفض الرابطين فقط');
     assert.ok(ids.includes('.طلبات قبول_نظيف'), 'زر قبول النظيف');
 });
 
@@ -285,6 +289,86 @@ test('طلب بـ lid يُحل إلى رقمه بعد USync ويُمنشن به'
     assert.ok(Array.isArray(card.mentions) && card.mentions.includes(PN), 'منشن بالرقم الحقيقي لا بالـ lid');
     assert.ok(!text.includes('@999999999901'), 'لا يُعرض lid خام');
     assert.match(text, /جهازان/);
+});
+
+test('رفض المرتبطين يُظهر أسماء من رُفض بمنشنات حقيقية', async () => {
+    const { sock, sent, updates } = makeHarness();
+    await run(sock, sent, message('.الهدف ازالة'), 250);
+    await run(sock, sent, message(`.طلبات ${GROUP_A}`), 1400);
+
+    const replies = await run(sock, sent, message('.طلبات رفض_مرتبط'), 1400);
+    assert.equal(replies.length, 1);
+    const card = replies[0];
+    assert.equal(card.jid, ADMIN, 'كل شيء في الخاص');
+    const text = String(card.text || '');
+    assert.match(text, /تم رفض 2 طلباً/);
+    assert.match(text, /@213111111111/, 'اسم/منشن صاحب الجهازين');
+    assert.match(text, /@213222222222/, 'اسم/منشن صاحب الجهاز الواحد');
+    assert.ok(Array.isArray(card.mentions), 'قائمة منشنات');
+    assert.ok(card.mentions.includes(REQ_DOUBLE), 'منشن صاحب الجهازين حقيقي');
+    assert.ok(card.mentions.includes(REQ_SINGLE), 'منشن صاحب الجهاز الواحد حقيقي');
+
+    const reject = updates.filter((u) => u.action === 'reject').pop();
+    assert.deepEqual(reject.participants.sort(), [REQ_DOUBLE, REQ_SINGLE].sort(), 'رفض كل من ربط جهازاً');
+});
+
+test('طلب يحمل phone_number مع lid يُمنشن بالرقم مباشرة بلا انتظار أي خريطة', async () => {
+    const { sock, sent } = makeHarness();
+    await run(sock, sent, message('.الهدف ازالة'), 250);
+
+    const LID = '999999999902@lid';
+    const PN = '213777777777@s.whatsapp.net';
+    sock.groupRequestParticipantsList = async () => ([{ jid: LID, phone_number: PN }]);
+    sock.signalRepository = { lidMapping: { getPNForLID: async () => null } };
+    sock.getUSyncDevices = async () => (['213777777777:0@s.whatsapp.net', '213777777777:2@s.whatsapp.net']);
+
+    const replies = await run(sock, sent, message(`.طلبات ${GROUP_A}`), 1800);
+    const card = replies.find((r) => r.jid === ADMIN);
+    assert.ok(card, 'البطاقة في الخاص');
+    const text = String(card.text || '');
+    assert.match(text, /@213777777777/, 'المنشن بالرقم الحقيقي من phone_number');
+    assert.ok(card.mentions.includes(PN), 'jid المنشن رقم حقيقي');
+    assert.ok(!text.includes('@999999999902'), 'لا يُعرض lid خام');
+});
+
+test('بطاقة الفحص تعرض كل الأسماء بلا سقف حتى لو تجاوزت حجم البطاقة', async () => {
+    const { sock, sent } = makeHarness();
+    await run(sock, sent, message('.الهدف ازالة'), 250);
+
+    const numbers = Array.from({ length: 24 }, (_, i) => `21390000${String(i).padStart(4, '0')}`);
+    const jids = numbers.map((n) => `${n}@s.whatsapp.net`);
+    sock.groupRequestParticipantsList = async () => jids.map((jid) => ({ jid }));
+    sock.getUSyncDevices = async () => jids.map((jid) => `${jid.split('@')[0]}:0@s.whatsapp.net`);
+
+    const replies = await run(sock, sent, message(`.طلبات ${GROUP_A}`), 2400);
+    assert.ok(!replies.some((r) => r.jid === GROUP_A), 'لا شيء يذهب إلى القروب');
+    const all = replies.map((r) => String(r.text || '')).join('\n');
+    for (const jid of jids) {
+        assert.ok(all.includes(`@${jid.split('@')[0]}`), `الاسم ${jid} ظاهر كاملاً`);
+    }
+    const mentioned = new Set(replies.flatMap((r) => r.mentions || []));
+    for (const jid of jids) assert.ok(mentioned.has(jid), `منشن حقيقي لـ ${jid}`);
+});
+
+test('رفض المرتبطين يُظهر اثني عشر اسماً كاملة في البطاقة والتفصيل', async () => {
+    const { sock, sent, updates } = makeHarness();
+    await run(sock, sent, message('.الهدف ازالة'), 250);
+
+    const numbers = Array.from({ length: 12 }, (_, i) => `21380000${String(i).padStart(4, '0')}`);
+    const jids = numbers.map((n) => `${n}@s.whatsapp.net`);
+    sock.groupRequestParticipantsList = async () => jids.map((jid) => ({ jid }));
+    sock.getUSyncDevices = async () => jids.map((jid) => `${jid.split('@')[0]}:5@s.whatsapp.net`);
+
+    await run(sock, sent, message(`.طلبات ${GROUP_A}`), 2400);
+    const replies = await run(sock, sent, message('.طلبات رفض_مرتبط'), 2400);
+    assert.ok(!replies.some((r) => r.jid === GROUP_A), 'الرفض والتقرير في الخاص فقط');
+    const all = replies.map((r) => String(r.text || '')).join('\n');
+    assert.match(all, /تم رفض 12 طلباً/);
+    for (const jid of jids) {
+        assert.ok(all.includes(`@${jid.split('@')[0]}`), `اسم ${jid} ظاهر كاملاً`);
+    }
+    const reject = updates.filter((u) => u.action === 'reject').pop();
+    assert.equal(reject.participants.length, 12, 'رفض كل المرتبطين فعلياً');
 });
 
 test('رفض أصحاب الرابطين يرفض فقط من لديه جهازان مرتبطان', async () => {
