@@ -14,6 +14,8 @@ import {
     sendInteractiveCard,
     selectMenuButton,
     quickButton,
+    DECOR_RULE,
+    decorRow,
 } from '../../core/ui.js';
 
 const command = {
@@ -75,10 +77,10 @@ async function scan(sock, chat, group, msg) {
             .sort((a, b) => b.devices.size - a.devices.size);
 
         const header = [
-            kvRow('الـقـروب', meta?.subject || group),
-            kvRow('الأعـضـاء', participants.length),
-            kvRow('رابـطـو أجـهـزة', found.length),
-            ...(failed ? [kvRow('تـعـذر الـفـحـص', failed)] : []),
+            decorRow('🏷️', 'الـقـروب', meta?.subject || group),
+            decorRow('👥', 'الأعـضـاء', participants.length),
+            decorRow('🔗', 'رابـطـو أجـهـزة', found.length),
+            ...(failed ? [decorRow('❓', 'تـعـذر الـفـحـص', failed)] : []),
         ].join('\n');
 
         if (!found.length) {

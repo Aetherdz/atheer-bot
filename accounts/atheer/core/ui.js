@@ -44,7 +44,7 @@ export const OFFICIAL_SITE_URL = 'https://atheer-bot.vercel.app';
 export const DEV_BUTTON = {
     name: 'cta_url',
     buttonParamsJson: JSON.stringify({
-        display_text: 'Dev',
+        display_text: 'DEV 🍷',
         url: DEV_WHATSAPP_URL,
         landing_page_url: DEV_WHATSAPP_URL,
         merchant_url: DEV_WHATSAPP_URL,

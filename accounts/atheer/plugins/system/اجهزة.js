@@ -5,7 +5,7 @@
 // ══════════════════════════════════════════════════════════════
 
 import { forceDeviceCheck, getDeviceMonitorState } from '../../engine/deviceMonitor.js';
-import { startAtheerLoader, progressBar, formatArabicDeviceCount } from '../../core/ui.js';
+import { startAtheerLoader, formatArabicDeviceCount, DECOR_RULE, decorRow } from '../../core/ui.js';
 
 const Atheer = {
     command:     ['اجهزة', 'الاجهزة', 'devices'],
@@ -120,18 +120,14 @@ async function execute({ sock, msg }) {
             ? Math.round(Number(state.effectiveIntervalMs) / 1000)
             : intervalSec + (backoffMs ? Math.round(backoffMs / 1000) : 0);
 
-        let body = `${progressBar(100)}\n\n`;
-        body += `🛰️ *المراقب التلقائي:* ${enabled ? 'مفعّل ✅' : 'متوقف ⛔'}\n`;
-        body += intervalSec
-            ? `⏱️ *فترة الفحص:* كل ${intervalSec} ثانية\n`
-            : `⏱️ *فترة الفحص:* غير محددة\n`;
+        const summaryRows = [
+            decorRow('🛰️', 'الـمـراقـب الـتـلقـائـي', enabled ? 'مفعّل' : 'متوقف'),
+            decorRow('⏱️', 'فـتـرة الـفـحـص', intervalSec ? `كل ${intervalSec} ثانية` : 'غير محددة'),
+            backoffMs > 0 ? decorRow('⚠️', 'تـبـاطـؤ الـضـغـط', `${effectiveSec} ثانية`) : null,
+            state.lastCheckedAt ? decorRow('🕐', 'آخـر فـحـص نـاجـح', fmtTime(state.lastCheckedAt)) : null,
+        ].filter(Boolean);
 
-        if (backoffMs > 0) {
-            body += `⚠️ *تباطؤ بسبب الضغط:* الفترة الفعلية ${effectiveSec} ثانية\n`;
-        }
-        if (state.lastCheckedAt) {
-            body += `🕐 *آخر فحص ناجح:* ${fmtTime(state.lastCheckedAt)}\n`;
-        }
+        let body = `${DECOR_RULE}\n${summaryRows.join('\n')}\n${DECOR_RULE}`;
 
         const addedNow = Array.isArray(checkResult?.added) ? checkResult.added : [];
         if (addedNow.length) {

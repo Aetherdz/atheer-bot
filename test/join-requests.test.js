@@ -148,6 +148,7 @@ test.beforeEach(() => {
     setMode('off');
     protection.setCommandCooldown({ enabled: false, seconds: 0 });
     joinGuard.clearDeviceCheckCache();
+    joinGuard.clearIdentityCache();
     // نُبقي الهدف محدداً بين الاختبارات؛ لذا نمسحه قبل كل حالة عبر .الهدف.
 });
 

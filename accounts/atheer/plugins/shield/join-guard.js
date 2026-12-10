@@ -57,9 +57,17 @@ const Atheer = {
 const deviceCheckCache = new Map(); // pureId -> { hasLinkedDevice, devices, verified, expiresAt }
 const DEVICE_CHECK_TTL_MS = 20_000;
 
+// كاش حل الهوية lid → رقم (5 دقائق) حتى لا يتكرر نفس الاستعلام مع كل فحص طلبات.
+const identityCache = new Map(); // pureId -> { pnJid, mentionJid, expiresAt }
+const IDENTITY_TTL_MS = 5 * 60_000;
+
 // للاختبارات: تفريغ كاش فحص الأجهزة لإعادة قراءة الحالة من واتساب فوراً.
 export function clearDeviceCheckCache() {
     deviceCheckCache.clear();
+}
+
+export function clearIdentityCache() {
+    identityCache.clear();
 }
 
 function extractParticipantInfo(entry) {
@@ -547,9 +555,20 @@ async function resolveRequestIdentities(sock, gid, parsed) {
     if (!parsed.length) return;
     let meta = null;
     try { meta = await getCachedGroupMetadata(sock, gid); } catch {}
+    const now = Date.now();
     await Promise.all(parsed.map(async (info) => {
         if (info.pn) {
             info.mentionJid = info.pn;
+            return;
+        }
+        const key = normalizePureId(info.lid || info.jid);
+        const cached = key ? identityCache.get(key) : null;
+        if (cached && cached.expiresAt > now) {
+            if (cached.pnJid) {
+                info.pn = cached.pnJid;
+                info.pure = normalizePureId(cached.pnJid);
+            }
+            info.mentionJid = cached.mentionJid || info.jid;
             return;
         }
         try {
@@ -559,6 +578,13 @@ async function resolveRequestIdentities(sock, gid, parsed) {
                 info.pure = normalizePureId(id.pnJid);
             }
             info.mentionJid = id?.mentionJid || info.jid;
+            if (key) {
+                identityCache.set(key, {
+                    pnJid: id?.pnJid || '',
+                    mentionJid: info.mentionJid,
+                    expiresAt: now + IDENTITY_TTL_MS,
+                });
+            }
         } catch {
             info.mentionJid = info.jid;
         }

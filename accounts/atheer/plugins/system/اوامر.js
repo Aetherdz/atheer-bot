@@ -167,7 +167,7 @@ async function execute({ sock, msg, args, sender }) {
         title: 'أوامر أثير.',
         body: welcomeBody(index, sender?.name || msg.pushName || 'عضو'),
         buttons: [
-            selectMenuButton('اختر القسم', [{
+            selectMenuButton('MENU 📁', [{
                 title: 'الأقسام',
                 rows: [
                     { title: 'الحماية', id: `${p}اوامر حماية` },
