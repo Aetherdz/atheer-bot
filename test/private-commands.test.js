@@ -364,7 +364,7 @@ test('قروب في كاش الميتاداتا لا يُرجعه استعلام
     }
 });
 
-test('قائمة .طلبات تكشف فجوة العدد عندما يُستبعد قروب لست مشرفاً فيه', async () => {
+test('قائمة .طلبات تعرض كل قروبات البوت بلا شرط الإشراف وبلا ملاحظة فجوة', async () => {
     const { sock, sent } = makeHarness();
     sock.groupFetchAllParticipating = async () => ({
         [GROUP_A]: {
@@ -382,10 +382,8 @@ test('قائمة .طلبات تكشف فجوة العدد عندما يُستب�
     const replies = await run(sock, sent, message('.طلبات'));
     const body = String(replies[0].text);
     assert.ok(body.includes('قروب إشرافي'));
-    assert.ok(!body.includes('قروب عضو عادي'));
-    assert.ok(body.includes('ملاحظة'), 'تظهر ملاحظة الفجوة');
-    assert.match(body, /مشارك في 2/);
-    assert.match(body, /تظهر لك 1/);
+    assert.ok(body.includes('قروب عضو عادي'), 'يظهر ولو لم يكن المرسل مشرفاً فيه');
+    assert.ok(!body.includes('ملاحظة'), 'لا توجد ملاحظة فجوة بعد عرض كل القروبات');
 });
 
 test('بيانات قروب ناقصة بلا علامة إشراف: يظهر بدل إسقاطه', async () => {
@@ -422,7 +420,7 @@ test('بيانات ناقصة وجسر lid→رقم: يُضم القروب ول�
     assert.ok(String(replies[0].text).includes('قروب جسر عضو'));
 });
 
-test('عضو عادي معلوم في قروب لا يظهر في قائمة .طلبات', async () => {
+test('عضو عادي معلوم في قروب يظهر في قائمة .طلبات', async () => {
     const { sock, sent } = makeHarness();
     sock.groupFetchAllParticipating = async () => ({
         [GROUP_A]: {
@@ -433,7 +431,7 @@ test('عضو عادي معلوم في قروب لا يظهر في قائمة .ط
     });
 
     const replies = await run(sock, sent, message('.طلبات'));
-    assert.ok(!String(replies[0].text).includes('قروب عضو عادي'));
+    assert.ok(String(replies[0].text).includes('قروب عضو عادي'));
 });
 
 test('رقم غير موجود في قائمة .طلبات يُفحص ويُرفض برسالة واضحة مع القائمة', async () => {

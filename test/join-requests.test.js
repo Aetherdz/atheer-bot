@@ -158,7 +158,7 @@ test.after(() => {
     protection.reloadProtectionConfig();
 });
 
-test('.طلبات من الخاص يعرض فقط القروبات التي المرسل مشرف فيها', async () => {
+test('.طلبات من الخاص يعرض كل قروبات البوت بلا شرط الإشراف', async () => {
     const { sock, sent } = makeHarness();
     await run(sock, sent, message('.الهدف ازالة'), 250);
 
@@ -167,15 +167,15 @@ test('.طلبات من الخاص يعرض فقط القروبات التي ال
     assert.equal(replies[0].jid, ADMIN, 'الرد في الخاص');
 
     const body = String(replies[0].text);
-    assert.ok(body.includes('قروب الإشراف'), 'القروب الذي المرسل مشرف فيه');
-    assert.ok(!body.includes('قروب آخر'), 'لا يعرض قروباً ليس مشرفاً فيه');
+    assert.ok(body.includes('قروب الإشراف'), 'قروب الإشراف');
+    assert.ok(body.includes('قروب آخر'), 'قروب لا إشراف للمرسل فيه يظهر أيضاً');
 });
 
-test('يجلب بيانات القروب من جديد عندما تكون بيانات المشاركين ناقصة', async () => {
+test('يجلب بيانات القروب الناقصة ويظهرها في قائمة .طلبات', async () => {
     const { sock, sent } = makeHarness();
     await run(sock, sent, message('.الهدف ازالة'), 250);
 
-    // بيانات القائمة بلا أعضاء: يجب ألا تُسقط القروب من قائمة الإشراف.
+    // بيانات القائمة بلا أعضاء: يجب ألا تُسقط القروب من قائمة كل القروبات.
     sock.groupFetchAllParticipating = async () => ({
         [GROUP_A]: { id: GROUP_A, subject: 'قروب بلا أعضاء' },
         [GROUP_B]: {
@@ -194,11 +194,11 @@ test('يجلب بيانات القروب من جديد عندما تكون بي�
 
     const replies = await run(sock, sent, message('.طلبات'));
     const body = String(replies[0].text);
-    assert.ok(body.includes('قروب بلا أعضاء'), 'يُضم القروب بعد جلب بياناته المبتورة');
-    assert.ok(!body.includes('قروب آخر'), 'لا يُضم قروب لا إشراف للمرسل فيه');
+    assert.ok(body.includes('قروب بلا أعضاء'), 'يُضم القروب ولو كانت بياناته مبتورة');
+    assert.ok(body.includes('قروب آخر'), 'كل القروبات تظهر بلا شرط الإشراف');
 });
 
-test('يتعرّف على إشرافك عندما تُخزَّن هويتك في القروب بـ lid فقط', async () => {
+test('يعرض قروباً تُخزَّن فيه الهوية بـ lid فقط في قائمة .طلبات', async () => {
     const { sock, sent } = makeHarness();
     await run(sock, sent, message('.الهدف ازالة'), 250);
 
@@ -216,7 +216,7 @@ test('يتعرّف على إشرافك عندما تُخزَّن هويتك في
 
     const replies = await run(sock, sent, message('.طلبات', { fromMe: true, jid: ADMIN }));
     const body = String(replies[0].text);
-    assert.ok(body.includes('قروب يخزّن المشرف بـ lid'), 'يُطابق lid المشرف برقم حساب البوت');
+    assert.ok(body.includes('قروب يخزّن المشرف بـ lid'), 'يظهر بلا اعتماد على صيغة هوية المرسل');
 });
 
 test('فحص طلبات القروب يمنشن الطلبات ويصنّف الرابطين وغيرهم أسفلهم', async () => {
@@ -309,7 +309,7 @@ test('قبول النظيف يقبل فقط من لا يملك أي رابط ج�
     assert.deepEqual(approve.participants, [REQ_NONE], 'قبول من بلا أي رابط فقط');
 });
 
-test('اختيار .طلبات برقم يستخدم ترتيب قروبات الإشراف لا كل القروبات', async () => {
+test('اختيار .طلبات برقم يستخدم ترتيب كل قروبات البوت', async () => {
     const { sock, sent, listCalls } = makeHarness();
     await run(sock, sent, message('.الهدف ازالة'), 250);
 
@@ -327,14 +327,17 @@ test('اختيار .طلبات برقم يستخدم ترتيب قروبات ا�
         },
     });
 
-    const replies = await run(sock, sent, message('.طلبات 1'), 1600);
-    assert.equal(replies.length, 2, 'بطاقة القروب + ملاحظة الخاص');
-    assert.ok(replies.some((r) => r.jid === GROUP_A), 'البطاقة في القروب المختار');
-    assert.ok(replies.some((r) => r.jid === ADMIN), 'ملاحظة في الخاص');
-    assert.deepEqual(listCalls, [GROUP_A], 'الرقم 1 يشير لأول قروب في قائمة الإشراف');
+    const first = await run(sock, sent, message('.طلبات 1'), 1600);
+    assert.equal(first.length, 2, 'بطاقة القروب + ملاحظة الخاص');
+    assert.ok(first.some((r) => r.jid === GROUP_B), 'الرقم 1 = أول قروب في قائمة كل القروبات');
+    assert.deepEqual(listCalls.slice(-1), [GROUP_B]);
+
+    const second = await run(sock, sent, message('.طلبات 2'), 1600);
+    assert.ok(second.some((r) => r.jid === GROUP_A), 'الرقم 2 = ثاني قروب');
+    assert.deepEqual(listCalls.slice(-1), [GROUP_A]);
 });
 
-test('fromMe: هوية المشرف من حساب البوت لا من محادثة الخاص', async () => {
+test('fromMe: .طلبات من هاتف البوت يعرض كل قروبات البوت', async () => {
     const { sock, sent } = makeHarness();
     await run(sock, sent, message('.الهدف ازالة'), 250);
 
@@ -351,12 +354,12 @@ test('fromMe: هوية المشرف من حساب البوت لا من محاد�
         },
     });
 
-    // fromMe: الرسالة من هاتف البوت، ومحادثتها مع ADMIN ليست هوية المرسل.
+    // fromMe: الرسالة من هاتف البوت، والقائمة تعرض كل القروبات بلا اعتماد على هوية المرسل.
     const replies = await run(sock, sent, message('.طلبات', { fromMe: true, jid: ADMIN }));
     assert.equal(replies.length, 1);
     const body = String(replies[0].text);
-    assert.ok(body.includes('قروب البوت مشرف فيه'), 'يعتمد إشراف حساب البوت');
-    assert.ok(!body.includes('قروب الشخص الآخر مشرف فيه'), 'لا يعتمد إشراف الطرف الآخر');
+    assert.ok(body.includes('قروب البوت مشرف فيه'));
+    assert.ok(body.includes('قروب الشخص الآخر مشرف فيه'));
 });
 
 test('داخل القروب: .طلبات يفحص طلبات القروب نفسه', async () => {
