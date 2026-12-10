@@ -477,6 +477,34 @@ async function resolvePnToLid(sock, pnJid) {
   return "";
 }
 
+/** هل أحد المعرّفات الممرّرة عضو في هذا القروب (بأي صيغة، بلا شرط الإشراف)؟ */
+function metaHasParticipant(meta, ids) {
+  const targets = new Set((ids || []).map(pureIdOf).filter(Boolean));
+  if (!targets.size) return false;
+  return participantsOf(meta).some((p) => participantIds(p).some((id) => targets.has(id)));
+}
+
+/**
+ * توسيع معرّفات هوية المرسل في كلا الاتجاهين (رقم ↔ lid) من مخزن واتساب المحلي.
+ * الخاص غالباً يصل بـ lid فقط، بينما بيانات القروب قد تخزّن المشرف برقمه؛
+ * التوسيع يقلّل الاعتماد على اتجاه جسر واحد قد يكون ناقصاً في الجهاز.
+ */
+async function expandIdentityTargets(sock, ids) {
+  const out = new Set((ids || []).map(pureIdOf).filter(Boolean));
+  for (const raw of ids || []) {
+    const value = String(raw || "");
+    if (!value) continue;
+    if (value.endsWith("@lid")) {
+      const pn = await resolveLidToPn(sock, value);
+      if (pn) out.add(pn);
+    } else {
+      const lid = await resolvePnToLid(sock, value);
+      if (lid) out.add(lid);
+    }
+  }
+  return [...out];
+}
+
 /** مطابقة إشراف مع جسر lid↔رقم: بيانات القروب قد تخزّن المشرف بأي من الصيغتين. */
 async function metaHasAdminDeep(sock, meta, ids) {
   if (metaHasAdmin(meta, ids)) return true;
@@ -506,10 +534,13 @@ async function metaHasAdminDeep(sock, meta, ids) {
  * كل القروبات التي يشارك فيها البوت ويكون المرسل مشرفاً فيها.
  * - يبدأ من بيانات كل القروبات المشاركة (وليس من قائمة محفوظة مسبقاً).
  * - يجلب بيانات القروب من جديد فقط إذا كانت البيانات مخزّنة مبتورة.
- * - يطابق الهوية بالرقم وبالـ lid مع جسر lid↔رقم عند الحاجة.
+ * - يطابق الهوية بالرقم وبالـ lid مع جسر lid↔رقم في كلا الاتجاهين.
+ * - includeParticipant: يضم أيضاً القروبات التي المرسل عضو فيها ولو غابت علامة
+ *   الإشراف من بيانات واتساب (بيانات مبتورة/قديمة). يُستخدم لأمر .طلبات حتى
+ *   لا يسقط قروب صحيح من القائمة.
  */
-async function listAdminGroups(sock, ids) {
-  const targets = new Set((ids || []).map(pureIdOf).filter(Boolean));
+async function listAdminGroups(sock, ids, { includeParticipant = false } = {}) {
+  const targets = new Set(await expandIdentityTargets(sock, ids));
   if (!targets.size) return [];
   let groups = {};
   try {
@@ -519,6 +550,11 @@ async function listAdminGroups(sock, ids) {
   const found = new Map();
   // حد أقصى لجلب البيانات الطازجة في الطلب الواحد حتى لا نُثقل واتساب.
   let freshTries = 0;
+  const tryFresh = async (jid) => {
+    if (freshTries >= 20) return null;
+    freshTries += 1;
+    return freshGroupMeta(sock, jid);
+  };
   for (const [jid, meta] of entries) {
     if (metaHasAdmin(meta, [...targets])) {
       found.set(jid, String(meta?.subject || jid));
@@ -531,20 +567,53 @@ async function listAdminGroups(sock, ids) {
     const adminsMissingPn = admins.some((p) => !p?.phoneNumber && !p?.pn
       && !String(p?.id || "").endsWith("@s.whatsapp.net")
       && !String(p?.jid || "").endsWith("@s.whatsapp.net"));
-    if ((!participants.length || !admins.length || adminsMissingPn) && freshTries < 20) {
-      freshTries += 1;
-      const fresh = await freshGroupMeta(sock, jid);
+    if (!participants.length || !admins.length || adminsMissingPn) {
+      const fresh = await tryFresh(jid);
       if (fresh && (metaHasAdmin(fresh, [...targets])
         || await metaHasAdminDeep(sock, fresh, [...targets]))) {
         found.set(jid, String(fresh?.subject || meta?.subject || jid));
       }
     }
   }
+
   // جسر lid↔رقم بالاتجاهين لكل قروب لم تُطابقه الهوية المباشرة.
   for (const [jid, meta] of entries) {
     if (found.has(jid)) continue;
     if (await metaHasAdminDeep(sock, meta, [...targets])) {
       found.set(jid, String(meta?.subject || jid));
+    }
+  }
+
+  // ضمان لأمر .طلبات عند نقص بيانات واتساب: إذا كان المرسل عضواً في قروب
+  // لكن بيانات الإشراف غير حاسمة (بلا مشرفين أو مشرفون بلا أرقام)، نضم القروب
+  // بدل إسقاطه. لا نضم قروباً ثبت أن المرسل فيه عضو عادي (مشرفون معروفون).
+  if (includeParticipant) {
+    for (const [jid, meta] of entries) {
+      if (found.has(jid)) continue;
+      let current = meta;
+      let isParticipant = metaHasParticipant(current, [...targets]);
+      // بيانات بلا أعضاء: قد تكون مبتورة؛ نجلبها مرة واحدة ونعيد الفحص.
+      if (!isParticipant && !participantsOf(current).length) {
+        const fresh = await tryFresh(jid);
+        if (fresh) {
+          current = fresh;
+          isParticipant = metaHasParticipant(current, [...targets]);
+        }
+      }
+      if (!isParticipant) continue;
+      if (metaHasAdmin(current, [...targets])
+        || await metaHasAdminDeep(sock, current, [...targets])) {
+        found.set(jid, String(current?.subject || meta?.subject || jid));
+        continue;
+      }
+      const participants = participantsOf(current);
+      const admins = participants.filter((p) => isAdminRole(p?.admin));
+      const adminsMissingPn = admins.some((p) => !p?.phoneNumber && !p?.pn
+        && !String(p?.id || "").endsWith("@s.whatsapp.net")
+        && !String(p?.jid || "").endsWith("@s.whatsapp.net"));
+      if (!participants.length || !admins.length || adminsMissingPn) {
+        found.set(jid, String(current?.subject || meta?.subject || jid));
+      }
     }
   }
   return [...found.entries()]
@@ -574,13 +643,13 @@ function callerIdentityIds(sender, msg, chatId) {
 }
 
 /** يحوّل وسيطاً (رقم في القائمة / اسم قروب / jid) إلى معرّف قروب. */
-async function resolveGroupArg(sock, raw, { adminOnly = false, ids = [] } = {}) {
+async function resolveGroupArg(sock, raw, { adminOnly = false, ids = [], includeParticipant = false } = {}) {
   const value = toWesternDigits(String(raw || '').trim());
   if (!value) return "";
   if (GROUP_JID_RE.test(value)) return value;
 
   const entries = adminOnly
-    ? await listAdminGroups(sock, ids)
+    ? await listAdminGroups(sock, ids, { includeParticipant })
     : await listParticipatingGroups(sock);
   const index = Number(value);
   if (Number.isInteger(index) && index >= 1 && index <= entries.length) {
@@ -593,31 +662,50 @@ async function resolveGroupArg(sock, raw, { adminOnly = false, ids = [] } = {}) 
 }
 
 /**
- * يرسل بطاقة اختيار قروب عند استخدام أمر قروب من الخاص.
- * الضغط على أي قروب يرسل أمراً كاملاً: `.الأمر <jid>` والرد يبقى في الخاص.
+ * يرسل قائمة اختيار قروب عند استخدام أمر قروب من الخاص.
+ * - .طلبات: رسالة نصية مرقّمة، ثم `.طلبات <رقم>` مع فحص الرقم والتأكد منه.
+ * - الأوامر الأخرى: بطاقة أزرار كالسابق.
  */
-async function sendPrivateGroupPicker(sock, chatId, command, msg, prefix, sender = null, isOwner = false) {
+async function sendPrivateGroupPicker(sock, chatId, command, msg, prefix, sender = null, isOwner = false, { invalid = null } = {}) {
   // أمر الطلبات وسكيب: الأونر يرى كل قروبات البوت، وغيره يرى قروبات إشرافه فقط.
   const adminOnly = !isOwner && (command === "طلبات" || command === "رابط" || command === "سكيب");
   const all = adminOnly
-    ? await listAdminGroups(sock, callerIdentityIds(sender, msg, chatId))
+    ? await listAdminGroups(sock, callerIdentityIds(sender, msg, chatId), {
+      includeParticipant: command === "طلبات",
+    })
     : await listParticipatingGroups(sock);
   // واتساب يحدّ قوائم الاختيار: نعرض 30 قروباً كحد أقصى، والبقية عبر `.الأمر <jid>`.
   const entries = all.slice(0, 30);
   const currentTarget = privateGroupTargets.get(chatId) || "";
+  const nameOf = (entry) => String(entry?.name || entry?.jid || "");
   if (!entries.length) {
     return safeSendMessage(sock, chatId, {
       text: atheerCard(
         adminOnly ? "اختيار قروب للإشراف." : "تنفيذ الأمر في قروب.",
         adminOnly
-          ? "لا توجد قروبات يشارك فيها البوت وأنت مشرف فيها.\nتأكد أنك مشرف في القروب وأن بيانات الأعضاء متاحة."
+          ? "لا توجد قروبات يشارك فيها البوت وأنت عضو أو مشرف فيها.\nتأكد أنك في القروب وأن بيانات الأعضاء متاحة."
           : "لا توجد قروبات يشارك فيها البوت حالياً."
       ),
     }, { quoted: msg });
   }
 
+  // .طلبات: قائمة نصية بسيطة + اختيار برقم مع فحص الرقم قبل التنفيذ.
+  if (command === "طلبات") {
+    const invalidText = invalid
+      ? `الرقم «${toWesternDigits(String(invalid))}» غير موجود في القائمة.\n\n`
+      : "";
+    const lines = entries.map((entry, index) => `${index + 1}. ${nameOf(entry)}`);
+    const body = `${invalidText}قروبات البوت التي يمكنك فحص طلباتها:\n\n${lines.join("\n")}\n\n`
+      + `أرسل رقم القروب ليُفحص ويتأكد:\n${prefix}طلبات <الرقم>\n`
+      + `مثال: ${prefix}طلبات 1`
+      + (currentTarget ? `\n\nالمحدد حالياً: \`${currentTarget}\`` : "")
+      + (all.length > entries.length ? `\n\nلديك ${all.length} قروباً؛ تُعرض أول ${entries.length}. استخدم \`${prefix}طلبات <jid>\` للباقي.` : "");
+    return safeSendMessage(sock, chatId, {
+      text: atheerCard("اختيار قروب.", body),
+    }, { quoted: msg });
+  }
+
   const sections = [];
-  const nameOf = (entry) => String(entry?.name || entry?.jid || "");
   for (let i = 0; i < entries.length; i += 10) {
     sections.push({
       title: `القروبات ${i + 1}-${Math.min(i + 10, entries.length)}`,
@@ -892,13 +980,20 @@ ELITE  : ${eliteStatus}`;
     } else if (args.length && command !== "سكيب") {
       // اختيار القروب برقمه في القائمة أو باسمه (مثل: .طلبات 2 / .طلبات اسم القروب).
       // أمر سكيب يستثنى: أرقامه اختيار من قائمة رابطي الأجهزة لا رقم قروب.
+      const adminOnly = !isOwner && (command === "طلبات" || command === "رابط" || command === "سكيب");
       const resolved = await resolveGroupArg(sock, args[0], {
-        adminOnly: !isOwner && (command === "طلبات" || command === "رابط" || command === "سكيب"),
+        adminOnly,
         ids: callerIdentityIds(sender, msg, chatId),
+        includeParticipant: command === "طلبات",
       });
       if (resolved) {
         gidArg = resolved;
         args = args.slice(1);
+      } else if (command === "طلبات" && /^\d+$/.test(toWesternDigits(String(args[0] || "").trim()))) {
+        // رقم غير موجود في القائمة: نفحصه ونعيد القائمة برسالة خطأ واضحة بدل التنفيذ الأعمى.
+        return await sendPrivateGroupPicker(sock, chatId, command, msg, prefix, sender, isOwner, {
+          invalid: args[0],
+        });
       }
     }
     const target = gidArg || privateGroupTargets.get(chatId) || "";

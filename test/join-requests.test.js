@@ -166,10 +166,9 @@ test('.طلبات من الخاص يعرض فقط القروبات التي ال
     assert.equal(replies.length, 1);
     assert.equal(replies[0].jid, ADMIN, 'الرد في الخاص');
 
-    const rows = buttonsOf(replies[0]);
-    assert.equal(rows.length, 1, 'قروب واحد فقط أن المرسل مشرف فيه');
-    assert.ok(String(rows[0].id).includes(GROUP_A), 'القروب الذي المرسل مشرف فيه');
-    assert.ok(!String(rows[0].id).includes(GROUP_B), 'لا يعرض قروباً ليس مشرفاً فيه');
+    const body = String(replies[0].text);
+    assert.ok(body.includes('قروب الإشراف'), 'القروب الذي المرسل مشرف فيه');
+    assert.ok(!body.includes('قروب آخر'), 'لا يعرض قروباً ليس مشرفاً فيه');
 });
 
 test('يجلب بيانات القروب من جديد عندما تكون بيانات المشاركين ناقصة', async () => {
@@ -194,9 +193,9 @@ test('يجلب بيانات القروب من جديد عندما تكون بي�
     });
 
     const replies = await run(sock, sent, message('.طلبات'));
-    const rows = buttonsOf(replies[0]);
-    assert.equal(rows.length, 1, 'قروب واحد فقط بعد جلب بياناته');
-    assert.ok(String(rows[0].id).includes(GROUP_A), 'يُضم القروب بعد جلب بياناته المبتورة');
+    const body = String(replies[0].text);
+    assert.ok(body.includes('قروب بلا أعضاء'), 'يُضم القروب بعد جلب بياناته المبتورة');
+    assert.ok(!body.includes('قروب آخر'), 'لا يُضم قروب لا إشراف للمرسل فيه');
 });
 
 test('يتعرّف على إشرافك عندما تُخزَّن هويتك في القروب بـ lid فقط', async () => {
@@ -216,9 +215,8 @@ test('يتعرّف على إشرافك عندما تُخزَّن هويتك في
     };
 
     const replies = await run(sock, sent, message('.طلبات', { fromMe: true, jid: ADMIN }));
-    const rows = buttonsOf(replies[0]);
-    assert.equal(rows.length, 1, 'يُطابق lid المشرف برقم حساب البوت');
-    assert.ok(String(rows[0].id).includes(GROUP_A));
+    const body = String(replies[0].text);
+    assert.ok(body.includes('قروب يخزّن المشرف بـ lid'), 'يُطابق lid المشرف برقم حساب البوت');
 });
 
 test('فحص طلبات القروب يمنشن الطلبات ويصنّف الرابطين وغيرهم أسفلهم', async () => {
@@ -356,10 +354,9 @@ test('fromMe: هوية المشرف من حساب البوت لا من محاد�
     // fromMe: الرسالة من هاتف البوت، ومحادثتها مع ADMIN ليست هوية المرسل.
     const replies = await run(sock, sent, message('.طلبات', { fromMe: true, jid: ADMIN }));
     assert.equal(replies.length, 1);
-    const rows = buttonsOf(replies[0]);
-    assert.equal(rows.length, 1);
-    assert.ok(String(rows[0].id).includes(GROUP_A), 'يعتمد إشراف حساب البوت');
-    assert.ok(!String(rows[0].id).includes(GROUP_B), 'لا يعتمد إشراف الطرف الآخر');
+    const body = String(replies[0].text);
+    assert.ok(body.includes('قروب البوت مشرف فيه'), 'يعتمد إشراف حساب البوت');
+    assert.ok(!body.includes('قروب الشخص الآخر مشرف فيه'), 'لا يعتمد إشراف الطرف الآخر');
 });
 
 test('داخل القروب: .طلبات يفحص طلبات القروب نفسه', async () => {

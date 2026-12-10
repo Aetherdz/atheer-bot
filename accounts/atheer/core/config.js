@@ -4,7 +4,7 @@ let prefix = process.env.BOT_PREFIX || '.';
 // يمكنك تعديل هذا الملف يدوياً أو تشغيل الأمر السريع: npm run setup
 const config = {
     botName: 'Atheer',
-    version: '2.4.25',
+    version: '2.4.26',
 
     // ضع رقمك هنا بصيغة دولية بدون + (مثال: 213555000000) أو عبر متغير OWNER_NUMBER
     owner: process.env.OWNER_NUMBER || '',

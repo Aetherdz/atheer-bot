@@ -164,19 +164,18 @@ test('وضع النخبة on: أونر ممنوح بـ @lid فقط يتخطى ا
     owners.removeGrantedOwners([LID]);
 });
 
-test('وضع النخبة off: أمر قروب من الخاص يعرض منتقي قروبات بأوامر كاملة', async () => {
+test('وضع النخبة off: أمر قروب من الخاص يعرض قائمة نصية مرقّمة', async () => {
     const { sock, sent } = makeHarness();
 
     const replies = await run(sock, sent, message('.طلبات'));
     assert.equal(replies.length, 1);
     assert.equal(replies[0].jid, STRANGER, 'الرد يبقى في الخاص');
 
-    const menu = (replies[0].interactiveButtons || []).find((b) => b.name === 'single_select');
-    assert.ok(menu, 'يجب إرسال قائمة اختيار القروبات');
-    const rows = JSON.parse(menu.buttonParamsJson).sections.flatMap((s) => s.rows);
-    assert.equal(rows.length, 2);
-    assert.ok(rows.every((r) => String(r.id).startsWith('.طلبات ')));
-    assert.ok(rows.some((r) => String(r.id).includes(GROUP_A)));
+    const body = String(replies[0].text);
+    assert.equal(replies[0].interactiveButtons, undefined, 'طلبات صار نصياً بلا أزرار');
+    assert.ok(body.includes('1. القروب الأول'), 'الرقم والاسم الأول');
+    assert.ok(body.includes('2. القروب الثاني'), 'الرقم والاسم الثاني');
+    assert.ok(body.includes('.طلبات <الرقم>'), 'تعليمات الاختيار بالرقم');
 });
 
 test('منتقي أوامر القروبات يعرض كل قروب مرة واحدة ويقبل الاختيار بالرقم', async () => {
@@ -188,13 +187,8 @@ test('منتقي أوامر القروبات يعرض كل قروب مرة وا�
 
     const picker = await run(sock, sent, message('.طلبات'));
     assert.equal(picker.length, 1);
-    assert.ok(!String(picker[0].text).includes(longName), 'نص البطاقة لا يكرر اسم القروب');
-    const rows = JSON.parse(
-        ((picker[0].interactiveButtons || []).find((b) => b.name === 'single_select')).buttonParamsJson
-    ).sections.flatMap((sec) => sec.rows);
-    assert.match(String(rows[0].title), /^1\./, 'الرقم في العنوان');
-    assert.ok(String(rows[0].title).includes(longName), 'الاسم في عنوان الصف');
-    assert.equal(String(rows[0].description), 'اختيار القروب 1', 'الوصف لا يكرر الاسم');
+    const body = String(picker[0].text);
+    assert.ok(body.includes(`1. ${longName}`), 'الرقم والاسم كاملين في القائمة النصية');
 
     // الاختيار برقم القائمة ينفّذ على القروب والرد يبقى في الخاص.
     const picked = await run(sock, sent, message('.طلبات 1'));
@@ -230,7 +224,8 @@ test('.الهدف يعرض القروب المحدد ثم يلغيه', async () 
 
     // بعد الإلغاء يعود منتقي القروبات للظهور بدل التنفيذ المباشر.
     const picker = await run(sock, sent, message('.طلبات'));
-    assert.ok((picker[0].interactiveButtons || []).some((b) => b.name === 'single_select'));
+    assert.equal(picker.length, 1);
+    assert.ok(String(picker[0].text).includes('1. '), 'قائمة نصية مرقّمة بعد الإلغاء');
 });
 
 test('الأونر يرى كل قروبات البوت في المنتقي حتى لو لم يكن مشرفاً فيها', async () => {
@@ -248,12 +243,9 @@ test('الأونر يرى كل قروبات البوت في المنتقي حت�
     try {
         const replies = await run(sock, sent, message('.طلبات', { fromMe: true }));
         assert.equal(replies.length, 1);
-        const rows = JSON.parse(
-            ((replies[0].interactiveButtons || []).find((b) => b.name === 'single_select')).buttonParamsJson
-        ).sections.flatMap((s) => s.rows);
-        assert.equal(rows.length, 2, 'الأونر يجب أن يرى كل القروبات لا قروبات الإشراف فقط');
-        assert.ok(rows.some((r) => String(r.id).includes(GROUP_A)));
-        assert.ok(rows.some((r) => String(r.id).includes(GROUP_B)));
+        const body = String(replies[0].text);
+        assert.ok(body.includes('قروب أ'), 'الأونر يرى القروب أ');
+        assert.ok(body.includes('قروب ب'), 'الأونر يرى القروب ب ولو لم يكن مشرفاً فيه');
     } finally {
         owners.removeGrantedOwners([BOT_PN]);
         if (!ownersExisted) fs.rmSync(OWNERS_PATH, { force: true });
@@ -273,11 +265,8 @@ test('مطابقة الإشراف تجسر lid→رقم عندما يكون ال
     };
 
     const replies = await run(sock, sent, message('.طلبات'));
-    const rows = JSON.parse(
-        ((replies[0].interactiveButtons || []).find((b) => b.name === 'single_select')).buttonParamsJson
-    ).sections.flatMap((s) => s.rows);
-    assert.equal(rows.length, 1);
-    assert.ok(String(rows[0].id).includes(GROUP_A));
+    assert.equal(replies.length, 1);
+    assert.ok(String(replies[0].text).includes('قروب lid'), 'جسر lid→رقم يجعل القروب ظاهراً');
 });
 
 test('مطابقة الإشراف تجسر رقم→lid عندما يصل المرسل بـ lid فقط', async () => {
@@ -293,11 +282,74 @@ test('مطابقة الإشراف تجسر رقم→lid عندما يصل الم
     };
 
     const replies = await run(sock, sent, message('.طلبات', { jid: SENDER_LID, lidOnly: true }));
-    const rows = JSON.parse(
-        ((replies[0].interactiveButtons || []).find((b) => b.name === 'single_select')).buttonParamsJson
-    ).sections.flatMap((s) => s.rows);
-    assert.equal(rows.length, 1);
-    assert.ok(String(rows[0].id).includes(GROUP_A));
+    assert.equal(replies.length, 1);
+    assert.ok(String(replies[0].text).includes('قروب رقم'));
+});
+
+test('أربعة قروبات: جسر lid→رقم يوسّع هوية المرسل فيظهر القروب الرابع', async () => {
+    const { sock, sent } = makeHarness();
+    const SENDER_LID = '99998888777766@lid';
+    const GROUP_C = '120363400000000003@g.us';
+    const GROUP_D = '120363400000000004@g.us';
+    sock.groupFetchAllParticipating = async () => ({
+        [GROUP_A]: { id: GROUP_A, subject: 'قروب 1', participants: [{ id: SENDER_LID, admin: 'admin' }] },
+        [GROUP_B]: { id: GROUP_B, subject: 'قروب 2', participants: [{ id: SENDER_LID, admin: 'superadmin' }] },
+        [GROUP_C]: { id: GROUP_C, subject: 'قروب 3', participants: [{ id: '213599999999:4@s.whatsapp.net', admin: 'admin' }] },
+        // القروب الرابع يخزّن المشرف برقمه فقط، والمرسل يصل بـ lid فقط:
+        // بلا توسيع lid→رقم كان يسقط من القائمة (3 من 4).
+        [GROUP_D]: { id: GROUP_D, subject: 'قروب 4', participants: [{ id: STRANGER, admin: 'admin' }] },
+    });
+    sock.signalRepository = {
+        lidMapping: {
+            getPNForLID: async (lid) => (lid === SENDER_LID ? STRANGER : null),
+        },
+    };
+
+    const replies = await run(sock, sent, message('.طلبات', { jid: SENDER_LID, lidOnly: true }));
+    const body = String(replies[0].text);
+    for (const name of ['قروب 1', 'قروب 2', 'قروب 3', 'قروب 4']) {
+        assert.ok(body.includes(name), `القائمة يجب أن تعرض ${name}`);
+    }
+});
+
+test('بيانات قروب ناقصة بلا علامة إشراف: يظهر بدل إسقاطه', async () => {
+    const { sock, sent } = makeHarness();
+    sock.groupFetchAllParticipating = async () => ({
+        [GROUP_A]: {
+            id: GROUP_A,
+            subject: 'قروب بيانات ناقصة',
+            // بيانات مبتورة: بلا أي دور إشراف للطرفين.
+            participants: [{ id: STRANGER }, { id: '213577777777@s.whatsapp.net' }],
+        },
+    });
+
+    const replies = await run(sock, sent, message('.طلبات'));
+    assert.ok(String(replies[0].text).includes('قروب بيانات ناقصة'));
+});
+
+test('عضو عادي معلوم في قروب لا يظهر في قائمة .طلبات', async () => {
+    const { sock, sent } = makeHarness();
+    sock.groupFetchAllParticipating = async () => ({
+        [GROUP_A]: {
+            id: GROUP_A,
+            subject: 'قروب عضو عادي',
+            participants: [{ id: STRANGER, admin: null }, { id: '213577777777@s.whatsapp.net', admin: 'admin' }],
+        },
+    });
+
+    const replies = await run(sock, sent, message('.طلبات'));
+    assert.ok(!String(replies[0].text).includes('قروب عضو عادي'));
+});
+
+test('رقم غير موجود في قائمة .طلبات يُفحص ويُرفض برسالة واضحة مع القائمة', async () => {
+    const { sock, sent } = makeHarness();
+
+    const replies = await run(sock, sent, message('.طلبات 9'));
+    assert.equal(replies.length, 1);
+    const body = String(replies[0].text);
+    assert.ok(body.includes('غير موجود'), 'رسالة الخطأ');
+    assert.ok(body.includes('1. القروب الأول'), 'القائمة تُعاد مع الخطأ');
+    assert.equal(replies[0].jid, STRANGER, 'الخطأ في الخاص');
 });
 
 test('ضغطة الزر لا تُحجب بمهلة الأوامر، وجلسة .قروب لا تحجب أوامر الخاص', async () => {
