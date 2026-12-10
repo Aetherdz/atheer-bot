@@ -232,3 +232,108 @@ test('.الهدف يعرض القروب المحدد ثم يلغيه', async () 
     const picker = await run(sock, sent, message('.طلبات'));
     assert.ok((picker[0].interactiveButtons || []).some((b) => b.name === 'single_select'));
 });
+
+test('الأونر يرى كل قروبات البوت في المنتقي حتى لو لم يكن مشرفاً فيها', async () => {
+    const { sock, sent } = makeHarness();
+    const owners = await import('../accounts/atheer/core/owners.js');
+    const BOT_PN = '213500000000@s.whatsapp.net';
+    const OWNERS_PATH = path.join(ROOT, 'accounts', 'atheer', 'core', 'data', 'owners.json');
+    const ownersExisted = fs.existsSync(OWNERS_PATH);
+    owners.addGrantedOwners([BOT_PN]);
+    sock.groupFetchAllParticipating = async () => ({
+        [GROUP_A]: { id: GROUP_A, subject: 'قروب أ', participants: [{ id: '213577777777@s.whatsapp.net', admin: 'admin' }] },
+        [GROUP_B]: { id: GROUP_B, subject: 'قروب ب', participants: [{ id: '213588888888@s.whatsapp.net', admin: null }] },
+    });
+
+    try {
+        const replies = await run(sock, sent, message('.طلبات', { fromMe: true }));
+        assert.equal(replies.length, 1);
+        const rows = JSON.parse(
+            ((replies[0].interactiveButtons || []).find((b) => b.name === 'single_select')).buttonParamsJson
+        ).sections.flatMap((s) => s.rows);
+        assert.equal(rows.length, 2, 'الأونر يجب أن يرى كل القروبات لا قروبات الإشراف فقط');
+        assert.ok(rows.some((r) => String(r.id).includes(GROUP_A)));
+        assert.ok(rows.some((r) => String(r.id).includes(GROUP_B)));
+    } finally {
+        owners.removeGrantedOwners([BOT_PN]);
+        if (!ownersExisted) fs.rmSync(OWNERS_PATH, { force: true });
+    }
+});
+
+test('مطابقة الإشراف تجسر lid→رقم عندما يكون المشرف مخزّناً بـ lid', async () => {
+    const { sock, sent } = makeHarness();
+    const ADMIN_LID = '11112222333344@lid';
+    sock.groupFetchAllParticipating = async () => ({
+        [GROUP_A]: { id: GROUP_A, subject: 'قروب lid', participants: [{ id: ADMIN_LID, admin: 'admin' }] },
+    });
+    sock.signalRepository = {
+        lidMapping: {
+            getPNForLID: async (lid) => (lid === ADMIN_LID ? STRANGER : null),
+        },
+    };
+
+    const replies = await run(sock, sent, message('.طلبات'));
+    const rows = JSON.parse(
+        ((replies[0].interactiveButtons || []).find((b) => b.name === 'single_select')).buttonParamsJson
+    ).sections.flatMap((s) => s.rows);
+    assert.equal(rows.length, 1);
+    assert.ok(String(rows[0].id).includes(GROUP_A));
+});
+
+test('مطابقة الإشراف تجسر رقم→lid عندما يصل المرسل بـ lid فقط', async () => {
+    const { sock, sent } = makeHarness();
+    const SENDER_LID = '99998888777766@lid';
+    sock.groupFetchAllParticipating = async () => ({
+        [GROUP_A]: { id: GROUP_A, subject: 'قروب رقم', participants: [{ id: STRANGER, admin: 'admin' }] },
+    });
+    sock.signalRepository = {
+        lidMapping: {
+            getLIDForPN: async (pn) => (String(pn).includes('213599999999') ? SENDER_LID : null),
+        },
+    };
+
+    const replies = await run(sock, sent, message('.طلبات', { jid: SENDER_LID, lidOnly: true }));
+    const rows = JSON.parse(
+        ((replies[0].interactiveButtons || []).find((b) => b.name === 'single_select')).buttonParamsJson
+    ).sections.flatMap((s) => s.rows);
+    assert.equal(rows.length, 1);
+    assert.ok(String(rows[0].id).includes(GROUP_A));
+});
+
+test('ضغطة الزر لا تُحجب بمهلة الأوامر، وجلسة .قروب لا تحجب أوامر الخاص', async () => {
+    const { sock, sent } = makeHarness();
+    protection.setCommandCooldown({ enabled: true, seconds: 5 });
+
+    try {
+        sent.length = 0;
+        await engine.handleMessages(sock, { messages: [message('.طلبات')] });
+        await sleep(350);
+        assert.equal(sent.length, 1, 'أول أمر يمر');
+
+        sent.length = 0;
+        await engine.handleMessages(sock, { messages: [message('.طلبات')] });
+        await sleep(350);
+        assert.equal(sent.length, 0, 'الأمر المتكرر داخل المهلة يُحجب');
+
+        const press = message('');
+        press.message = {
+            interactiveResponseMessage: {
+                nativeFlowResponseMessage: {
+                    paramsJson: JSON.stringify({ id: `.طلبات ${GROUP_B}` }),
+                    name: 'quick_reply',
+                },
+            },
+        };
+        sent.length = 0;
+        await engine.handleMessages(sock, { messages: [press] });
+        await sleep(500);
+        assert.ok(sent.length >= 1, 'ضغطة الزر تمر رغم مهلة الأوامر');
+    } finally {
+        protection.setCommandCooldown({ enabled: false, seconds: 3 });
+    }
+
+    // جلسة تفاعلية سابقة في نفس الخاص لا يجب أن تُسكت الأوامر.
+    sock.activeListeners = new Map([[STRANGER, () => {}]]);
+    const replies = await run(sock, sent, message('.طلبات'));
+    assert.equal(replies.length, 1, 'activeListeners لا يحجب الأوامر بعد الآن');
+});

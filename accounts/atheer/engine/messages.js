@@ -462,18 +462,41 @@ async function resolveLidToPn(sock, lidJid) {
   return "";
 }
 
-/** مطابقة إشراف مع جسر lid↔رقم: بيانات القروب قد تخزّن المشرف بـ lid فقط. */
+/** تحويل رقم الهاتف إلى lid من مخزن واتساب المحلي (بلا أي طلب شبكة). */
+async function resolvePnToLid(sock, pnJid) {
+  const pn = String(pnJid || "");
+  if (!pn || pn.endsWith("@lid")) return "";
+  if (sock?.signalRepository?.lidMapping?.getLIDForPN) {
+    try {
+      const mapped = await sock.signalRepository.lidMapping.getLIDForPN(
+        pn.endsWith("@s.whatsapp.net") ? pn : `${pureIdOf(pn)}@s.whatsapp.net`
+      );
+      if (mapped) return pureIdOf(mapped);
+    } catch {}
+  }
+  return "";
+}
+
+/** مطابقة إشراف مع جسر lid↔رقم: بيانات القروب قد تخزّن المشرف بأي من الصيغتين. */
 async function metaHasAdminDeep(sock, meta, ids) {
   if (metaHasAdmin(meta, ids)) return true;
   const targets = new Set((ids || []).map(pureIdOf).filter(Boolean));
   if (!targets.size) return false;
   const admins = participantsOf(meta).filter((p) => isAdminRole(p?.admin));
   for (const participant of admins) {
+    // المشرف مخزّن بـ lid والمرسل معروف برقمه.
     const lids = [participant?.lid, participant?.lidJid, participant?.id, participant?.jid]
       .filter((value) => String(value || "").endsWith("@lid"));
     for (const lid of lids) {
       const pn = await resolveLidToPn(sock, lid);
       if (pn && targets.has(pn)) return true;
+    }
+    // المشرف مخزّن برقمه والمرسل معروف بـ lid فقط.
+    const pns = [participant?.phoneNumber, participant?.pn, participant?.jid, participant?.id]
+      .filter((value) => String(value || "").endsWith("@s.whatsapp.net"));
+    for (const pn of pns) {
+      const lid = await resolvePnToLid(sock, pn);
+      if (lid && targets.has(lid)) return true;
     }
   }
   return false;
@@ -494,27 +517,32 @@ async function listAdminGroups(sock, ids) {
   } catch {}
   const entries = Object.entries(groups || {}).filter(([id]) => String(id).endsWith("@g.us"));
   const found = new Map();
+  // حد أقصى لجلب البيانات الطازجة في الطلب الواحد حتى لا نُثقل واتساب.
+  let freshTries = 0;
   for (const [jid, meta] of entries) {
     if (metaHasAdmin(meta, [...targets])) {
       found.set(jid, String(meta?.subject || jid));
       continue;
     }
     const participants = participantsOf(meta);
-    // بيانات ناقصة (بلا أعضاء أو بلا أي مشرف): قد تكون قديمة أو مبتورة.
-    if (!participants.length || !participants.some((p) => isAdminRole(p?.admin))) {
+    const admins = participants.filter((p) => isAdminRole(p?.admin));
+    // بيانات ناقصة (بلا أعضاء أو بلا أي مشرف) أو مشرفون بلا رقم (lid فقط):
+    // غالباً البيانات قديمة/مبتورة، وطلبها من جديد يعيد phoneNumber للمشرفين.
+    const adminsMissingPn = admins.some((p) => !p?.phoneNumber && !p?.pn
+      && !String(p?.id || "").endsWith("@s.whatsapp.net")
+      && !String(p?.jid || "").endsWith("@s.whatsapp.net"));
+    if ((!participants.length || !admins.length || adminsMissingPn) && freshTries < 20) {
+      freshTries += 1;
       const fresh = await freshGroupMeta(sock, jid);
-      if (fresh && metaHasAdmin(fresh, [...targets])) {
+      if (fresh && (metaHasAdmin(fresh, [...targets])
+        || await metaHasAdminDeep(sock, fresh, [...targets]))) {
         found.set(jid, String(fresh?.subject || meta?.subject || jid));
       }
     }
   }
-  // جسر lid→رقم: يشمل القروبات التي فشلت مطابقتها المباشرة وفيها مشرفون.
+  // جسر lid↔رقم بالاتجاهين لكل قروب لم تُطابقه الهوية المباشرة.
   for (const [jid, meta] of entries) {
     if (found.has(jid)) continue;
-    const participants = participantsOf(meta);
-    const hasLidAdmin = participants.some((p) => isAdminRole(p?.admin)
-      && [p?.lid, p?.lidJid, p?.id, p?.jid].some((v) => String(v || "").endsWith("@lid")));
-    if (!hasLidAdmin) continue;
     if (await metaHasAdminDeep(sock, meta, [...targets])) {
       found.set(jid, String(meta?.subject || jid));
     }
@@ -568,9 +596,9 @@ async function resolveGroupArg(sock, raw, { adminOnly = false, ids = [] } = {}) 
  * يرسل بطاقة اختيار قروب عند استخدام أمر قروب من الخاص.
  * الضغط على أي قروب يرسل أمراً كاملاً: `.الأمر <jid>` والرد يبقى في الخاص.
  */
-async function sendPrivateGroupPicker(sock, chatId, command, msg, prefix, sender = null) {
-  // أمر الطلبات وسكيب يعرضان فقط القروبات التي المرسل مشرف فيها؛ بقية الأوامر تعرض كل القروبات.
-  const adminOnly = command === "طلبات" || command === "رابط" || command === "سكيب";
+async function sendPrivateGroupPicker(sock, chatId, command, msg, prefix, sender = null, isOwner = false) {
+  // أمر الطلبات وسكيب: الأونر يرى كل قروبات البوت، وغيره يرى قروبات إشرافه فقط.
+  const adminOnly = !isOwner && (command === "طلبات" || command === "رابط" || command === "سكيب");
   const all = adminOnly
     ? await listAdminGroups(sock, callerIdentityIds(sender, msg, chatId))
     : await listParticipatingGroups(sock);
@@ -630,15 +658,10 @@ async function sendPrivateGroupPicker(sock, chatId, command, msg, prefix, sender
   });
 }
 
-async function handleSingleMessage(sock, msg) {
+async function processSingleMessage(sock, msg) {
   if (!msg.message || !msg.key) return;
 
   const chatId = msg.key.remoteJid;
-
-  // Persistent per-chat lock: block duplicate command execution.
-  if (sock.activeListeners && sock.activeListeners.has(chatId)) {
-    return;
-  }
 
   const isGroup = chatId.endsWith("@g.us");
   const messageText = extractMessageInput(msg);
@@ -724,7 +747,8 @@ async function handleSingleMessage(sock, msg) {
   // ── تقييد ردود البوت (Cooldown) لمنع سبام الأوامر و 429 (يستثني الأونر والبوت) ──
   if (!msg.key.fromMe && !isOwner) {
     const cd = getCommandCooldown();
-    if (cd.enabled) {
+    // ضغطات الأزرار إجراء مقصود لمرة واحدة: لا تُحجب بمهلة الأوامر.
+    if (cd.enabled && !isButtonReply) {
       const pureSender = normalizeJid(sender.pn || sender.lid || chatId);
       const now = Date.now();
       const prevTs = userCmdCooldowns.get(pureSender) || 0;
@@ -869,7 +893,7 @@ ELITE  : ${eliteStatus}`;
       // اختيار القروب برقمه في القائمة أو باسمه (مثل: .طلبات 2 / .طلبات اسم القروب).
       // أمر سكيب يستثنى: أرقامه اختيار من قائمة رابطي الأجهزة لا رقم قروب.
       const resolved = await resolveGroupArg(sock, args[0], {
-        adminOnly: command === "طلبات" || command === "رابط" || command === "سكيب",
+        adminOnly: !isOwner && (command === "طلبات" || command === "رابط" || command === "سكيب"),
         ids: callerIdentityIds(sender, msg, chatId),
       });
       if (resolved) {
@@ -882,7 +906,7 @@ ELITE  : ${eliteStatus}`;
     const forcePicker = !gidArg && args.length === 0
       && (command === "طلبات" || command === "رابط" || command === "سكيب");
     if (forcePicker || !target) {
-      return await sendPrivateGroupPicker(sock, chatId, command, msg, prefix, sender);
+      return await sendPrivateGroupPicker(sock, chatId, command, msg, prefix, sender, isOwner);
     }
     privateGroupTargets.set(chatId, target);
     execChatId = target;
@@ -932,4 +956,29 @@ ELITE  : ${eliteStatus}`;
   };
 
   await executeWithPermissions();
+}
+
+/**
+ * قفل تنفيذ حقيقي لكل محادثة: يمنع معالجة أمرين في نفس اللحظة فقط.
+ * لا يمنع أوامر لاحقة ولا يتأثر بجلسات تفاعلية مثل توجيه الخانات في `.قروب`
+ * (كان ذلك يحجب كل أوامر الخاص والضغطات بصمت حتى انتهاء الجلسة).
+ */
+const inFlightChats = new WeakMap(); // sock -> Set<chatId>
+
+async function handleSingleMessage(sock, msg) {
+  const chatId = msg?.key?.remoteJid;
+  if (!chatId) return processSingleMessage(sock, msg);
+
+  let chats = inFlightChats.get(sock);
+  if (!chats) {
+    chats = new Set();
+    inFlightChats.set(sock, chats);
+  }
+  if (chats.has(chatId)) return;
+  chats.add(chatId);
+  try {
+    return await processSingleMessage(sock, msg);
+  } finally {
+    chats.delete(chatId);
+  }
 }
