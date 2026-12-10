@@ -5,7 +5,13 @@
 //    الذي يبني تلقائياً bottom_sheet + tap_target_list + messageVersion:1
 //    + عقدة biz واحدة سليمة بدون أي تكرار أو رفض من خادم واتساب!
 //  - تراجع آمن تلقائي إلى بطاقة نصية مرقّمة عند أي خطأ.
+//  - ملاحظة مثبتة: نص الرسالة التفاعلية (interactiveMessage/body) يُحوَّل إلى
+//    caption ويُعرض كنص أعمال، فلا يحوّل الرموز @الرقم إلى بطاقات منشن. لذلك
+//    تُعرض البطاقات بأسماء مقروءة، وتُرسل المنشنات في رسالة نصية قصيرة منفصلة
+//    عبر sendMentionNote حيث يعمل محوّل المنشن (WAWebTextMentionFormatMutator).
 // ══════════════════════════════════════════════════════════════════════════════
+
+import { formatMention, jidDigits, pushMentions } from './mentions.js';
 
 export const SYM_OK = '✓';
 export const SYM_NO = '✕';
@@ -183,6 +189,41 @@ export function formatArabicDeviceCount(count) {
 export function atheerCard(title, body) {
     const cleanTitle = title ? `◈ ↷ *${title}*\n\n` : '';
     return `${ATHEER_HEADER}\n\n${cleanTitle}${body}\n\n${ATHEER_FOOTER}`;
+}
+
+/**
+ * يبني رسالة منشن قصيرة: سطر واحد لكل شخص، بلا أسماء ولا أرقام مكتوبة،
+ * وبلا تكرار (نستبعد الهوية إذا ظهر أي من أرقامها pn أو lid سابقاً).
+ * تُرسل كنص عادي لأنها وحدها تعرض بطاقات المنشن القابلة للضغط.
+ */
+export function buildMentionNote(identities, { chatId = '', addressingMode = '', title = 'المنشنات' } = {}) {
+    const lines = [];
+    const mentions = [];
+    const seenDigits = new Set();
+    for (const info of identities || []) {
+        if (!info) continue;
+        const m = formatMention(info, { chatId, addressingMode });
+        if (!m.jid) continue;
+        const digits = [...m.mentions.map((jid) => jidDigits(jid)), jidDigits(m.jid)].filter(Boolean);
+        if (digits.some((d) => seenDigits.has(d))) continue;
+        for (const d of digits) seenDigits.add(d);
+        lines.push(m.label);
+        pushMentions(mentions, m.mentions);
+    }
+    if (!lines.length) return null;
+    const head = title ? `◈ ↷ *${title}*\n\n` : '';
+    return { text: `${head}${lines.join('\n')}`, mentions };
+}
+
+/** يرسل المنشنات في رسالة نصية مختصرة (لا في نص البطاقة التفاعلية). */
+export async function sendMentionNote(sock, chatId, identities, { title = 'المنشنات', addressingMode = '', quoted = null } = {}) {
+    const note = buildMentionNote(identities, { chatId, addressingMode, title });
+    if (!note) return null;
+    try {
+        return await sock.sendMessage(chatId, { text: note.text, mentions: note.mentions }, quoted ? { quoted } : {});
+    } catch {
+        return null;
+    }
 }
 
 function normalizeButtons(buttons) {

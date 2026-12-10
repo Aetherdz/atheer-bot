@@ -1,5 +1,5 @@
 // ══════════════════════════════════════════════════════════════════════════════
-//  mentions.test.js — قواعد المنشن الصحيح لكل سياق (v2.4.35)
+//  mentions.test.js — قواعد المنشن الصحيح لكل سياق (v2.4.36)
 //  • قروب يوزرات (addressingMode = lid): النص @lid + [pn, lid] في mentions.
 //  • قروب مرقّم (addressingMode = pn): النص @pn + [pn, lid].
 //  • الخاص: منشن حقيقي @رقم الهاتف + [pn, lid]، لأن العميل يطابق الرقم
@@ -20,6 +20,7 @@ const {
     isGroupChat,
     pushMentions,
 } = await import('../accounts/atheer/core/mentions.js');
+const { buildMentionNote } = await import('../accounts/atheer/core/ui.js');
 
 const PN = '213555000111@s.whatsapp.net';
 const LID = '99887766554433@lid';
@@ -111,4 +112,23 @@ test('أدوات مساعدة: تمييز الصيغ والأرقام والدم
     assert.equal(preferredJid(WHO, 'lid'), LID);
     assert.equal(preferredJid(WHO, 'pn'), PN);
     assert.equal(displayName({ lid: LID }), `عضو ${LID.split('@')[0].slice(-4)}`);
+});
+
+test('رسالة المنشن القصيرة: سطر واحد لكل شخص ولا تكرار بين pn و lid', () => {
+    const note = buildMentionNote([
+        WHO,
+        { lid: LID }, // الشخص نفسه بصيغة ثانية: لا يُكرَّر
+        { pn: '213444444444@s.whatsapp.net' },
+    ], { chatId: '213555000999@s.whatsapp.net' });
+
+    const lines = String(note.text).split('\n').filter((line) => line.startsWith('@'));
+    assert.equal(lines.length, 2, 'سطران فقط لشخصين');
+    assert.ok(lines[0].includes(PN.split('@')[0]), 'الخاص يفضّل رقم الهاتف');
+    assert.ok(note.mentions.includes(PN) && note.mentions.includes(LID), 'الصيغتان في mentionedJid');
+});
+
+test('رسالة المنشن داخل قروب lid تستخدم @lid لا الرقم', () => {
+    const note = buildMentionNote([WHO], { chatId: GROUP, addressingMode: 'lid' });
+    assert.ok(String(note.text).includes(`@${LID.split('@')[0]}`));
+    assert.ok(!String(note.text).includes(`@${PN.split('@')[0]}`));
 });

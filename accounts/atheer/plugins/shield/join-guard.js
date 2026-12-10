@@ -29,11 +29,11 @@ import {
     pacedCall,
     normalizePureId,
 } from '../../engine/waCache.js';
-import { sendInteractiveCard, quickButton, selectMenuButton, atheerCard, startAtheerLoader, progressBar, extractMessageInput, waitForUserReply, kvRow, statusMark, noteBlock, formatArabicDeviceCount, DECOR_RULE, decorRow } from '../../core/ui.js';
+import { sendInteractiveCard, sendMentionNote, quickButton, selectMenuButton, atheerCard, startAtheerLoader, progressBar, extractMessageInput, waitForUserReply, kvRow, statusMark, noteBlock, formatArabicDeviceCount, DECOR_RULE, decorRow } from '../../core/ui.js';
 import { markNoticed } from '../../core/noticeMark.js';
 import { notifyDeviceKicks } from '../../core/kickNotice.js';
 import { getLinkedDevicesBatch, pureId, resolveIdentityAsync } from '../../core/identity.js';
-import { formatMention, pushMentions, preferredJid } from '../../core/mentions.js';
+import { formatMention, displayName, preferredJid } from '../../core/mentions.js';
 import {
     resolvePnJidForLid,
     rememberLidPn,
@@ -860,45 +860,39 @@ const TEXT_CHUNK_LINES = 35;    // عدد الأسطر في كل رسالة تف
 const TEXT_CHUNK_CHARS = 2600;  // حد الأحرف في الرسالة التفصيلية
 const OUTCOME_PREVIEW_LINES = 8; // ما يُعرض داخل بطاقة النتيجة قبل التفصيل
 
-/** سطر واحد لطالب: منشن حقيقي + عدد الأجهزة + السبب عند الحظر. */
-function requestLine(info, index, mentions, { withDevices = false, privateOrigin = false } = {}) {
-    // المنشن يعمل في القروب وفي الخاص معاً؛ صيغته تتبع المحادثة، وفي الخاص
-    // نفضّل رقم الهاتف. لا نكرّر الاسم في النص لأن بطاقة المنشن تعرضه.
-    const m = mentionOf(info, {
-        inGroup: !privateOrigin,
-        addressingMode: info.addressingMode || '',
-    });
-    pushMentions(mentions, m.jid ? m.mentions : []);
+/**
+ * سطر واحد لطالب داخل البطاقة: اسم مقروء + عدد الأجهزة + السبب عند الحظر.
+ * لا نكتب @ هنا: نص البطاقة التفاعلية لا يحوّل @الرقم إلى منشن، فيظهر رقماً
+ * خاماً (وقد يظهر رقم الهاتف مع lid معاً). المنشن يُرسل في رسالة قصيرة منفصلة.
+ */
+function requestLine(info, index, { withDevices = false } = {}) {
+    const label = displayName(info);
     const count = withDevices && Number.isFinite(info.count)
         ? ` — ${formatArabicDeviceCount(info.count)}`
         : '';
     const reason = info.reason ? ` — ${info.reason}` : '';
-    return `${index + 1}. ${m.label}${count}${reason}`;
+    return `${index + 1}. ${label}${count}${reason}`;
 }
 
-/** يبني قسماً كاملاً (كل الأسطر) مع منشنات كل سطر، بلا أي سقف عددي. */
+/** يبني قسماً كاملاً (كل الأسطر) بلا أي سقف عددي، ويحتفظ بهوية كل سطر للمنشن. */
 function buildSection(title, list, options = {}) {
-    const rows = (list || []).map((info, index) => {
-        const mentions = [];
-        return { line: requestLine(info, index, mentions, options), mentions };
-    });
+    const rows = (list || []).map((info, index) => ({
+        line: requestLine(info, index, options),
+        info,
+    }));
     return { title, count: rows.length, rows };
 }
 
-/** نص البطاقة: أول `limit` سطراً من كل قسم مع منشناتها (Infinity = الكل). */
+/** نص البطاقة: أول `limit` سطراً من كل قسم (Infinity = الكل). */
 function composeCardBody(sections, limit) {
-    const mentions = [];
     const body = sections.map((section) => {
         if (!section.count) return `${section.title}: لا أحد`;
         const shown = Number.isFinite(limit) ? section.rows.slice(0, limit) : section.rows;
-        for (const row of shown) {
-            for (const jid of row.mentions) if (!mentions.includes(jid)) mentions.push(jid);
-        }
         const rest = section.count - shown.length;
         return `${section.title} (${section.count}):\n${shown.map((r) => r.line).join('\n')}`
             + (rest > 0 ? `\n+${rest} آخرين في الرسائل التالية` : '');
     }).join('\n\n');
-    return { body, mentions };
+    return { body };
 }
 
 /**
@@ -911,14 +905,12 @@ async function sendSectionDetails(sock, chatId, sections, skipLines, quoted = nu
         if (!rows.length) continue;
         let buffer = [];
         let chars = 0;
-        let mentions = [];
         const flush = async () => {
             if (!buffer.length) return;
             const text = atheerCard(`${section.title} — تكملة`, buffer.join('\n'));
-            await sock.sendMessage(chatId, { text, mentions: [...new Set(mentions)] }, quoted ? { quoted } : {});
+            await sock.sendMessage(chatId, { text }, quoted ? { quoted } : {});
             buffer = [];
             chars = 0;
-            mentions = [];
         };
         for (const row of rows) {
             if (buffer.length && (buffer.length >= TEXT_CHUNK_LINES || chars + row.line.length > TEXT_CHUNK_CHARS)) {
@@ -926,7 +918,6 @@ async function sendSectionDetails(sock, chatId, sections, skipLines, quoted = nu
             }
             buffer.push(row.line);
             chars += row.line.length + 1;
-            mentions.push(...row.mentions);
         }
         await flush();
     }
@@ -941,20 +932,24 @@ async function sendOutcomeCard(sock, msg, chatId, {
         privateOrigin: Boolean(sock.privateOrigin),
     });
     const limit = section.count <= OUTCOME_PREVIEW_LINES ? Infinity : OUTCOME_PREVIEW_LINES;
-    const composed = section.count ? composeCardBody([section], limit) : { body: '', mentions: [] };
+    const composed = section.count ? composeCardBody([section], limit) : { body: '' };
     const names = section.count ? `\n\n${composed.body}` : '';
-    const mentions = composed.mentions;
     const quoted = sock.privateOrigin ? null : msg;
     const card = await sendInteractiveCard(sock, chatId, {
         title,
         body: `${headline}${names}${note ? `\n\n${note}` : ''}`,
-        mentions,
         buttons,
         fallbackHint,
         quoted,
     });
     if (section.count) {
         await sendSectionDetails(sock, chatId, [section], Number.isFinite(limit) ? limit : section.count, quoted);
+        // البطاقة التفاعلية تعرض أسماء فقط؛ المنشن الحقيقي في رسالة نصية قصيرة.
+        await sendMentionNote(sock, chatId, entries, {
+            title: `منشنات ${title}`,
+            addressingMode: entries[0]?.addressingMode || '',
+            quoted,
+        });
     }
     return card;
 }
@@ -1087,14 +1082,13 @@ async function sendRequestsScanCard(sock, msg, chatId) {
     ].filter(Boolean);
     const totalRows = sections.reduce((sum, section) => sum + section.count, 0);
     const limit = totalRows <= CARD_MAX_LINES ? Infinity : 3;
-    const { body, mentions } = composeCardBody(sections, limit);
+    const { body } = composeCardBody(sections, limit);
     const quoted = sock.privateOrigin ? null : msg;
 
     // الرد يبقى في الخاص دائماً: لا تُرسل أي بطاقة إلى القروب.
     const card = await sendInteractiveCard(sock, chatId, {
         title: `فحص الطلبات — ${groupName}`,
         body: [DECOR_RULE, header, DECOR_RULE, body].join('\n\n'),
-        mentions,
         buttons: [
             quickButton('رفض المرتبطين', '.طلبات رفض_مرتبط'),
             quickButton('قبول النظيف', '.طلبات قبول_نظيف'),
@@ -1115,6 +1109,13 @@ async function sendRequestsScanCard(sock, msg, chatId) {
     });
 
     await sendSectionDetails(sock, chatId, sections, Number.isFinite(limit) ? limit : totalRows, quoted);
+    // بعد البطاقة والأسماء: رسالة منشن قصيرة واحدة تشمل كل الأقسام (بما فيها
+    // أصحاب الرابطين والرابط الواحد وبلا روابط)، فيصل كل شخص كبطاقة قابلة للضغط.
+    await sendMentionNote(sock, chatId, parsed, {
+        title: 'منشنات الطلبات',
+        addressingMode: parsed[0]?.addressingMode || '',
+        quoted,
+    });
     return card;
 }
 
@@ -1314,7 +1315,6 @@ async function handleRequestsCommand(sock, msg, args, chatId) {
                     ? `\nمتروكون للمشرفين (رابطو أجهزة): ${linked.length}`
                     : '') +
                 `\n\n${composed.body}`,
-            mentions: composed.mentions,
             buttons: [quickButton('إعادة الفحص', '.طلبات')],
             fallbackHint: '`.طلبات` لعرض ما تبقى',
             quoted: sock.privateOrigin ? null : msg,
@@ -1324,6 +1324,12 @@ async function handleRequestsCommand(sock, msg, args, chatId) {
             Number.isFinite(limit) ? limit : totalRows,
             sock.privateOrigin ? null : msg
         );
+        // القائمتان معاً (المرفوضون والمقبولون) في رسالة منشن قصيرة واحدة.
+        await sendMentionNote(sock, chatId, [...toReject, ...toApprove], {
+            title: 'منشنات القبول الذكي',
+            addressingMode: [...toReject, ...toApprove][0]?.addressingMode || '',
+            quoted: sock.privateOrigin ? null : msg,
+        });
         return card;
     }
 

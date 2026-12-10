@@ -144,6 +144,12 @@ function allButtonIds(reply) {
     }).filter(Boolean);
 }
 
+// البطاقة التفاعلية تعرض أسماء فقط (لا @)، والمنشن الحقيقي في رسالة نصية قصيرة.
+const isCard = (r) => Array.isArray(r.interactiveButtons) && r.interactiveButtons.length > 0;
+const isMentionNote = (r) => !isCard(r) && Array.isArray(r.mentions) && r.mentions.length > 0;
+const cardOf = (replies) => replies.find(isCard);
+const noteOf = (replies) => replies.find(isMentionNote);
+
 test.before(async () => {
     protection.setCommandCooldown({ enabled: false, seconds: 0 });
     await engine.initializePlugins();
@@ -231,18 +237,28 @@ test('فحص طلبات القروب يمنشن الطلبات ويصنّف ال
     await run(sock, sent, message('.الهدف ازالة'), 250);
 
     const replies = await run(sock, sent, message(`.طلبات ${GROUP_A}`), 1400);
-    assert.equal(replies.length, 1, 'رد واحد فقط في الخاص');
-    const card = replies[0];
+    assert.equal(replies.length, 2, 'بطاقة أسماء + رسالة منشن قصيرة');
+    const card = cardOf(replies);
+    const note = noteOf(replies);
+    assert.ok(card, 'بطاقة الفحص موجودة');
+    assert.ok(note, 'رسالة المنشنات موجودة');
     assert.equal(card.jid, ADMIN, 'البطاقة تُرسل إلى الخاص لا إلى القروب');
+    assert.equal(note.jid, ADMIN, 'المنشنات في الخاص أيضاً');
     assert.ok(!replies.some((r) => r.jid === GROUP_A), 'لا يُرسل أي شيء إلى القروب');
     const text = String(card.text || '');
-    // البطاقة تُرسل إلى الخاص: المنشن يعمل هناك أيضاً (العميل يطابق @الرقم
-    // مع mentionedJid)، فتظهر بطاقة منشن قابلة للضغط لكل طالب.
-    assert.match(text, /@213111111111/);
-    assert.match(text, /@213222222222/);
-    assert.match(text, /@213333333333/);
-    assert.match(text, /@213444444444/);
-    const mentionedIds = Array.isArray(card.mentions) ? card.mentions : [];
+    // البطاقة التفاعلية تعرض أسماء/أرقاماً مقروءة بلا @ (نص الأعمال لا يدعم المنشن).
+    assert.match(text, /\+213111111111/);
+    assert.match(text, /\+213222222222/);
+    assert.match(text, /\+213333333333/);
+    assert.match(text, /\+213444444444/);
+    assert.ok(!text.includes('@213111111111'), 'لا @ خام داخل البطاقة');
+    // رسالة واحدة قصيرة تحمل منشناً حقيقياً لكل طالب (بطاقات قابلة للضغط في الخاص).
+    const noteText = String(note.text || '');
+    assert.match(noteText, /@213111111111/);
+    assert.match(noteText, /@213222222222/);
+    assert.match(noteText, /@213333333333/);
+    assert.match(noteText, /@213444444444/);
+    const mentionedIds = note.mentions;
     assert.ok(mentionedIds.includes(REQ_DOUBLE), 'منشن صاحب الرابطين');
     assert.ok(mentionedIds.includes(REQ_SINGLE), 'منشن صاحب الرابط الواحد');
     assert.ok(mentionedIds.includes(REQ_NONE), 'منشن الطلب النظيف');
@@ -281,13 +297,15 @@ test('طلب بـ lid يُحل إلى رقمه بعد USync ويُمنشن به'
     };
 
     const replies = await run(sock, sent, message(`.طلبات ${GROUP_A}`), 1600);
-    const card = replies.find((r) => r.jid === ADMIN);
-    assert.ok(card, 'البطاقة تصل إلى الخاص');
+    const card = cardOf(replies);
+    const note = noteOf(replies);
+    assert.ok(card && note, 'البطاقة ورسالة المنشنات تصلان إلى الخاص');
     assert.ok(!replies.some((r) => r.jid === GROUP_A), 'لا يُرسل شيء إلى القروب');
     const text = String(card.text || '');
-    assert.match(text, /@213666666666/, 'يُعرض رقم الهاتف كمنشن بعد حل الـ lid');
-    assert.ok((card.mentions || []).includes(PN), 'هوية الرقم ضمن المنشنات');
-    assert.ok(!text.includes('@999999999901'), 'لا يُعرض lid خام');
+    assert.match(text, /\+213666666666/, 'يُعرض رقم الهاتف المقروء بعد حل الـ lid');
+    assert.match(String(note.text || ''), /@213666666666/, 'المنشن الحقيقي بالرقم بعد حل الـ lid');
+    assert.ok(note.mentions.includes(PN), 'هوية الرقم ضمن المنشنات');
+    assert.ok(!text.includes('@999999999901') && !String(note.text).includes('@999999999901'), 'لا يُعرض lid خام');
     assert.match(text, /جهازان/);
 });
 
@@ -297,14 +315,15 @@ test('رفض المرتبطين يُظهر أسماء من رُفض بمنشنا
     await run(sock, sent, message(`.طلبات ${GROUP_A}`), 1400);
 
     const replies = await run(sock, sent, message('.طلبات رفض_مرتبط'), 1400);
-    assert.equal(replies.length, 1);
-    const card = replies[0];
+    assert.equal(replies.length, 2, 'بطاقة النتيجة + رسالة منشن قصيرة');
+    const card = cardOf(replies);
+    const note = noteOf(replies);
+    assert.ok(card && note, 'البطاقة والمنشنات موجودة');
     assert.equal(card.jid, ADMIN, 'كل شيء في الخاص');
-    const text = String(card.text || '');
-    assert.match(text, /تم رفض 2 طلباً/);
-    assert.match(text, /@213111111111/, 'منشن صاحب الجهازين');
-    assert.match(text, /@213222222222/, 'منشن صاحب الجهاز الواحد');
-    assert.ok(Array.isArray(card.mentions) && card.mentions.length > 0, 'بطاقة الرفض تحمل منشنات');
+    assert.match(String(card.text || ''), /تم رفض 2 طلباً/);
+    assert.match(String(note.text || ''), /@213111111111/, 'منشن صاحب الجهازين');
+    assert.match(String(note.text || ''), /@213222222222/, 'منشن صاحب الجهاز الواحد');
+    assert.ok(note.mentions.includes(REQ_DOUBLE) && note.mentions.includes(REQ_SINGLE), 'المنشنات تحمل هويتي المرفوضين');
 
     const reject = updates.filter((u) => u.action === 'reject').pop();
     assert.deepEqual(reject.participants.sort(), [REQ_DOUBLE, REQ_SINGLE].sort(), 'رفض كل من ربط جهازاً');
@@ -345,12 +364,13 @@ test('طلب يحمل phone_number مع lid يُمنشن بالرقم مباشر
     sock.getUSyncDevices = async () => (['213777777777:0@s.whatsapp.net', '213777777777:2@s.whatsapp.net']);
 
     const replies = await run(sock, sent, message(`.طلبات ${GROUP_A}`), 1800);
-    const card = replies.find((r) => r.jid === ADMIN);
-    assert.ok(card, 'البطاقة في الخاص');
-    const text = String(card.text || '');
-    assert.match(text, /@213777777777/, 'الرقم الحقيقي من phone_number كمنشن');
-    assert.ok((card.mentions || []).includes(PN), 'الرقم ضمن المنشنات');
-    assert.ok(!text.includes('@999999999902'), 'لا يُعرض lid خام');
+    const card = cardOf(replies);
+    const note = noteOf(replies);
+    assert.ok(card && note, 'البطاقة والمنشنات في الخاص');
+    assert.match(String(card.text || ''), /\+213777777777/, 'الرقم الحقيقي من phone_number');
+    assert.match(String(note.text || ''), /@213777777777/, 'الرقم الحقيقي كمنشن');
+    assert.ok(note.mentions.includes(PN), 'الرقم ضمن المنشنات');
+    assert.ok(!String(card.text).includes('@999999999902') && !String(note.text).includes('@999999999902'), 'لا يُعرض lid خام');
 });
 
 test('بطاقة الفحص تعرض كل الأسماء بلا سقف حتى لو تجاوزت حجم البطاقة', async () => {
@@ -402,8 +422,9 @@ test('رفض أصحاب الرابطين يرفض فقط من لديه جهاز�
     await run(sock, sent, message(`.طلبات ${GROUP_A}`), 1400);
 
     const replies = await run(sock, sent, message('.طلبات رفض_مزدوج'), 1200);
-    assert.equal(replies.length, 1);
-    assert.match(String(replies[0].text), /تم رفض 1 طلباً/);
+    const card = cardOf(replies);
+    assert.ok(card, 'بطاقة النتيجة موجودة');
+    assert.match(String(card.text), /تم رفض 1 طلباً/);
 
     const reject = updates.filter((u) => u.action === 'reject').pop();
     assert.ok(reject, 'يجب إرسال طلب رفض');
@@ -416,8 +437,9 @@ test('قبول النظيف يقبل فقط من لا يملك أي رابط ج�
     await run(sock, sent, message(`.طلبات ${GROUP_A}`), 1400);
 
     const replies = await run(sock, sent, message('.طلبات قبول_نظيف'), 1200);
-    assert.equal(replies.length, 1);
-    assert.match(String(replies[0].text), /تم قبول 1 طلباً نظيفاً/);
+    const card = cardOf(replies);
+    assert.ok(card, 'بطاقة القبول موجودة');
+    assert.match(String(card.text), /تم قبول 1 طلباً نظيفاً/);
 
     const approve = updates.filter((u) => u.action === 'approve').pop();
     assert.ok(approve, 'يجب إرسال طلب قبول');
@@ -443,8 +465,8 @@ test('اختيار .طلبات برقم يستخدم ترتيب كل قروبا�
     });
 
     const first = await run(sock, sent, message('.طلبات 1'), 1600);
-    assert.equal(first.length, 1, 'رد واحد في الخاص');
-    assert.equal(first[0].jid, ADMIN, 'الرد في الخاص لا في القروب');
+    assert.equal(first.length, 2, 'بطاقة + رسالة منشن في الخاص');
+    assert.ok(first.every((r) => r.jid === ADMIN), 'الرد في الخاص لا في القروب');
     assert.deepEqual(listCalls.slice(-1), [GROUP_B]);
 
     const second = await run(sock, sent, message('.طلبات 2'), 1600);
@@ -480,10 +502,13 @@ test('fromMe: .طلبات من هاتف البوت يعرض كل قروبات ا
 test('داخل القروب: .طلبات يفحص طلبات القروب نفسه', async () => {
     const { sock, sent } = makeHarness();
     const replies = await run(sock, sent, message('.طلبات', { group: true }), 1400);
-    assert.equal(replies.length, 1);
-    assert.equal(replies[0].jid, GROUP_A, 'الرد داخل القروب نفسه');
-    assert.match(String(replies[0].text || ''), /فحص الطلبات/);
-    assert.match(String(replies[0].text || ''), /رابطان أو أكثر/);
+    const card = cardOf(replies);
+    const note = noteOf(replies);
+    assert.ok(card && note, 'بطاقة + منشنات داخل القروب');
+    assert.equal(card.jid, GROUP_A, 'الرد داخل القروب نفسه');
+    assert.equal(note.jid, GROUP_A, 'المنشنات في القروب نفسه');
+    assert.match(String(card.text || ''), /فحص الطلبات/);
+    assert.match(String(card.text || ''), /رابطان أو أكثر/);
 });
 
 test('كل التحكم من الخاص: .سكيب لا يرسل أي شيء إلى القروب', async () => {
@@ -522,14 +547,17 @@ test('.سكيب طلبات يفحص الطلبات ويذكر أصحابها ف�
     await run(sock, sent, message(`.سكيب ${GROUP_A}`), 1800);
 
     const replies = await run(sock, sent, message('.سكيب طلبات'), 3200);
-    assert.equal(replies.length, 1);
-    const card = replies[0];
+    const card = cardOf(replies);
+    const note = noteOf(replies);
+    assert.ok(card && note, 'بطاقة + منشنات');
     assert.equal(card.jid, ADMIN, 'النتيجة في الخاص');
+    assert.equal(note.jid, ADMIN, 'المنشنات في الخاص');
     assert.ok(!replies.some((r) => r.jid === GROUP_A), 'لا شيء في القروب');
     const text = String(card.text || '');
     assert.match(text, /طلبات الانضمام \(4\)/);
-    assert.match(text, /@213111111111/, 'منشن صاحب الرابطين في الخاص');
-    assert.ok(Array.isArray(card.mentions) && card.mentions.length > 0, 'بطاقة .سكيب تحمل منشنات');
+    assert.match(text, /\+213111111111/, 'اسم صاحب الرابطين في البطاقة');
+    assert.match(String(note.text || ''), /@213111111111/, 'منشن صاحب الرابطين في الخاص');
+    assert.ok(note.mentions.length > 0, 'رسالة .سكيب تحمل منشنات');
 });
 
 test('فحص .طلبات يعرض مؤشر تحميل ثم يزيله', async () => {

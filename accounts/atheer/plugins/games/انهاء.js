@@ -4,8 +4,9 @@
 //  ✅ منشن دقيق لكل شخص برقمه (بنفس نمط أمر "غزو" الناجح)
 // ══════════════════════════════════════════════════════════════
 
-import { activeSessions, display } from "./كتابة-state.js";
-import { sendInteractiveCard, quickButton } from "../../core/ui.js";
+import { activeSessions } from "./كتابة-state.js";
+import { sendInteractiveCard, sendMentionNote, quickButton } from "../../core/ui.js";
+import { displayName } from "../../core/mentions.js";
 
 const Atheer = {
     command:     "انهاء",
@@ -40,19 +41,24 @@ async function execute({ sock, msg }) {
     }
 
     const medals = ["🥇", "🥈", "🥉"];
+    // البطاقة التفاعلية بلا منشنات: نعرض الرقم مقروءاً، ثم رسالة منشن قصيرة.
     const lines = ranking.map(([jid, pts], i) => {
         const medal = medals[i] || "🎗️";
         const stars = "⭐".repeat(Math.min(pts, 5));
-        return `${medal} ${display(jid)} ┊ *${pts}* نقطة ${stars}`;
+        return `${medal} ${displayName({ jid })} ┊ *${pts}* نقطة ${stars}`;
     });
 
-    const mentions = ranking.map(([jid]) => jid);
+    const identities = ranking.map(([jid]) => ({ jid }));
 
     await sendInteractiveCard(sock, chatId, {
         title: 'نتائج فعالية الكتابة.',
         body: lines.join("\n"),
         buttons: [quickButton('🎮 جولة جديدة', '.كتابة')],
-        mentions,
+        quoted: msg,
+    }).catch(() => {});
+    await sendMentionNote(sock, chatId, identities, {
+        title: 'منشنات الجولة',
+        addressingMode: 'pn',
         quoted: msg,
     }).catch(() => {});
 }

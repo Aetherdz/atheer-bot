@@ -12,6 +12,7 @@ import { getCachedGroupMetadata } from '../../engine/waCache.js';
 import { resolveIdentityAsync } from '../../core/identity.js';
 import {
     sendInteractiveCard,
+    sendMentionNote,
     quickButton,
     extractMessageInput,
     waitForUserReply,
@@ -20,7 +21,7 @@ import {
     noteBlock,
 } from '../../core/ui.js';
 import { addElite, rmElite, getEliteList, linkEliteAlias, eliteReset } from '../../engine/elite-pro.js';
-import { formatMention } from '../../core/mentions.js';
+import { formatMention, displayName } from '../../core/mentions.js';
 
 const Atheer = {
     command: ['نخبة', 'النخبة', 'نخبه', 'elite'],
@@ -107,11 +108,10 @@ async function showPanel(sock, chatId, msg) {
         : null;
     const addressingMode = String(metadata?.addressingMode || '').toLowerCase();
     const resolved = await resolveDisplayList(sock, chatId, list.entries.slice(0, 5));
-    const shown = resolved.map((info) => formatMention(info, { chatId, addressingMode }));
-    const sample = shown.map((m) => `◈ ${m.label}`).join('\n');
-    const mentions = [...new Set(shown.flatMap((m) => m.mentions))];
+    // البطاقة التفاعلية تعرض أسماء مقروءة فقط؛ المنشن الحقيقي في رسالة قصيرة.
+    const sample = resolved.map((info) => `◈ ${displayName(info)}`).join('\n');
 
-    return sendInteractiveCard(sock, chatId, {
+    const card = await sendInteractiveCard(sock, chatId, {
         title: 'النخبة.',
         body:
             `${kvRow('الـعـدد', list.count)}` +
@@ -121,10 +121,15 @@ async function showPanel(sock, chatId, msg) {
             quickButton('إزالة', `${p}نخبة ازل`),
             quickButton('القائمة', `${p}نخبة قائمة`),
         ],
-        mentions,
         fallbackHint: `\`${p}نخبة اضف @عضو\``,
         quoted: msg,
     });
+    await sendMentionNote(sock, chatId, resolved, {
+        title: 'منشنات النخبة',
+        addressingMode,
+        quoted: msg,
+    });
+    return card;
 }
 
 async function applyEliteChange(sock, chatId, replyMsg, isAdd, rawTargets) {

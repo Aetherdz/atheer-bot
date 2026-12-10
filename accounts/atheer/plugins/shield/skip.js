@@ -19,10 +19,11 @@ import {
 import { getCachedGroupMetadata, isGroupAdminFast, normalizePureId } from '../../engine/waCache.js';
 import { checkUsersLinkedDevices, scanRequestsForSkip } from './join-guard.js';
 import { rememberFromParticipants, resolvePnJidForLid } from '../../core/lid-map.js';
-import { formatMention } from '../../core/mentions.js';
+import { formatMention, displayName } from '../../core/mentions.js';
 import {
     atheerCard,
     sendInteractiveCard,
+    sendMentionNote,
     quickButton,
     startAtheerLoader,
     formatArabicDeviceCount,
@@ -182,13 +183,18 @@ function mentionFor(entry, destChat, addressingMode) {
     return formatMention(entry, { chatId: destChat, addressingMode });
 }
 
-function displayTag(entry, index, { destChat = '', addressingMode = '' } = {}) {
+/**
+ * سطر مرقّم للعرض. `plain` يكتب اسماً/رقماً مقروءاً بلا @ — يلزم داخل
+ * البطاقة التفاعلية لأنها لا تحوّل @الرقم إلى منشن، فيظهر رقماً خاماً.
+ */
+function displayTag(entry, index, { destChat = '', addressingMode = '', plain = false } = {}) {
     const m = mentionFor(entry, destChat, addressingMode);
+    const label = plain ? displayName(entry) : m.label;
     const count = Array.isArray(entry.linkedDevices)
         ? entry.linkedDevices.length
         : (Number.isFinite(entry.count) ? entry.count : null);
     const devices = count === null ? 'تعذر التحقق' : formatArabicDeviceCount(count);
-    return `${index}. ${m.label} — ${devices}`;
+    return `${index}. ${label} — ${devices}`;
 }
 
 /** يُزيل رسالة التحميل بعد انتهاء الفحص. */
@@ -246,8 +252,7 @@ async function showRequestsScan(sock, chatId, msg) {
     setLastScan(chatId, shown, addressingMode);
 
     const destChat = sock.privateOrigin ? '' : chatId;
-    const mentions = [...new Set(shown.flatMap((entry) => mentionFor(entry, destChat, addressingMode).mentions))];
-    const lines = shown.map((entry, index) => displayTag(entry, index + 1, { destChat, addressingMode }));
+    const lines = shown.map((entry, index) => displayTag(entry, index + 1, { destChat, addressingMode, plain: true }));
     const extra = list.length > shown.length
         ? `\n\nتُعرض أول ${shown.length} من ${list.length}.`
         : '';
@@ -262,17 +267,24 @@ async function showRequestsScan(sock, chatId, msg) {
         '`.سكيب 1 2` — يستثني أول اثنين.',
     ].join('\n');
 
-    return sendInteractiveCard(sock, chatId, {
+    const quoted = sock.privateOrigin ? null : msg;
+    const card = await sendInteractiveCard(sock, chatId, {
         title: 'سكيب الطلبات.',
         body,
-        mentions,
         buttons: [
             quickButton('فحص الأعضاء', '.سكيب اعضاء'),
             quickButton('قائمة المستثنين', '.سكيب قائمة'),
         ],
         fallbackHint: '`.سكيب 1 2` | `.سكيب اعضاء` | `.سكيب قائمة`',
-        quoted: sock.privateOrigin ? null : msg,
+        quoted,
     });
+    // المنشن الحقيقي في رسالة نصية قصيرة منفصلة (البطاقة تعرض أسماء فقط).
+    await sendMentionNote(sock, chatId, shown, {
+        title: 'منشنات الطلبات',
+        addressingMode,
+        quoted,
+    });
+    return card;
 }
 
 async function sendToGroupOrChat(sock, chatId, content, msg) {
