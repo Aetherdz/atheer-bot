@@ -477,13 +477,6 @@ async function resolvePnToLid(sock, pnJid) {
   return "";
 }
 
-/** هل أحد المعرّفات الممرّرة عضو في هذا القروب (بأي صيغة، بلا شرط الإشراف)؟ */
-function metaHasParticipant(meta, ids) {
-  const targets = new Set((ids || []).map(pureIdOf).filter(Boolean));
-  if (!targets.size) return false;
-  return participantsOf(meta).some((p) => participantIds(p).some((id) => targets.has(id)));
-}
-
 /**
  * توسيع معرّفات هوية المرسل في كلا الاتجاهين (رقم ↔ lid) من مخزن واتساب المحلي.
  * الخاص غالباً يصل بـ lid فقط، بينما بيانات القروب قد تخزّن المشرف برقمه؛
@@ -505,21 +498,24 @@ async function expandIdentityTargets(sock, ids) {
   return [...out];
 }
 
-/** مطابقة إشراف مع جسر lid↔رقم: بيانات القروب قد تخزّن المشرف بأي من الصيغتين. */
-async function metaHasAdminDeep(sock, meta, ids) {
-  if (metaHasAdmin(meta, ids)) return true;
+/**
+ * مطابقة عميقة لمجموعة مشاركين مع معرّفات المرسل: مباشرة أولاً، ثم جسر
+ * lid↔رقم في كلا الاتجاهين (المشارك قد يُخزَّن بالصيغة المعاكسة للمرسل).
+ */
+async function participantsMatchDeep(sock, participants, ids) {
+  const list = Array.isArray(participants) ? participants : [];
   const targets = new Set((ids || []).map(pureIdOf).filter(Boolean));
   if (!targets.size) return false;
-  const admins = participantsOf(meta).filter((p) => isAdminRole(p?.admin));
-  for (const participant of admins) {
-    // المشرف مخزّن بـ lid والمرسل معروف برقمه.
+  if (list.some((p) => participantIds(p).some((id) => targets.has(id)))) return true;
+  for (const participant of list) {
+    // المشارك مخزّن بـ lid والمرسل معروف برقمه.
     const lids = [participant?.lid, participant?.lidJid, participant?.id, participant?.jid]
       .filter((value) => String(value || "").endsWith("@lid"));
     for (const lid of lids) {
       const pn = await resolveLidToPn(sock, lid);
       if (pn && targets.has(pn)) return true;
     }
-    // المشرف مخزّن برقمه والمرسل معروف بـ lid فقط.
+    // المشارك مخزّن برقمه والمرسل معروف بـ lid فقط.
     const pns = [participant?.phoneNumber, participant?.pn, participant?.jid, participant?.id]
       .filter((value) => String(value || "").endsWith("@s.whatsapp.net"));
     for (const pn of pns) {
@@ -528,6 +524,13 @@ async function metaHasAdminDeep(sock, meta, ids) {
     }
   }
   return false;
+}
+
+/** مطابقة إشراف مع جسر lid↔رقم: بيانات القروب قد تخزّن المشرف بأي من الصيغتين. */
+async function metaHasAdminDeep(sock, meta, ids) {
+  if (metaHasAdmin(meta, ids)) return true;
+  const admins = participantsOf(meta).filter((p) => isAdminRole(p?.admin));
+  return participantsMatchDeep(sock, admins, ids);
 }
 
 /**
@@ -591,13 +594,13 @@ async function listAdminGroups(sock, ids, { includeParticipant = false } = {}) {
     for (const [jid, meta] of entries) {
       if (found.has(jid)) continue;
       let current = meta;
-      let isParticipant = metaHasParticipant(current, [...targets]);
+      let isParticipant = await participantsMatchDeep(sock, participantsOf(current), [...targets]);
       // بيانات بلا أعضاء: قد تكون مبتورة؛ نجلبها مرة واحدة ونعيد الفحص.
       if (!isParticipant && !participantsOf(current).length) {
         const fresh = await tryFresh(jid);
         if (fresh) {
           current = fresh;
-          isParticipant = metaHasParticipant(current, [...targets]);
+          isParticipant = await participantsMatchDeep(sock, participantsOf(current), [...targets]);
         }
       }
       if (!isParticipant) continue;

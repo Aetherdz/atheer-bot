@@ -327,6 +327,25 @@ test('بيانات قروب ناقصة بلا علامة إشراف: يظهر ب
     assert.ok(String(replies[0].text).includes('قروب بيانات ناقصة'));
 });
 
+test('بيانات ناقصة وجسر lid→رقم: يُضم القروب ولو كان مرسلنا بالرقم والعضو مخزّناً بـ lid', async () => {
+    const { sock, sent } = makeHarness();
+    const MEMBER_LID = '77776666555544@lid';
+    sock.groupFetchAllParticipating = async () => ({
+        [GROUP_A]: {
+            id: GROUP_A,
+            subject: 'قروب جسر عضو',
+            // بلا أي دور إشراف، والعضو مخزّن بـ lid والمرسل يصل برقمه.
+            participants: [{ id: MEMBER_LID }],
+        },
+    });
+    sock.signalRepository = {
+        lidMapping: { getPNForLID: async (lid) => (lid === MEMBER_LID ? STRANGER : null) },
+    };
+
+    const replies = await run(sock, sent, message('.طلبات'));
+    assert.ok(String(replies[0].text).includes('قروب جسر عضو'));
+});
+
 test('عضو عادي معلوم في قروب لا يظهر في قائمة .طلبات', async () => {
     const { sock, sent } = makeHarness();
     sock.groupFetchAllParticipating = async () => ({
