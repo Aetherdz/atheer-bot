@@ -105,3 +105,15 @@ test('رسالة من جهاز معروف لا تطلق الطرد الفوري'
 
     assert.equal(updates.length, 0, 'لا طرد قبل انتهاء مهلة التجميع');
 });
+
+test('معرّف رسالة يبدأ بـ 3EB0 ليس بصمة بوت ولا يطرد صاحب جهاز واحد', async () => {
+    // واتساب نفسه يولّد معرّفات تبدأ بـ 3EB0؛ اعتبارها بصمة بوت كانت تطرد الأبرياء.
+    botLink.setDeviceBaseline(GID, MEMBER, [1]);
+    const { sock, updates } = makeSock();
+    const msg = messageFrom(1);
+    msg.key.id = `3EB0${'A'.repeat(16)}`;
+
+    await handler()(sock, msg);
+
+    assert.equal(updates.length, 0, 'لا طرد بسبب شكل معرّف الرسالة');
+});

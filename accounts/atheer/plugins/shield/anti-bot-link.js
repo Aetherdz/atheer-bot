@@ -2,8 +2,11 @@
 //  anti-bot-link.js — كاشف وطارد رابطي البوتات/الأجهزة بعد الدخول (Atheer System)
 //  - يطرد تلقائياً أي عضو غير مشرف يربط بوت أو جهاز إضافي بعد دخوله القروب.
 //  - يستثني الأونر والبوت وجميع مشرفي القروب دائماً (Fail-Safe).
+//  - المقصود بالفحص: عدد الأجهزة المرتبطة فعلياً لكل عضو عبر USync، بلا أي
+//    تخمين من صيغة معرّف الرسالة (معرّفات واتساب العادية تبدأ بـ 3EB0 أيضاً،
+//    فاعتبارها بصمة بوت يطرد الأبرياء).
 //  - مقاوم تماماً لـ Rate Limit:
-//      1) كشف فوري بـ 0ms من بصمة الرسالة أو جهاز المرسل الجديد.
+//      1) كشف فوري بـ 0ms حين يصدر جهاز غير موجود في خط الأساس.
 //      2) تجميع فحص النشطين في طلب USync واحد كل 3 ثوان (بحد فحص كل 60 ثانية للعضو).
 //      3) مسح دوري سريع كل 10 ثوان للقروبات المفعّلة فقط، وخط الأساس محفوظ بعد إعادة التشغيل.
 //  - أوامر سهلة: .طرد_بوت | .مضاد_البوت | .رابط_جهاز
@@ -52,9 +55,6 @@ const Atheer = {
     prv:         false,
     lock:        'off',
 };
-
-// بصمات معرفات رسائل بوتات Baileys الشهيرة
-const BOT_MSG_ID_REGEX = /^(?:3EB0[0-9A-F]{12,}|BAE5[0-9A-F]{12,}|B1E[0-9A-F]{13,})$/i;
 
 const USER_CHECK_COOLDOWN_MS = 60_000;
 const KICK_COOLDOWN_MS = 20_000;
@@ -223,7 +223,7 @@ function queueUserCheck(sock, chatId, pure, jid, candidates, { immediate = false
     }
     batch.users.set(pure, { pure, jid, candidates });
 
-    // إشارة جهاز جديد من بصمة الرسالة: افحص فوراً بدل انتظار الدفعة (3 ثوان).
+    // إشارة جهاز جديد من مفتاح الرسالة: افحص فوراً بدل انتظار الدفعة (3 ثوان).
     if (immediate) {
         if (batch.timer) {
             clearTimeout(batch.timer);
@@ -259,18 +259,6 @@ async function messageHandler(sock, msg) {
     const candidates = [msg.key.participant, msg.key.participantAlt].filter(Boolean);
     const pure = normalizePureId(msg.key.participantAlt || participant);
     if (!pure || isOwnerCandidate(candidates) || isBotSelf(sock, candidates)) return;
-
-    // بصمة رسالة بوت Baileys: دليل مباشر على عميل بوت → طرد فوري.
-    const msgId = String(msg.key?.id || '');
-    if (BOT_MSG_ID_REGEX.test(msgId)) {
-        await kickLinkedViolators(sock, chatId, [{
-            pure,
-            jid: participant,
-            candidates,
-            reason: `بصمة رسالة بوت (${msgId.slice(0, 4)})`,
-        }]);
-        return;
-    }
 
     // جهاز الإرسال ظاهر في مفتاح الرسالة: إن لم يكن في خط الأساس فهو جهاز
     // ربطه العضو للتو — نفحصه فوراً بلا انتظار الدفعة أو مهلة الفحص.
