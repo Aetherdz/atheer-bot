@@ -179,7 +179,7 @@ test('وضع النخبة off: أمر قروب من الخاص يعرض منتق
     assert.ok(rows.some((r) => String(r.id).includes(GROUP_A)));
 });
 
-test('منتقي أوامر القروبات يعرض الاسم الكامل ويقبل الاختيار بالرقم', async () => {
+test('منتقي أوامر القروبات يعرض كل قروب مرة واحدة ويقبل الاختيار بالرقم', async () => {
     const longName = 'قروب اختبار طويل الاسم لعرضه كاملاً في البطاقة';
     const { sock, sent } = makeHarness();
     sock.groupFetchAllParticipating = async () => ({
@@ -188,12 +188,13 @@ test('منتقي أوامر القروبات يعرض الاسم الكامل و
 
     const picker = await run(sock, sent, message('.طلبات'));
     assert.equal(picker.length, 1);
-    assert.ok(String(picker[0].text).includes(longName), 'الاسم الكامل في نص البطاقة');
+    assert.ok(!String(picker[0].text).includes(longName), 'نص البطاقة لا يكرر اسم القروب');
     const rows = JSON.parse(
         ((picker[0].interactiveButtons || []).find((b) => b.name === 'single_select')).buttonParamsJson
     ).sections.flatMap((sec) => sec.rows);
     assert.match(String(rows[0].title), /^1\./, 'الرقم في العنوان');
-    assert.equal(String(rows[0].description), longName, 'الاسم الكامل في وصف الزر');
+    assert.ok(String(rows[0].title).includes(longName), 'الاسم في عنوان الصف');
+    assert.equal(String(rows[0].description), 'اختيار القروب 1', 'الوصف لا يكرر الاسم');
 
     // الاختيار برقم القائمة ينفّذ على القروب والرد يبقى في الخاص.
     const picked = await run(sock, sent, message('.طلبات 1'));

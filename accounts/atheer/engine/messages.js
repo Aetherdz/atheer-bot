@@ -442,7 +442,7 @@ async function resolveGroupArg(sock, raw, { adminOnly = false, ids = [] } = {}) 
  */
 async function sendPrivateGroupPicker(sock, chatId, command, msg, prefix, sender = null) {
   // أمر الطلبات يعرض فقط القروبات التي المرسل مشرف فيها؛ بقية الأوامر تعرض كل القروبات.
-  const adminOnly = command === "طلبات";
+  const adminOnly = command === "طلبات" || command === "رابط";
   const all = adminOnly
     ? await listAdminGroups(sock, callerIdentityIds(sender, msg, chatId))
     : await listParticipatingGroups(sock);
@@ -467,34 +467,29 @@ async function sendPrivateGroupPicker(sock, chatId, command, msg, prefix, sender
       title: `القروبات ${i + 1}-${Math.min(i + 10, entries.length)}`,
       rows: entries.slice(i, i + 10).map((entry, offset) => {
         const id = entry.jid;
+        const index = i + offset + 1;
         return {
-          // العنوان الكامل (لا نقطعه نحن) + الرقم ليسهل اختياره بالكتابة،
-          // وقائمة الأسماء الكاملة في نص البطاقة حتى لو قصّها واتساب في الزر.
-          title: `${id === currentTarget ? "✓ " : ""}${i + offset + 1}. ${nameOf(entry)}`,
-          // الوصف يحمل الاسم الكامل (حتى 72 حرفاً) لأن عنوان الزر يقصّه واتساب عند 24.
-          description: nameOf(entry),
+          // الاسم مرة واحدة فقط: العنوان يحمل الرقم والاسم، والوصف حالة الاختيار.
+          title: `${id === currentTarget ? "✓ " : ""}${index}. ${nameOf(entry)}`,
+          description: id === currentTarget ? "المحدد حالياً" : `اختيار القروب ${index}`,
           id: `${prefix}${command} ${id}`,
         };
       }),
     });
   }
 
-  // أسماء القروبات كاملة بلا قطع: زر القائمة في واتساب يحدّ العنوان بـ24 حرفاً.
-  const fullList = entries
-    .map((entry, i) => `${i + 1}. ${entry.jid === currentTarget ? "✓ " : ""}${nameOf(entry)}`)
-    .join("\n");
-
   const current = currentTarget;
+  const purpose = command === "رابط"
+    ? "هذا الأمر يجلب رابط دعوة قروب واحد من قروباتك التي أنت مشرف فيها."
+    : "هذا الأمر يفحص طلبات قروب واحد من قروباتك التي أنت مشرف فيها.";
   return sendInteractiveCard(sock, chatId, {
     title: adminOnly ? "اختر قروباً أنت مشرف فيه." : `تنفيذ .${command} في قروب.`,
     body:
       (adminOnly
-        ? "هذا الأمر يفحص طلبات قروب واحد. اختر من القروبات التي أنت مشرف فيها،"
-          + " وسيُفحص القروب ويصلك الرد هنا في الخاص."
+        ? `${purpose} اختر القروب من القائمة، أو اكتب رقمه في الأمر.`
         : "هذا الأمر يخص قروباً واحداً. اختر القروب من الزر وسيُنفَّذ عليه،"
           + " والرد يصلك هنا في الخاص.")
       + (current ? `\n\nالمحدد حالياً: \`${current}\`` : "")
-      + `\n\n*القروبات (اكتب رقم القروب لتحديده):*\n${fullList}`
       + (all.length > entries.length ? `\n\nلديك ${all.length} قروباً؛ تُعرض أول ${entries.length}. استخدم \`${prefix}${command} <jid>\` للباقي.` : ""),
     buttons: [
       selectMenuButton("اختر القروب", sections),
@@ -743,7 +738,7 @@ ELITE  : ${eliteStatus}`;
     } else if (args.length) {
       // اختيار القروب برقمه في القائمة أو باسمه (مثل: .طلبات 2 / .طلبات اسم القروب).
       const resolved = await resolveGroupArg(sock, args[0], {
-        adminOnly: command === "طلبات",
+        adminOnly: command === "طلبات" || command === "رابط",
         ids: callerIdentityIds(sender, msg, chatId),
       });
       if (resolved) {
@@ -752,7 +747,11 @@ ELITE  : ${eliteStatus}`;
       }
     }
     const target = gidArg || privateGroupTargets.get(chatId) || "";
-    if (!target) return await sendPrivateGroupPicker(sock, chatId, command, msg, prefix, sender);
+    // طلبات/رابط من الخاص: القائمة تُعرض كل مرة عند الأمر المجرد حتى يختار المشرف القروب.
+    const forcePicker = !gidArg && args.length === 0 && (command === "طلبات" || command === "رابط");
+    if (forcePicker || !target) {
+      return await sendPrivateGroupPicker(sock, chatId, command, msg, prefix, sender);
+    }
     privateGroupTargets.set(chatId, target);
     execChatId = target;
     msg = {
