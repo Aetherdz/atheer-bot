@@ -199,6 +199,33 @@ test('فحص طلبات القروب يمنشن الطلبات ويصنّف ال
     assert.ok(ids.includes('.طلبات قبول_نظيف'), 'زر قبول النظيف');
 });
 
+test('طلب بـ lid يُحل إلى رقمه ويُمنشن به', async () => {
+    const { sock, sent } = makeHarness();
+    await run(sock, sent, message('.الهدف ازالة'), 250);
+
+    const LID = '999999999901@lid';
+    const PN = '213666666666@s.whatsapp.net';
+    sock.groupRequestParticipantsList = async () => [{ jid: LID }];
+    sock.signalRepository = {
+        lidMapping: {
+            getPNForLID: async (jid) => (String(jid).includes('999999999901') ? PN : null),
+        },
+    };
+    sock.getUSyncDevices = async () => ([
+        '213666666666:0@s.whatsapp.net',
+        '213666666666:4@s.whatsapp.net',
+        '213666666666:7@s.whatsapp.net',
+    ]);
+
+    const replies = await run(sock, sent, message(`.طلبات ${GROUP_A}`), 1600);
+    const card = replies.at(-1);
+    const text = String(card.text || '');
+    assert.match(text, /@213666666666/, 'يُعرض رقم الهاتف بعد حل الـ lid');
+    assert.ok(Array.isArray(card.mentions) && card.mentions.includes(PN), 'منشن بالرقم الحقيقي لا بالـ lid');
+    assert.ok(!text.includes('@999999999901'), 'لا يُعرض lid خام');
+    assert.match(text, /جهازان/);
+});
+
 test('رفض أصحاب الرابطين يرفض فقط من لديه جهازان مرتبطان', async () => {
     const { sock, sent, updates } = makeHarness();
     await run(sock, sent, message('.الهدف ازالة'), 250);

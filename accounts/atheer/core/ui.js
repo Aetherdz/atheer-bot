@@ -13,6 +13,18 @@ export const SYM_BULLET = '◈';
 export const SYM_ARROW = '⪼';
 export const SYM_NOTE = '*✦ مـلاحـظـة : ⤹*';
 export function kvRow(label, value) { return `*⧉┆◞${label} ⪼〔 ${value} 〕*`; }
+
+// زخرفة موحّدة مستوحاة من قوالب واتساب: عنوان ترحيبي + قاعدة + صفوف أيقونية.
+export const DECOR_RULE = '*╼֪ׄ╾╼ׁ֪╾ִ╼🍷༉᱖ ╼֪ׄ╾╼ׁ֪╾ִ╼֪╾*';
+export function decorTitle(name, icon = '🧃') {
+    return `*⸝⸝ ω𝖾ℓ𝖼𝗈ო𝖾 ƚ𝗈 ${name} ${icon}⤸⋆.*`;
+}
+export function decorRow(icon, label, value) {
+    return `*꒰${icon}꒱ ⦂ ${label} ↜ ⇡ ${value} ⇣*`;
+}
+export function decorHint(text) {
+    return `*⊹ ˖🧋￤${text} !*`;
+}
 export function kvList(pairs) {
     return (pairs || []).filter(([, value]) => value !== null && value !== undefined && String(value).trim() !== '')
         .map(([label, value]) => kvRow(label, value)).join('\n');

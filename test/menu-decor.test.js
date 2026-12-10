@@ -1,12 +1,13 @@
 // ══════════════════════════════════════════════════════════════════════════════
-//  menu-decor.test.js — بطاقة .اوامر تعرض فهرساً زخرفياً بأعداد حقيقية
-//  الزخرفة لا تُضيف طبقات: سطر واحد بين قاعدتين، وقيمه من محرك البلوجينات.
+//  menu-decor.test.js — بطاقة .اوامر بالزخرفة الموحّدة وأعداد حقيقية
+//  القالب: عنوان ترحيبي + قاعدة + صفوف أيقونية، وقيمه من محرك البلوجينات.
 // ══════════════════════════════════════════════════════════════════════════════
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
 const engine = await import('../accounts/atheer/engine/messages.js');
+const ui = await import('../accounts/atheer/core/ui.js');
 const { default: menuPlugin } = await import('../accounts/atheer/plugins/system/اوامر.js');
 
 const CHAT = '213500000000@s.whatsapp.net';
@@ -29,26 +30,29 @@ test.before(async () => {
     await engine.initializePlugins();
 });
 
-test('.اوامر تعرض فهرساً زخرفياً بأعداد حقيقية', async () => {
+test('.اوامر تعرض القالب الزخرفي وأعداداً حقيقية', async () => {
     const { sock, sent } = makeSock();
 
-    await menuPlugin.execute({ sock, msg, args: [] });
+    await menuPlugin.execute({ sock, msg, args: [], sender: { name: 'Obi710' } });
 
     assert.equal(sent.length, 1, 'بطاقة واحدة');
     const text = String(sent[0].text || '');
-    assert.match(text, /⌬ ───〔 ✦ 〕─── ⌬/, 'قاعدة زخرفية للفهرس');
-    assert.match(text, /الأوامـر ⟵ 〔 \d+ 〕/, 'عدد الأوامر معروض');
-    assert.match(text, /الـنـخـبـة ⟵ 〔 \d+ 〕/, 'عدد أوامر النخبة معروض');
-    assert.match(text, /الأقـسـام/, 'سطر الأقسام باقٍ كما هو');
+    assert.ok(text.includes(ui.DECOR_RULE), 'القاعدة الزخرفية');
+    assert.match(text, /ω𝖾ℓ𝖼𝗈ო𝖾/, 'العنوان الترحيبي');
+    assert.match(text, /꒰👤꒱ ⦂ الـمـسـتــخــدم ↜ ⇡ Obi710 ⇣/, 'اسم المستخدم في صف أيقوني');
+    assert.match(text, /꒰🧩꒱ ⦂ الأوامـر ↜ ⇡ \d+ ⇣/, 'عدد الأوامر');
+    assert.match(text, /꒰📦꒱ ⦂ الإضافـات ↜ ⇡ \d+ ⇣/, 'عدد الإضافات');
+    assert.match(text, /꒰⚡꒱ ⦂ الـنـخـبـة ↜ ⇡ \d+ ⇣/, 'عدد النخبة');
+    assert.ok(text.includes(ui.decorHint('اخـتـر قـسـمـا مـن الـقـائـمـة أدنــاه')), 'سطر التلميح');
     assert.ok(Array.isArray(sent[0].interactiveButtons) && sent[0].interactiveButtons.length > 0, 'أزرار القائمة موجودة');
 });
 
-test('.اوامر حماية يبقى قسمًا مستقلًا بلا فهرس', async () => {
+test('.اوامر حماية يبقى قسمًا مستقلًا بلا قالب الترحيب', async () => {
     const { sock, sent } = makeSock();
 
     await menuPlugin.execute({ sock, msg, args: ['حماية'] });
 
     const text = String(sent[0].text || '');
     assert.match(text, /الحماية\./);
-    assert.ok(!text.includes('⌬ ───〔 ✦ 〕─── ⌬'), 'الفهرس للبطاقة الرئيسية فقط');
+    assert.ok(!text.includes(ui.DECOR_RULE), 'قالب الترحيب للبطاقة الرئيسية فقط');
 });

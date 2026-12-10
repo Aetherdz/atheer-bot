@@ -11,6 +11,10 @@ import {
     extractMessageInput,
     kvRow,
     DEV_BUTTON,
+    DECOR_RULE,
+    decorTitle,
+    decorRow,
+    decorHint,
 } from '../../core/ui.js';
 
 const Atheer = {
@@ -21,8 +25,6 @@ const Atheer = {
     prv: false,
     lock: 'off',
 };
-
-const DECOR_RULE = '⌬ ───〔 ✦ 〕─── ⌬';
 
 /** فهرس زخرفي مختصر: عدد الأوامر والإضافات والنخبة والمقفولة. */
 function commandIndex() {
@@ -44,19 +46,27 @@ function commandIndex() {
     return { total, plugins: handlers.size, elite, locked };
 }
 
-/** سطر زخرفي واحد أسفل بطاقة الأوامر (بلا طبقات إضافية). */
-function indexLine(idx) {
-    if (!idx.total) return '';
-    const parts = [
-        `*◈* الأوامـر ⟵ 〔 ${idx.total} 〕`,
-        `*◈* الإضافـات ⟵ 〔 ${idx.plugins} 〕`,
-        `*◈* الـنـخـبـة ⟵ 〔 ${idx.elite} 〕`,
+/** بطاقة ترحيب زخرفية: الهوية ثم أعداد حقيقية من محرك البلوجينات. */
+function welcomeBody(idx, userName) {
+    const rows = [
+        decorRow('👤', 'الـمـسـتــخــدم', userName || 'عضو'),
+        decorRow('🧩', 'الأوامـر', idx.total || '—'),
+        decorRow('📦', 'الإضافـات', idx.plugins || '—'),
+        decorRow('⚡', 'الـنـخـبـة', idx.elite || '—'),
     ];
-    if (idx.locked) parts.push(`*◈* الـمـقـفـولـة ⟵ 〔 ${idx.locked} 〕`);
-    return `${DECOR_RULE}\n${parts.join(' · ')}\n${DECOR_RULE}`;
+    if (idx.locked) rows.push(decorRow('🔒', 'الـمـقـفـولـة', idx.locked));
+    return [
+        decorTitle('𝐀.𝐓𝐇𝐄𝐄𝐑-𝑽-𝟐'),
+        DECOR_RULE,
+        '',
+        rows.join('\n'),
+        '',
+        DECOR_RULE,
+        decorHint('اخـتـر قـسـمـا مـن الـقـائـمـة أدنــاه'),
+    ].join('\n');
 }
 
-async function execute({ sock, msg, args }) {
+async function execute({ sock, msg, args, sender }) {
     const chatId = msg.key.remoteJid;
     const p = config.prefix || '.';
 
@@ -151,11 +161,11 @@ async function execute({ sock, msg, args }) {
         });
     }
 
-    const index = indexLine(commandIndex());
+    const index = commandIndex();
 
     await sendInteractiveCard(sock, chatId, {
         title: 'أوامر أثير.',
-        body: `${kvRow('الأقـسـام', 'الحماية · النظام · القروب · الترفيه')}${index ? `\n\n${index}` : ''}`,
+        body: welcomeBody(index, sender?.name || msg.pushName || 'عضو'),
         buttons: [
             selectMenuButton('اختر القسم', [{
                 title: 'الأقسام',

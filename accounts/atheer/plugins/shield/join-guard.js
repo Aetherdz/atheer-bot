@@ -29,10 +29,10 @@ import {
     pacedCall,
     normalizePureId,
 } from '../../engine/waCache.js';
-import { sendInteractiveCard, quickButton, selectMenuButton, atheerCard, startAtheerLoader, progressBar, extractMessageInput, waitForUserReply, kvRow, statusMark, noteBlock, formatArabicDeviceCount } from '../../core/ui.js';
+import { sendInteractiveCard, quickButton, selectMenuButton, atheerCard, startAtheerLoader, progressBar, extractMessageInput, waitForUserReply, kvRow, statusMark, noteBlock, formatArabicDeviceCount, DECOR_RULE, decorRow } from '../../core/ui.js';
 import { markNoticed } from '../../core/noticeMark.js';
 import { notifyDeviceKicks } from '../../core/kickNotice.js';
-import { getLinkedDevicesBatch, pureId } from '../../core/identity.js';
+import { getLinkedDevicesBatch, pureId, resolveIdentityAsync } from '../../core/identity.js';
 import {
     getBotLinkGroupSettings,
     rememberMembers,
@@ -63,14 +63,20 @@ export function clearDeviceCheckCache() {
 }
 
 function extractParticipantInfo(entry) {
-    if (!entry) return { jid: '', pn: '', pure: '' };
+    if (!entry) return { jid: '', pn: '', lid: '', pure: '' };
     if (typeof entry === 'string') {
-        return { jid: entry, pn: entry.endsWith('@s.whatsapp.net') ? entry : '', pure: normalizePureId(entry) };
+        return {
+            jid: entry,
+            pn: entry.endsWith('@s.whatsapp.net') ? entry : '',
+            lid: entry.endsWith('@lid') ? entry : '',
+            pure: normalizePureId(entry),
+        };
     }
     const jid = entry.jid || entry.id || entry.participant || entry.phoneNumber || entry.phone_number || '';
     const pn = entry.phoneNumber || entry.phone_number || entry.participantPn || (String(jid).endsWith('@s.whatsapp.net') ? jid : '');
+    const lid = entry.lid || entry.lidJid || entry.participantLid || (String(jid).endsWith('@lid') ? jid : '');
     const pure = normalizePureId(pn || jid);
-    return { jid: String(jid), pn: String(pn), pure };
+    return { jid: String(jid), pn: String(pn), lid: String(lid || ''), pure };
 }
 
 function inspectCandidate(candidates) {
@@ -521,14 +527,42 @@ async function handleAllGroupRequests(sock, msg, chatId) {
 
 /**
  * منشن حقيقي للعضو: النص @الرقم + jid في قائمة mentions.
- * يُفضّل رقم الهاتف (pn) لأن الـ lid لا يُعرض كاسم في بعض العملاء.
+ * يُحلّ الـ lid إلى رقم الهاتف أولاً (من جلسة البوت/ميتاداتا القروب)،
+ * وإن تعذر يبقى منشن lid صالحاً داخل قروبات الـ lid.
  */
 function mentionOf(info) {
     const pn = normalizePureId(info?.pn);
     if (/^\d{6,}$/.test(pn)) return { label: `@${pn}`, jid: `${pn}@s.whatsapp.net` };
+    if (info?.mentionJid) {
+        const pure = normalizePureId(info.mentionJid);
+        if (/^\d{6,}$/.test(pure)) return { label: `@${pure}`, jid: String(info.mentionJid) };
+    }
     const jidPure = normalizePureId(info?.jid);
     if (/^\d{6,}$/.test(jidPure)) return { label: `@${jidPure}`, jid: String(info.jid) };
     return { label: 'عضو', jid: null };
+}
+
+/** يحلّ هوية كل طالب (lid → رقم) قبل الفحص حتى يُمنشن برقمه الحقيقي. */
+async function resolveRequestIdentities(sock, gid, parsed) {
+    if (!parsed.length) return;
+    let meta = null;
+    try { meta = await getCachedGroupMetadata(sock, gid); } catch {}
+    await Promise.all(parsed.map(async (info) => {
+        if (info.pn) {
+            info.mentionJid = info.pn;
+            return;
+        }
+        try {
+            const id = await resolveIdentityAsync(sock, gid, { jid: info.jid, lid: info.lid }, meta);
+            if (id?.pnJid) {
+                info.pn = id.pnJid;
+                info.pure = normalizePureId(id.pnJid);
+            }
+            info.mentionJid = id?.mentionJid || info.jid;
+        } catch {
+            info.mentionJid = info.jid;
+        }
+    }));
 }
 
 function pushMention(mentions, info) {
@@ -551,6 +585,8 @@ function linkedCountOf(dev) {
 async function classifyGroupRequests(sock, gid) {
     const list = await pacedCall('joinRequestList', () => sock.groupRequestParticipantsList(gid), { minGapMs: 300 });
     const parsed = (Array.isArray(list) ? list : []).map(extractParticipantInfo).filter((x) => x.jid);
+    // حلّ الهوية أولاً (lid → رقم) حتى يكون الفحص والمنشن على الرقم الحقيقي.
+    await resolveRequestIdentities(sock, gid, parsed);
     const devMap = parsed.length
         ? await checkUsersLinkedDevices(sock, parsed.map((p) => p.pn || p.jid))
         : new Map();
@@ -651,18 +687,20 @@ async function sendRequestsScanCard(sock, msg, chatId) {
     }
 
     const header = [
-        kvRow('الـقـروب', groupName),
-        kvRow('الـطـلـبـات', parsed.length),
-        kvRow('رابطان أو أكثر', buckets.double.length),
-        kvRow('رابط واحد', buckets.single.length),
-        kvRow('بلا روابط', buckets.none.length),
-        buckets.unverified.length ? kvRow('تعذر التحقق', buckets.unverified.length) : null,
-        buckets.blocked.length ? kvRow('محظورون', buckets.blocked.length) : null,
+        decorRow('🏷️', 'الـقـروب', groupName),
+        decorRow('👥', 'الـطـلـبـات', parsed.length),
+        decorRow('⚠️', 'رابطان أو أكثر', buckets.double.length),
+        decorRow('🔗', 'رابط واحد', buckets.single.length),
+        decorRow('🆓', 'بلا روابط', buckets.none.length),
+        buckets.unverified.length ? decorRow('❓', 'تعذر التحقق', buckets.unverified.length) : null,
+        buckets.blocked.length ? decorRow('⛔', 'محظورون', buckets.blocked.length) : null,
     ].filter(Boolean).join('\n');
 
     const mentions = [];
     const body = [
+        DECOR_RULE,
         header,
+        DECOR_RULE,
         formatRequestBucket('*أصحاب رابطان أو أكثر*', buckets.double, true, mentions),
         formatNonLinked(buckets, mentions),
         buckets.blocked.length ? formatRequestBucket('*محظورون*', buckets.blocked, false, mentions) : null,
