@@ -578,9 +578,9 @@ async function resolveRequestIdentities(sock, gid, parsed) {
                 info.pure = normalizePureId(id.pnJid);
             }
             info.mentionJid = id?.mentionJid || info.jid;
-            if (key) {
+            if (key && id?.pnJid) {
                 identityCache.set(key, {
-                    pnJid: id?.pnJid || '',
+                    pnJid: id.pnJid,
                     mentionJid: info.mentionJid,
                     expiresAt: now + IDENTITY_TTL_MS,
                 });
@@ -611,11 +611,13 @@ function linkedCountOf(dev) {
 async function classifyGroupRequests(sock, gid) {
     const list = await pacedCall('joinRequestList', () => sock.groupRequestParticipantsList(gid), { minGapMs: 300 });
     const parsed = (Array.isArray(list) ? list : []).map(extractParticipantInfo).filter((x) => x.jid);
-    // حلّ الهوية أولاً (lid → رقم) حتى يكون الفحص والمنشن على الرقم الحقيقي.
-    await resolveRequestIdentities(sock, gid, parsed);
+    // نحتفظ بمفتاح الفحص الأصلي (lid أو رقم) لأن USync يُخزّن خريطة lid→pn بجانبه.
+    for (const info of parsed) info.queryPure = info.pure;
     const devMap = parsed.length
         ? await checkUsersLinkedDevices(sock, parsed.map((p) => p.pn || p.jid))
         : new Map();
+    // بعد USync صارت خريطة lid→pn متاحة داخل المكتبة، فنحل الهوية الآن لمنشن فعلي.
+    await resolveRequestIdentities(sock, gid, parsed);
     const buckets = { double: [], single: [], none: [], unverified: [], blocked: [] };
     for (const info of parsed) {
         const check = inspectCandidate([info.jid, info.pn]);
@@ -623,7 +625,7 @@ async function classifyGroupRequests(sock, gid) {
             buckets.blocked.push({ ...info, reason: check.reason });
             continue;
         }
-        const dev = devMap.get(info.pure);
+        const dev = devMap.get(info.pure) || devMap.get(info.queryPure);
         const count = linkedCountOf(dev);
         if (count === null) buckets.unverified.push(info);
         else if (count >= 2) buckets.double.push({ ...info, count, devices: dev.linkedDevices || [] });

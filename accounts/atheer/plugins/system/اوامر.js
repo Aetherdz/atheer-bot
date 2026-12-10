@@ -163,20 +163,21 @@ async function execute({ sock, msg, args, sender }) {
 
     const index = commandIndex();
 
+    // شكل الأزرار المطلوب: زرّان أصليان فقط (MENU يفتح قائمة الأقسام + DEV رابط).
     await sendInteractiveCard(sock, chatId, {
         title: 'أوامر أثير.',
         body: welcomeBody(index, sender?.name || msg.pushName || 'عضو'),
         buttons: [
-            selectMenuButton('MENU 📁', [{
+            selectMenuButton('MENU', [{
                 title: 'الأقسام',
                 rows: [
-                    { title: 'الحماية', id: `${p}اوامر حماية` },
-                    { title: 'النظام', id: `${p}اوامر نظام` },
-                    { title: 'القروب', id: `${p}اوامر قروب` },
-                    { title: 'الترفيه', id: `${p}اوامر ترفيه` },
+                    { title: 'الحماية', description: 'أوامر الحماية والفحص', id: `${p}اوامر حماية` },
+                    { title: 'النظام', description: 'الإعدادات والنخبة', id: `${p}اوامر نظام` },
+                    { title: 'القروب', description: 'إدارة الأعضاء والقروبات', id: `${p}اوامر قروب` },
+                    { title: 'الترفيه', description: 'الألعاب والوسائط', id: `${p}اوامر ترفيه` },
+                    { title: 'الإعدادات', description: 'لوحة التحكم', id: `${p}اعدادات` },
                 ],
             }]),
-            quickButton('الإعدادات', `${p}اعدادات`),
             DEV_BUTTON,
         ],
         fallbackHint: `\`${p}اوامر حماية\` | \`${p}اوامر نظام\` | \`${p}اوامر قروب\` | \`${p}اوامر ترفيه\``,

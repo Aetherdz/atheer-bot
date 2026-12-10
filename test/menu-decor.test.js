@@ -47,6 +47,23 @@ test('.اوامر تعرض القالب الزخرفي وأعداداً حقيق
     assert.ok(Array.isArray(sent[0].interactiveButtons) && sent[0].interactiveButtons.length > 0, 'أزرار القائمة موجودة');
 });
 
+test('شكل الأزرار: زرّان أصليان MENU وDEV فقط', async () => {
+    const { sock, sent } = makeSock();
+
+    await menuPlugin.execute({ sock, msg, args: [], sender: { name: 'Obi710' } });
+
+    const buttons = sent[0].interactiveButtons || [];
+    assert.equal(buttons.length, 2, 'زرّان فقط مثل القالب');
+    const menu = buttons.find((b) => b.name === 'single_select');
+    assert.ok(menu, 'زر MENU قائمة أصلية');
+    const menuParams = JSON.parse(menu.buttonParamsJson);
+    assert.equal(String(menuParams.title), 'MENU');
+    assert.ok(menuParams.sections[0].rows.some((r) => r.id === '.اعدادات'), 'الإعدادات داخل قائمة MENU');
+    const dev = buttons.find((b) => b.name === 'cta_url');
+    assert.ok(dev, 'زر DEV رابط أصلي');
+    assert.equal(JSON.parse(dev.buttonParamsJson).display_text, 'DEV');
+});
+
 test('.اوامر حماية يبقى قسمًا مستقلًا بلا قالب الترحيب', async () => {
     const { sock, sent } = makeSock();
 

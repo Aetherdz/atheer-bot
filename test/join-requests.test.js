@@ -200,23 +200,27 @@ test('فحص طلبات القروب يمنشن الطلبات ويصنّف ال
     assert.ok(ids.includes('.طلبات قبول_نظيف'), 'زر قبول النظيف');
 });
 
-test('طلب بـ lid يُحل إلى رقمه ويُمنشن به', async () => {
+test('طلب بـ lid يُحل إلى رقمه بعد USync ويُمنشن به', async () => {
     const { sock, sent } = makeHarness();
     await run(sock, sent, message('.الهدف ازالة'), 250);
 
     const LID = '999999999901@lid';
     const PN = '213666666666@s.whatsapp.net';
+    let mapped = false; // Baileys يخزّن خريطة lid→pn أثناء USync.
     sock.groupRequestParticipantsList = async () => [{ jid: LID }];
     sock.signalRepository = {
         lidMapping: {
-            getPNForLID: async (jid) => (String(jid).includes('999999999901') ? PN : null),
+            getPNForLID: async (jid) => (mapped && String(jid).includes('999999999901') ? PN : null),
         },
     };
-    sock.getUSyncDevices = async () => ([
-        '213666666666:0@s.whatsapp.net',
-        '213666666666:4@s.whatsapp.net',
-        '213666666666:7@s.whatsapp.net',
-    ]);
+    sock.getUSyncDevices = async () => {
+        mapped = true;
+        return [
+            '213666666666:0@s.whatsapp.net',
+            '213666666666:4@s.whatsapp.net',
+            '213666666666:7@s.whatsapp.net',
+        ];
+    };
 
     const replies = await run(sock, sent, message(`.طلبات ${GROUP_A}`), 1600);
     const card = replies.at(-1);

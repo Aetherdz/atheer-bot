@@ -15,15 +15,15 @@ export const SYM_NOTE = '*✦ مـلاحـظـة : ⤹*';
 export function kvRow(label, value) { return `*⧉┆◞${label} ⪼〔 ${value} 〕*`; }
 
 // زخرفة موحّدة مستوحاة من قوالب واتساب: عنوان ترحيبي + قاعدة + صفوف أيقونية.
-export const DECOR_RULE = '*╼֪ׄ╾╼ׁ֪╾ִ╼🍷༉᱖ ╼֪ׄ╾╼ׁ֪╾ִ╼֪╾*';
-export function decorTitle(name, icon = '🧃') {
+export const DECOR_RULE = '*╼֪ׄ╾╼ׁ֪╾ִ╼✦༉᱖ ╼֪ׄ╾╼ׁ֪╾ִ╼֪╾*';
+export function decorTitle(name, icon = '✦') {
     return `*⸝⸝ ω𝖾ℓ𝖼𝗈ო𝖾 ƚ𝗈 ${name} ${icon}⤸⋆.*`;
 }
 export function decorRow(icon, label, value) {
     return `*꒰${icon}꒱ ⦂ ${label} ↜ ⇡ ${value} ⇣*`;
 }
 export function decorHint(text) {
-    return `*⊹ ˖🧋￤${text} !*`;
+    return `*⊹ ˖✦￤${text} !*`;
 }
 export function kvList(pairs) {
     return (pairs || []).filter(([, value]) => value !== null && value !== undefined && String(value).trim() !== '')
@@ -44,7 +44,7 @@ export const OFFICIAL_SITE_URL = 'https://atheer-bot.vercel.app';
 export const DEV_BUTTON = {
     name: 'cta_url',
     buttonParamsJson: JSON.stringify({
-        display_text: 'DEV 🍷',
+        display_text: 'DEV',
         url: DEV_WHATSAPP_URL,
         landing_page_url: DEV_WHATSAPP_URL,
         merchant_url: DEV_WHATSAPP_URL,
