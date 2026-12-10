@@ -158,11 +158,9 @@ function displayTag(entry, index) {
 }
 
 async function sendToGroupOrChat(sock, chatId, content, msg) {
-    if (sock.privateOrigin && typeof sock.sendToTarget === 'function') {
-        const groupSock = Object.create(sock);
-        groupSock.sendMessage = (jid, payload, opts) => sock.sendToTarget(jid, payload, opts);
-        // البطاقة إلى القروب بلا اقتباس (رسالة الخاص الأصلية ليست في القروب).
-        return groupSock.sendMessage(chatId, content);
+    // من الخاص يبقى الرد في الخاص: لا نرسل شيئاً إلى القروب.
+    if (sock.privateOrigin) {
+        return sock.sendMessage(chatId, content);
     }
     return sock.sendMessage(chatId, content, { quoted: msg });
 }
@@ -234,11 +232,6 @@ async function showScan(sock, chatId, msg) {
         mentions,
     }, msg);
 
-    if (sock.privateOrigin) {
-        await sock.sendMessage(chatId, {
-            text: `أُرسلت قائمة رابطي الأجهزة إلى «${groupName}». اكتب \`.سكيب 1 2 3\` هنا للاستثناء.`,
-        });
-    }
     return undefined;
 }
 
@@ -272,11 +265,6 @@ async function addByNumbers(sock, chatId, msg, args) {
         text: atheerCard('تم الاستثناء من الطرد.', `لن يُطرد هؤلاء حتى لو ربطوا جهازاً أو بوتاً لاحقاً:\n\n${lines.join('\n')}${invalidNote}\n\nلإعادتهم للحماية: \`.سكيب ازالة <رقم>\``),
         mentions,
     }, msg);
-    if (sock.privateOrigin) {
-        await sock.sendMessage(chatId, {
-            text: `تم استثناء ${picked.length} عضواً من طرد ربط الأجهزة.`,
-        });
-    }
     return true;
 }
 

@@ -224,10 +224,10 @@ test('فحص طلبات القروب يمنشن الطلبات ويصنّف ال
     await run(sock, sent, message('.الهدف ازالة'), 250);
 
     const replies = await run(sock, sent, message(`.طلبات ${GROUP_A}`), 1400);
-    assert.equal(replies.length, 2, 'البطاقة في القروب + سطر تأكيد في الخاص');
-    const card = replies.find((r) => r.jid === GROUP_A);
-    assert.ok(card, 'البطاقة تُرسل إلى القروب المختار لتظهر المنشنات خضراء');
-    assert.ok(replies.some((r) => r.jid === ADMIN), 'سطر تأكيد قصير في الخاص');
+    assert.equal(replies.length, 1, 'رد واحد فقط في الخاص');
+    const card = replies[0];
+    assert.equal(card.jid, ADMIN, 'البطاقة تُرسل إلى الخاص لا إلى القروب');
+    assert.ok(!replies.some((r) => r.jid === GROUP_A), 'لا يُرسل أي شيء إلى القروب');
     const text = String(card.text || '');
     // منشنات حقيقية لأصحاب الرابطين فقط، وبلا سرد لغير المرتبطين.
     assert.match(text, /@213111111111/);
@@ -272,8 +272,9 @@ test('طلب بـ lid يُحل إلى رقمه بعد USync ويُمنشن به'
     };
 
     const replies = await run(sock, sent, message(`.طلبات ${GROUP_A}`), 1600);
-    const card = replies.find((r) => r.jid === GROUP_A);
-    assert.ok(card, 'البطاقة تصل إلى القروب');
+    const card = replies.find((r) => r.jid === ADMIN);
+    assert.ok(card, 'البطاقة تصل إلى الخاص');
+    assert.ok(!replies.some((r) => r.jid === GROUP_A), 'لا يُرسل شيء إلى القروب');
     const text = String(card.text || '');
     assert.match(text, /@213666666666/, 'يُعرض رقم الهاتف بعد حل الـ lid');
     assert.ok(Array.isArray(card.mentions) && card.mentions.includes(PN), 'منشن بالرقم الحقيقي لا بالـ lid');
@@ -328,12 +329,12 @@ test('اختيار .طلبات برقم يستخدم ترتيب كل قروبا�
     });
 
     const first = await run(sock, sent, message('.طلبات 1'), 1600);
-    assert.equal(first.length, 2, 'بطاقة القروب + ملاحظة الخاص');
-    assert.ok(first.some((r) => r.jid === GROUP_B), 'الرقم 1 = أول قروب في قائمة كل القروبات');
+    assert.equal(first.length, 1, 'رد واحد في الخاص');
+    assert.equal(first[0].jid, ADMIN, 'الرد في الخاص لا في القروب');
     assert.deepEqual(listCalls.slice(-1), [GROUP_B]);
 
     const second = await run(sock, sent, message('.طلبات 2'), 1600);
-    assert.ok(second.some((r) => r.jid === GROUP_A), 'الرقم 2 = ثاني قروب');
+    assert.equal(second[0].jid, ADMIN);
     assert.deepEqual(listCalls.slice(-1), [GROUP_A]);
 });
 

@@ -756,15 +756,8 @@ async function sendRequestsScanCard(sock, msg, chatId) {
         buckets.blocked.length ? formatRequestBucket('*محظورون*', buckets.blocked, false, mentions) : null,
     ].filter((x) => x !== null).join('\n\n');
 
-    // من الخاص: البطاقة تُرسل إلى القروب المختار حتى تظهر المنشنات خضراء فعلياً.
-    const cardSock = sock.privateOrigin && typeof sock.sendToTarget === "function"
-        ? Object.create(sock)
-        : sock;
-    if (cardSock !== sock) {
-        cardSock.sendMessage = (jid, content, opts) => sock.sendToTarget(jid, content, opts);
-    }
-
-    const card = await sendInteractiveCard(cardSock, chatId, {
+    // الرد يبقى في الخاص دائماً: لا تُرسل أي بطاقة إلى القروب.
+    const card = await sendInteractiveCard(sock, chatId, {
         title: `فحص الطلبات — ${groupName}`,
         body,
         mentions,
@@ -783,15 +776,9 @@ async function sendRequestsScanCard(sock, msg, chatId) {
             }]),
         ],
         fallbackHint: '`.طلبات رفض_مزدوج` | `.طلبات رفض_مرتبط` | `.طلبات قبول_نظيف`',
-        quoted: cardSock === sock ? msg : null,
+        quoted: sock.privateOrigin ? null : msg,
     });
 
-    if (cardSock !== sock) {
-        // سطر تأكيد قصير في الخاص: البطاقة نفسها في القروب.
-        await sock.sendMessage(chatId, {
-            text: `أُرسلت بطاقة فحص الطلبات إلى «${groupName}».`,
-        });
-    }
     return card;
 }
 

@@ -1030,12 +1030,14 @@ ELITE  : ${eliteStatus}`;
       if (execChatId !== replyChatId) {
         // نُجري العمل على القروب المختار، لكن كل الردود تظهر في الخاص.
         const originalSend = sock.sendMessage.bind(sock);
-        scopedSock.sendMessage = (jid, content, opts) =>
-          originalSend(jid === execChatId ? replyChatId : jid, content, opts);
-        // بطاقة الفحص تُرسل للقروب نفسه حتى تظهر المنشنات خضراء فعلياً،
-        // ثم يصل للخاص سطر تأكيد قصير.
+        scopedSock.sendMessage = (jid, content, opts) => {
+          if (jid !== execChatId) return originalSend(jid, content, opts);
+          // لا نقتبس رسالة من القروب في رد يُرسل إلى الخاص.
+          const { quoted, ...rest } = opts || {};
+          return originalSend(replyChatId, content, rest);
+        };
+        // علامة أن كل الردود في الخاص (تُستخدم لمنع الاقتباس ولتوجيه الإضافات).
         scopedSock.privateOrigin = true;
-        scopedSock.sendToTarget = (jid, content, opts) => originalSend(jid, content, opts);
       }
       scopedSock.isElite = async (opts) => {
         const idToCheck = opts?.id || opts;
