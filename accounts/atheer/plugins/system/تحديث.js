@@ -1,7 +1,9 @@
 // ══════════════════════════════════════════════════════════════════════════════
-//  تحديث.js — فحص وتحديث بوت أثير تلقائياً من GitHub Releases (Atheer v2.3)
+//  تحديث.js — فحص وتحديث بوت أثير تلقائياً من GitHub Releases (Atheer v2.4.33)
 //  - يعمل لكل من التثبيت بـ git clone والتثبيت عبر ZIP / install.sh
 //  - يحفظ الجلسة (ملف_الاتصال) والإعدادات والنخبة و node_modules بالكامل
+//  - لا يخمّن اسم الحزمة: يقرأ أصول الإصدار الحقيقية ويجرّب المرشحات بـ Range
+//  - يتحقق من إصدار الأرشيف قبل تطبيقه، فلا تحديث ناقص ولا رجوع للخلف
 // ══════════════════════════════════════════════════════════════════════════════
 
 import fs from 'fs';
@@ -18,15 +20,26 @@ import {
     SITE_BUTTON,
     sendInteractiveCard,
 } from '../../core/ui.js';
+import {
+    RELEASE_WEB_LATEST,
+    RAW_PACKAGE_URL,
+    RELEASE_API,
+    pickReleaseAsset,
+    releaseAssetCandidates,
+    tagDownloadUrl,
+    latestDownloadUrl,
+    bareVersion,
+    isNewerVersion,
+} from '../../core/updateSource.js';
 
 const execAsync = promisify(exec);
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '../../../../');
 
-const RELEASE_WEB_LATEST = 'https://github.com/Aetherdz/atheer-bot/releases/latest';
-const RAW_PACKAGE_URL = 'https://raw.githubusercontent.com/Aetherdz/atheer-bot/main/package.json';
-const RELEASE_API = 'https://api.github.com/repos/Aetherdz/atheer-bot/releases/latest';
+const WEB_LATEST = RELEASE_WEB_LATEST;
+const RAW_PACKAGE = RAW_PACKAGE_URL;
+const API_LATEST = RELEASE_API;
 
 // المسارات المحمية التي لا تُستبدل أبداً أثناء التحديث عبر ZIP
 const PRESERVE_PATHS = new Set([
@@ -57,10 +70,35 @@ function getLocalVersion() {
     }
 }
 
-async function fetchLatestRelease() {
-    // 1) الطريقة الأساسية: إعادة توجيه صفحة GitHub Releases (بلا حد 60/ساعة ولا خطأ 403 على السيرفرات المشتركة!)
+/** يجرّب رابطاً بطلب بايت واحد: 200/206 يعني موجود، وأي خطأ يعني غير موجود. */
+async function urlExists(url) {
+    if (!url) return false;
     try {
-        const res = await axios.get(RELEASE_WEB_LATEST, {
+        const res = await axios.get(url, {
+            timeout: 12_000,
+            maxRedirects: 5,
+            responseType: 'arraybuffer',
+            headers: { 'User-Agent': 'Atheer-Bot', Range: 'bytes=0-0' },
+            validateStatus: (s) => s >= 200 && s < 400,
+        });
+        return Boolean(res?.status);
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * يجلب بيانات آخر إصدار: الوسم والنسخة و(إن أمكن) قائمة الأصول الحقيقية.
+ * كل مصدر مستقل: فشل أحدهما لا يُفشل الآخر.
+ */
+async function fetchLatestRelease() {
+    let tag = '';
+    let ver = '';
+    let assets = [];
+
+    // 1) إعادة توجيه صفحة Releases (بلا حد 60/ساعة).
+    try {
+        const res = await axios.get(WEB_LATEST, {
             timeout: 12_000,
             maxRedirects: 5,
             headers: { 'User-Agent': 'Mozilla/5.0 Atheer-Bot' },
@@ -69,48 +107,54 @@ async function fetchLatestRelease() {
         const finalUrl = String(res?.request?.res?.responseUrl || '');
         const match = finalUrl.match(/\/releases\/tag\/(v?[\d.]+(?:-[\w.]+)?)/i);
         if (match) {
-            const rawTag = match[1];
-            const tag = rawTag.startsWith('v') ? rawTag : `v${rawTag}`;
-            const ver = tag.replace(/^v/i, '');
-            return {
-                tag,
-                ver,
-                zipUrl: `https://github.com/Aetherdz/atheer-bot/releases/download/${tag}/atheer-bot-${tag}.zip`,
-            };
+            tag = match[1].startsWith('v') ? match[1] : `v${match[1]}`;
+            ver = bareVersion(tag);
         }
     } catch {}
 
-    // 2) بديل ثانٍ بلا حد API: قراءة package.json الخام مباشرة من GitHub main
+    // 2) وسم الإصدار من الـ API مع أسماء الأصول الحقيقية (المصدر الأدق).
     try {
-        const res = await axios.get(RAW_PACKAGE_URL, {
-            timeout: 10_000,
-            headers: { 'User-Agent': 'Mozilla/5.0 Atheer-Bot' },
+        const res = await axios.get(API_LATEST, {
+            timeout: 12_000,
+            headers: { 'User-Agent': 'Atheer-Bot', Accept: 'application/vnd.github+json' },
         });
-        const ver = String(res?.data?.version || '').replace(/^v/i, '').trim();
-        if (ver) {
-            const tag = `v${ver}`;
-            return {
-                tag,
-                ver,
-                zipUrl: `https://github.com/Aetherdz/atheer-bot/releases/download/${tag}/atheer-bot-${tag}.zip`,
-            };
+        const apiTag = String(res?.data?.tag_name || '').trim();
+        if (apiTag) {
+            tag = apiTag.startsWith('v') ? apiTag : `v${apiTag}`;
+            ver = bareVersion(tag);
         }
+        if (Array.isArray(res?.data?.assets)) assets = res.data.assets;
     } catch {}
 
-    // 3) آخر بديل: GitHub API الرسمي
-    const res = await axios.get(RELEASE_API, {
-        timeout: 12_000,
-        headers: { 'User-Agent': 'Atheer-Bot' },
-    });
-    const tag = String(res.data?.tag_name || '').trim();
-    const ver = tag.replace(/^v/i, '');
-    const assets = Array.isArray(res.data?.assets) ? res.data.assets : [];
-    const srcAsset = assets.find((a) => /^atheer-bot-v[\d.]+\.zip$/i.test(a.name || ''));
-    return {
-        tag,
-        ver,
-        zipUrl: srcAsset?.browser_download_url || res.data?.zipball_url || '',
-    };
+    // 3) النسخة من package.json على main (احتياط أخير للنسخة).
+    if (!ver) {
+        try {
+            const res = await axios.get(RAW_PACKAGE, {
+                timeout: 10_000,
+                headers: { 'User-Agent': 'Mozilla/5.0 Atheer-Bot' },
+            });
+            ver = bareVersion(res?.data?.version || '');
+            if (ver && !tag) tag = `v${ver}`;
+        } catch {}
+    }
+
+    return { tag, ver, assets, zipUrl: '' };
+}
+
+/** يحدد رابط الحزمة الفعلي: أصل حقيقي من الـ API، ثم مرشحات مُتحقَّق منها. */
+async function resolveZipUrl({ tag, ver, assets }) {
+    const picked = pickReleaseAsset(assets, tag, ver);
+    if (picked?.url) return picked.url;
+
+    const names = releaseAssetCandidates(tag, ver);
+    // أحدث إصدار أولاً (لا يعتمد على صياغة الوسم)، ثم الوسم الحرفي.
+    for (const base of ['latest', 'tag']) {
+        for (const name of names) {
+            const url = base === 'latest' ? latestDownloadUrl(name) : tagDownloadUrl(tag, name);
+            if (await urlExists(url)) return url;
+        }
+    }
+    return '';
 }
 
 function shouldPreserve(relPosix) {
@@ -137,7 +181,7 @@ function copyUpdateFiles(srcBase, dstBase, relPrefix = '') {
     }
 }
 
-async function applyZipUpdate(zipUrl, loader) {
+async function applyZipUpdate(zipUrl, loader, expectedVer = '') {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'atheer-upd-'));
     const zipFile = path.join(tmpDir, 'update.zip');
     const extractDir = path.join(tmpDir, 'out');
@@ -145,18 +189,29 @@ async function applyZipUpdate(zipUrl, loader) {
 
     try {
         await loader.update(45, 'جاري تحميل ملف التحديث...');
-        const resp = await axios.get(zipUrl, {
-            responseType: 'arraybuffer',
-            timeout: 45_000,
-            headers: { 'User-Agent': 'Atheer-Bot' },
-        });
-        fs.writeFileSync(zipFile, Buffer.from(resp.data));
+        let resp;
+        try {
+            resp = await axios.get(zipUrl, {
+                responseType: 'arraybuffer',
+                timeout: 60_000,
+                maxContentLength: 200 * 1024 * 1024,
+                headers: { 'User-Agent': 'Atheer-Bot' },
+            });
+        } catch (err) {
+            const status = err?.response?.status;
+            throw new Error(status === 404
+                ? 'ملف التحديث غير موجود في هذا الإصدار على GitHub (404).'
+                : `تعذر تحميل ملف التحديث (${status || err?.code || 'شبكة'}).`);
+        }
+        const buf = Buffer.from(resp.data);
+        if (!buf.length) throw new Error('ملف التحديث فارغ.');
+        fs.writeFileSync(zipFile, buf);
 
         await loader.update(65, 'جاري فك الضغط وتطبيق التحديث...');
         try {
-            await execAsync(`unzip -oq "${zipFile}" -d "${extractDir}"`, { timeout: 30_000 });
+            await execAsync(`unzip -oq "${zipFile}" -d "${extractDir}"`, { timeout: 60_000 });
         } catch {
-            await execAsync(`python3 -m zipfile -e "${zipFile}" "${extractDir}"`, { timeout: 30_000 });
+            await execAsync(`python3 -m zipfile -e "${zipFile}" "${extractDir}"`, { timeout: 60_000 });
         }
 
         // تحديد الجذر الحقيقي داخل الأرشيف (مثلاً atheer-bot/)
@@ -164,6 +219,17 @@ async function applyZipUpdate(zipUrl, loader) {
         const srcRoot = topEntries.length === 1 && fs.existsSync(path.join(extractDir, topEntries[0].name, 'package.json'))
             ? path.join(extractDir, topEntries[0].name)
             : extractDir;
+
+        // تحقق الإصدار قبل لمس ملفات البوت: أرشيف ناقص أو قديم لا يُطبَّق أبداً.
+        let archiveVer = '';
+        try {
+            const pkg = JSON.parse(fs.readFileSync(path.join(srcRoot, 'package.json'), 'utf8'));
+            archiveVer = bareVersion(pkg?.version || '');
+        } catch {}
+        if (!archiveVer) throw new Error('الأرشيف المنزّل لا يحتوي package.json صالحاً.');
+        if (expectedVer && archiveVer !== bareVersion(expectedVer)) {
+            throw new Error(`الأرشيف إصداره ${archiveVer} وليس ${bareVersion(expectedVer)}.`);
+        }
 
         copyUpdateFiles(srcRoot, rootDir);
     } finally {
@@ -198,11 +264,11 @@ async function applyGitUpdate(loader) {
     try {
         backupPreservedFiles(rootDir, tmpBak);
         await loader.update(45, 'جاري سحب آخر التعديلات...');
-        await execAsync('git fetch origin main --tags', { cwd: rootDir, timeout: 45_000 });
+        await execAsync('git fetch origin main --tags --force', { cwd: rootDir, timeout: 60_000 });
         await execAsync('git reset --hard origin/main', { cwd: rootDir, timeout: 30_000 });
         restorePreservedFiles(tmpBak, rootDir);
         await loader.update(75, 'تحديث الحزم...');
-        await execAsync('npm install --omit=dev --no-audit --no-fund', { cwd: rootDir, timeout: 90_000 }).catch(() => {});
+        await execAsync('npm install --omit=dev --no-audit --no-fund', { cwd: rootDir, timeout: 120_000 }).catch(() => {});
     } finally {
         try { fs.rmSync(tmpBak, { recursive: true, force: true }); } catch {}
     }
@@ -220,13 +286,21 @@ async function execute({ sock, msg, args }) {
                 await applyGitUpdate(loader);
             } else {
                 const latest = await fetchLatestRelease();
+                if (!latest.ver) throw new Error('تعذر قراءة رقم آخر إصدار من GitHub.');
+                latest.zipUrl = await resolveZipUrl(latest);
                 if (!latest.zipUrl) {
-                    return loader.finish('تعذر التحديث.', 'لم يتم العثور على ملف التحديث في GitHub Releases.');
+                    throw new Error(`لا توجد حزمة تحديث صالحة في الإصدار ${latest.tag} على GitHub.`);
                 }
-                await applyZipUpdate(latest.zipUrl, loader);
+                await applyZipUpdate(latest.zipUrl, loader, latest.ver);
             }
 
             const nextVer = getLocalVersion();
+            if (nextVer === localVer) {
+                return loader.finish(
+                    'لا تغيير مطلوب.',
+                    `${progressBar(100)}\n\nأنت على الإصدار \`v${nextVer}\` بالفعل.`
+                );
+            }
             await loader.finish(
                 'تم التحديث بنجاح.',
                 `${progressBar(100)}\n\nالإصدار الجديد: \`v${nextVer}\`\nجاري إعادة تشغيل البوت...`
@@ -236,7 +310,7 @@ async function execute({ sock, msg, args }) {
                 process.exit(0);
             }, 1200);
         } catch (err) {
-            return loader.finish('فشل التحديث.', `${String(err?.message || err).slice(0, 140)}`);
+            return loader.finish('فشل التحديث.', `${String(err?.message || err).slice(0, 180)}`);
         }
         return;
     }
@@ -244,7 +318,8 @@ async function execute({ sock, msg, args }) {
     const loader = await startAtheerLoader(sock, chatId, 'فحص التحديثات.', 'الاتصال بـ GitHub Releases...', msg, 40);
     try {
         const latest = await fetchLatestRelease();
-        const isNewer = latest.ver && latest.ver !== localVer;
+        if (!latest.ver) throw new Error('تعذر قراءة رقم آخر إصدار من GitHub.');
+        const isNewer = isNewerVersion(latest.ver, localVer);
 
         if (!isNewer) {
             return loader.finish(
@@ -272,4 +347,6 @@ async function execute({ sock, msg, args }) {
     }
 }
 
+// تصدير دوال التشخيص لاختبار التحديث الحقيقي في بيئة معزولة.
+export { fetchLatestRelease, resolveZipUrl, applyZipUpdate, getLocalVersion };
 export default { Atheer, execute };
