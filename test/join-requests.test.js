@@ -243,6 +243,32 @@ test('اختيار .طلبات برقم يستخدم ترتيب قروبات ا�
     assert.deepEqual(listCalls, [GROUP_A], 'الرقم 1 يشير لأول قروب في قائمة الإشراف');
 });
 
+test('fromMe: هوية المشرف من حساب البوت لا من محادثة الخاص', async () => {
+    const { sock, sent } = makeHarness();
+    await run(sock, sent, message('.الهدف ازالة'), 250);
+
+    sock.groupFetchAllParticipating = async () => ({
+        [GROUP_A]: {
+            id: GROUP_A,
+            subject: 'قروب البوت مشرف فيه',
+            participants: [{ id: '213500000000:5@s.whatsapp.net', admin: 'admin' }],
+        },
+        [GROUP_B]: {
+            id: GROUP_B,
+            subject: 'قروب الشخص الآخر مشرف فيه',
+            participants: [{ id: ADMIN, admin: 'admin' }],
+        },
+    });
+
+    // fromMe: الرسالة من هاتف البوت، ومحادثتها مع ADMIN ليست هوية المرسل.
+    const replies = await run(sock, sent, message('.طلبات', { fromMe: true, jid: ADMIN }));
+    assert.equal(replies.length, 1);
+    const rows = buttonsOf(replies[0]);
+    assert.equal(rows.length, 1);
+    assert.ok(String(rows[0].id).includes(GROUP_A), 'يعتمد إشراف حساب البوت');
+    assert.ok(!String(rows[0].id).includes(GROUP_B), 'لا يعتمد إشراف الطرف الآخر');
+});
+
 test('داخل القروب: .طلبات يفحص طلبات القروب نفسه', async () => {
     const { sock, sent } = makeHarness();
     const replies = await run(sock, sent, message('.طلبات', { group: true }), 1400);

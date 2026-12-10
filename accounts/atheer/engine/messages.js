@@ -398,17 +398,22 @@ async function listAdminGroups(sock, ids) {
 
 /** معرّفات المرسل بكل الصيغ (رقم / lid / بديل) لمطابقة قوائم المشرفين. */
 function callerIdentityIds(sender, msg, chatId) {
-  const ids = [
-    sender?.pn,
-    sender?.lid,
-    msg?.key?.participant,
-    msg?.key?.participantAlt,
-    msg?.key?.participantPn,
-    msg?.key?.remoteJidAlt,
-    msg?.key?.remoteJidPn,
-    chatId,
-  ];
-  if (msg?.key?.fromMe) ids.push(sender?.pn, sender?.lid);
+  const ids = [sender?.pn];
+  // من هاتف البوت: الـ lid قد يُشتق خطأً من محادثة الخاص، فنستبعده إن طابقها.
+  if (sender?.lid && (!msg?.key?.fromMe || pureIdOf(sender.lid) !== pureIdOf(chatId))) {
+    ids.push(sender.lid);
+  }
+  // في الرسائل الواردة فقط تُعتبر حقول المحادثة هوية المرسل.
+  if (!msg?.key?.fromMe) {
+    ids.push(
+      msg?.key?.participant,
+      msg?.key?.participantAlt,
+      msg?.key?.participantPn,
+      msg?.key?.remoteJidAlt,
+      msg?.key?.remoteJidPn,
+      chatId
+    );
+  }
   return [...new Set(ids.filter(Boolean))];
 }
 
