@@ -3,6 +3,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import config from '../../core/config.js';
+import { getLoadedSummary, getPlugins } from '../../engine/plugins.js';
 import {
     sendInteractiveCard,
     quickButton,
@@ -20,6 +21,40 @@ const Atheer = {
     prv: false,
     lock: 'off',
 };
+
+const DECOR_RULE = '⌬ ───〔 ✦ 〕─── ⌬';
+
+/** فهرس زخرفي مختصر: عدد الأوامر والإضافات والنخبة والمقفولة. */
+function commandIndex() {
+    let total = 0;
+    for (const item of getLoadedSummary() || []) {
+        if (!item || item.background) continue;
+        total += Array.isArray(item.commands) ? item.commands.length : 0;
+    }
+
+    const handlers = new Set(Object.values(getPlugins() || {}));
+    let elite = 0;
+    let locked = 0;
+    for (const handler of handlers) {
+        if (!handler || typeof handler !== 'object') continue;
+        if (handler.elite === 'on' || handler.elite === true) elite += 1;
+        if (handler.lock === 'on') locked += 1;
+    }
+
+    return { total, plugins: handlers.size, elite, locked };
+}
+
+/** سطر زخرفي واحد أسفل بطاقة الأوامر (بلا طبقات إضافية). */
+function indexLine(idx) {
+    if (!idx.total) return '';
+    const parts = [
+        `*◈* الأوامـر ⟵ 〔 ${idx.total} 〕`,
+        `*◈* الإضافـات ⟵ 〔 ${idx.plugins} 〕`,
+        `*◈* الـنـخـبـة ⟵ 〔 ${idx.elite} 〕`,
+    ];
+    if (idx.locked) parts.push(`*◈* الـمـقـفـولـة ⟵ 〔 ${idx.locked} 〕`);
+    return `${DECOR_RULE}\n${parts.join(' · ')}\n${DECOR_RULE}`;
+}
 
 async function execute({ sock, msg, args }) {
     const chatId = msg.key.remoteJid;
@@ -116,9 +151,11 @@ async function execute({ sock, msg, args }) {
         });
     }
 
+    const index = indexLine(commandIndex());
+
     await sendInteractiveCard(sock, chatId, {
         title: 'أوامر أثير.',
-        body: kvRow('الأقـسـام', 'الحماية · النظام · القروب · الترفيه'),
+        body: `${kvRow('الأقـسـام', 'الحماية · النظام · القروب · الترفيه')}${index ? `\n\n${index}` : ''}`,
         buttons: [
             selectMenuButton('اختر القسم', [{
                 title: 'الأقسام',

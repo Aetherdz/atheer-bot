@@ -36,7 +36,7 @@ import {
     deactivateGroup,
     getActiveGroups,
 } from '../../core/botLinkProtection.js';
-import { startAtheerLoader, progressBar, sendInteractiveCard, quickButton, kvRow, statusMark } from '../../core/ui.js';
+import { startAtheerLoader, progressBar, sendInteractiveCard, quickButton, kvRow, statusMark, formatArabicDeviceCount } from '../../core/ui.js';
 
 const OWNER_NUMBER = configImport?.owner
     ? String(configImport.owner).replace(/\D/g, '')
@@ -175,7 +175,8 @@ function queueUserCheck(sock, chatId, pure, jid, candidates) {
                 if (change.status === 'new_device' && settings.kickOnNewDevice) {
                     violators.push({
                         ...entry,
-                        reason: `ربط جهازاً جديداً (${change.added.join(',')})`,
+                        devices,
+                        reason: 'ربط جهازاً جديداً',
                     });
                 }
             }
@@ -266,13 +267,14 @@ async function scanGroupForLinkedBots(sock, chatId, mode = 'auto') {
         found.push({
             ...u,
             linkedDevices: info.linkedDevices,
-            reason: `جهاز مرتبط (${info.linkedDevices.join(',')})`,
+            reason: 'جهاز مرتبط',
         });
         if (change.status === 'new_device') {
             fresh.push({
                 ...u,
                 linkedDevices: change.added,
-                reason: `ربط جهازاً جديداً (${change.added.join(',')})`,
+                devices: info.linkedDevices,
+                reason: 'ربط جهازاً جديداً',
             });
         }
     }
@@ -413,10 +415,10 @@ async function execute({ sock, msg, args }) {
                     `${progressBar(100)}\n\n✅ *القروب نظيف بالكامل!*\n✦ الأعضاء المفحوصون: \`${res.scanned}\`\n✦ أجهزة/بوتات مرتبطة: \`0\``
                 );
             }
-            const lines = res.found.slice(0, 20).map((f, i) => `${i + 1}. \`${f.pure}\` — أجهزة: ${f.linkedDevices.join(',')}`).join('\n');
+            const lines = res.found.slice(0, 20).map((f, i) => `${i + 1}. \`${f.pure}\` — ${formatArabicDeviceCount(f.linkedDevices.length)}`).join('\n');
             return loader.finish(
                 'نتيجة فحص البوتات.',
-                `${progressBar(100)}\n\n✦ الأعضاء المفحوصون: \`${res.scanned}\`\n✦ تم رصد رابطي أجهزة: \`${res.found.length}\`\n✦ أجهزة جديدة: \`${res.fresh.length}\`\n✦ تم طردهم: \`${res.kicked.length}\`\n\n${lines}`
+                `${progressBar(100)}\n\n✦ الأعضاء المفحوصون: \`${res.scanned}\`\n✦ تم رصد رابطي أجهزة: \`${res.found.length}\`\n✦ أعضاء ربطوا أجهزة جديدة: \`${res.fresh.length}\`\n✦ تم طردهم: \`${res.kicked.length}\`\n\n${lines}`
             );
         } catch (err) {
             return loader.finish('تعذر الفحص.', `❌ ${err?.message || err}`);

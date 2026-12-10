@@ -66,6 +66,27 @@ test('.كشف بلا صلاحية حذف: يعدّل نفس الرسالة بل�
     assert.ok(Array.isArray(results[0].mentions) && results[0].mentions.includes(MEMBER));
 });
 
+test('.كشف يعدّ الأجهزة المرتبطة فقط ويستبعد الهاتف الرئيسي', async () => {
+    const { sock, sent } = makeSock();
+    sock.getUSyncDevices = async (jids) => {
+        const out = [];
+        for (const jid of jids) {
+            const user = String(jid).split('@')[0].split(':')[0];
+            out.push({ user, jid: `${user}:0@s.whatsapp.net`, device: 0 });
+            out.push({ user, jid: `${user}:5@s.whatsapp.net`, device: 5 });
+            out.push({ user, jid: `${user}:9@s.whatsapp.net`, device: 9 });
+        }
+        return out;
+    };
+
+    await scanPlugin.execute({ sock, msg, args: [GROUP] });
+
+    const results = finals(sent);
+    assert.equal(results.length, 1);
+    assert.ok(String(results[0].text).includes('2 جهاز'), 'عداد الأجهزة = جهازان مرتبطان (5 و9)');
+    assert.ok(!String(results[0].text).includes('0 جهاز'), 'الهاتف الرئيسي لا يُحتسب رابطاً');
+});
+
 test('startAtheerLoader.finish يدعم المنشن في رسالة واحدة', async () => {
     const { sock, sent } = makeSock({ failDelete: true });
     const loader = await startAtheerLoader(sock, CHAT, 'عنوان', 'تفصيل', null, 20);
