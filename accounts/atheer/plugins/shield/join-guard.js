@@ -29,7 +29,7 @@ import {
     pacedCall,
     normalizePureId,
 } from '../../engine/waCache.js';
-import { sendInteractiveCard, quickButton, selectMenuButton, atheerCard, startAtheerLoader, progressBar, extractMessageInput, waitForUserReply, kvRow, statusMark, noteBlock } from '../../core/ui.js';
+import { sendInteractiveCard, quickButton, selectMenuButton, atheerCard, startAtheerLoader, progressBar, extractMessageInput, waitForUserReply, kvRow, statusMark, noteBlock, formatArabicDeviceCount } from '../../core/ui.js';
 import { markNoticed } from '../../core/noticeMark.js';
 import { notifyDeviceKicks } from '../../core/kickNotice.js';
 import { getLinkedDevicesBatch, pureId } from '../../core/identity.js';
@@ -519,12 +519,26 @@ async function handleAllGroupRequests(sock, msg, chatId) {
     }
 }
 
+/**
+ * منشن حقيقي للعضو: النص @الرقم + jid في قائمة mentions.
+ * يُفضّل رقم الهاتف (pn) لأن الـ lid لا يُعرض كاسم في بعض العملاء.
+ */
+function mentionOf(info) {
+    const pn = normalizePureId(info?.pn);
+    if (/^\d{6,}$/.test(pn)) return { label: `@${pn}`, jid: `${pn}@s.whatsapp.net` };
+    const jidPure = normalizePureId(info?.jid);
+    if (/^\d{6,}$/.test(jidPure)) return { label: `@${jidPure}`, jid: String(info.jid) };
+    return { label: 'عضو', jid: null };
+}
+
+function pushMention(mentions, info) {
+    const m = mentionOf(info);
+    if (m.jid && !mentions.includes(m.jid)) mentions.push(m.jid);
+    return m.label;
+}
+
 function requestLabel(info) {
-    const digits = normalizePureId(info?.pn);
-    if (digits && /^\d{6,}$/.test(digits)) return `+${digits}`;
-    const jid = normalizePureId(info?.jid);
-    if (jid && /^\d{6,}$/.test(jid)) return `+${jid}`;
-    return info?.jid ? `@${normalizePureId(info.jid)}` : 'عضو';
+    return mentionOf(info).label;
 }
 
 function linkedCountOf(dev) {
@@ -568,15 +582,30 @@ async function loadRequests(sock, msg, chatId) {
     }
 }
 
-function formatRequestBucket(title, list, withDevices = false) {
+function formatRequestBucket(title, list, withDevices, mentions) {
     if (!list.length) return `${title}: لا أحد`;
     const shown = list.slice(0, 20);
     const lines = shown.map((info, i) => {
-        const count = withDevices && Number.isFinite(info.count) ? ` 〔${info.count} جهاز〕` : '';
-        return `${i + 1}. ${requestLabel(info)}${count}`;
+        const label = pushMention(mentions, info);
+        const count = withDevices && Number.isFinite(info.count) ? ` 〔${formatArabicDeviceCount(info.count)}〕` : '';
+        return `${i + 1}. ${label}${count}`;
     });
     const extra = list.length > shown.length ? `\n+${list.length - shown.length} آخرين` : '';
     return `${title} (${list.length}):\n${lines.join('\n')}${extra}`;
+}
+
+/** غير المرتبطين (رابط واحد / بلا روابط / تعذر التحقق) في قسم واحد أسفل البطاقة. */
+function formatNonLinked(buckets, mentions) {
+    const rows = [
+        ...buckets.single.map((info) => ({ info, tag: 'رابط واحد' })),
+        ...buckets.none.map((info) => ({ info, tag: 'بلا روابط' })),
+        ...buckets.unverified.map((info) => ({ info, tag: 'تعذر التحقق' })),
+    ];
+    if (!rows.length) return '*غير المرتبطين*: لا أحد';
+    const shown = rows.slice(0, 25);
+    const lines = shown.map((row, i) => `${i + 1}. ${pushMention(mentions, row.info)} 〔${row.tag}〕`);
+    const extra = rows.length > shown.length ? `\n+${rows.length - shown.length} آخرين` : '';
+    return `*غير المرتبطين* (${rows.length}):\n${lines.join('\n')}${extra}`;
 }
 
 async function rejectRequestsMatching(sock, msg, chatId, title, pick) {
@@ -631,19 +660,18 @@ async function sendRequestsScanCard(sock, msg, chatId) {
         buckets.blocked.length ? kvRow('محظورون', buckets.blocked.length) : null,
     ].filter(Boolean).join('\n');
 
+    const mentions = [];
     const body = [
         header,
-        '',
-        formatRequestBucket('*أصحاب رابطان أو أكثر*', buckets.double, true),
-        formatRequestBucket('*أصحاب رابط واحد*', buckets.single, true),
-        formatRequestBucket('*بلا روابط*', buckets.none),
-        buckets.unverified.length ? formatRequestBucket('*تعذر التحقق منهم*', buckets.unverified) : null,
-        buckets.blocked.length ? formatRequestBucket('*محظورون*', buckets.blocked) : null,
+        formatRequestBucket('*أصحاب رابطان أو أكثر*', buckets.double, true, mentions),
+        formatNonLinked(buckets, mentions),
+        buckets.blocked.length ? formatRequestBucket('*محظورون*', buckets.blocked, false, mentions) : null,
     ].filter((x) => x !== null).join('\n\n');
 
     return sendInteractiveCard(sock, chatId, {
         title: `فحص الطلبات — ${groupName}`,
         body,
+        mentions,
         buttons: [
             quickButton('رفض أصحاب الرابطين', '.طلبات رفض_مزدوج'),
             quickButton('قبول النظيف', '.طلبات قبول_نظيف'),

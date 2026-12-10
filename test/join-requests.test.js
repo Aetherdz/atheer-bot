@@ -171,7 +171,7 @@ test('.طلبات من الخاص يعرض فقط القروبات التي ال
     assert.ok(!String(rows[0].id).includes(GROUP_B), 'لا يعرض قروباً ليس مشرفاً فيه');
 });
 
-test('فحص طلبات القروب يصنّف رابطان ورابط واحد وبلا روابط', async () => {
+test('فحص طلبات القروب يمنشن الطلبات ويصنّف الرابطين وغيرهم أسفلهم', async () => {
     const { sock, sent } = makeHarness();
     await run(sock, sent, message('.الهدف ازالة'), 250);
 
@@ -179,12 +179,20 @@ test('فحص طلبات القروب يصنّف رابطان ورابط واحد
     assert.equal(replies.length, 1);
     const card = replies[0];
     const text = String(card.text || '');
-    assert.match(text, /رابطان أو أكثر/);
-    assert.match(text, /\+213111111111/);
-    assert.match(text, /2 جهاز/);
-    assert.match(text, /\+213222222222/);
-    assert.match(text, /1 جهاز/);
-    assert.match(text, /\+213333333333/);
+    // منشنات حقيقية بدل الأرقام.
+    assert.match(text, /@213111111111/);
+    assert.match(text, /@213222222222/);
+    assert.match(text, /@213333333333/);
+    assert.match(text, /@213444444444/);
+    assert.ok(!text.includes('+213111111111'), 'لا أرقام بصيغة +');
+    for (const jid of [REQ_DOUBLE, REQ_SINGLE, REQ_NONE, REQ_UNKNOWN]) {
+        assert.ok(Array.isArray(card.mentions) && card.mentions.includes(jid), `jid ${jid} في mentions`);
+    }
+    // الأجهزة المرتبطة فقط هي التي تُعدّ.
+    assert.match(text, /جهازان/);
+    assert.match(text, /رابط واحد/);
+    assert.match(text, /بلا روابط/);
+    assert.match(text, /تعذر التحقق/);
 
     const ids = allButtonIds(card).concat(buttonsOf(card).map((r) => r.id));
     assert.ok(ids.includes('.طلبات رفض_مزدوج'), 'زر رفض أصحاب الرابطين');
