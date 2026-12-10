@@ -38,6 +38,7 @@ import {
     rememberMembers,
     setDeviceBaseline,
     activateGroup,
+    isSkippedMember,
 } from '../../core/botLinkProtection.js';
 
 const OWNER_NUMBER = configImport?.owner
@@ -285,7 +286,9 @@ async function joinRequestHandler(sock, event) {
         }
 
         // 2. فحص ربط الأجهزة (إذا كان "قبول بدون جهاز" أو "رفض رابطين" مفعّلاً)
-        if (guard.autoApproveNoDevice || guard.rejectLinkedRequests) {
+        //    المستثنى بـ«.سكيب» لا يُرفض بسبب جهاز مرتبط.
+        if ((guard.autoApproveNoDevice || guard.rejectLinkedRequests)
+            && !isSkippedMember(groupId, [targetJid, ...candidates])) {
             const queryJid = event.participantPn || targetJid;
             const devMap = await checkUsersLinkedDevices(sock, [queryJid]);
             const devInfo = devMap.get(pure);
@@ -428,7 +431,9 @@ async function directJoinHandler(sock, event) {
                 // خط أساس أجهزة الوافد لحظة الدخول: لا يُطرد بسببها لاحقاً،
                 // بل فقط إن أضاف جهازاً جديداً بعد الدخول (kickOnNewDevice).
                 if (verified) setDeviceBaseline(groupId, info.pure, devices);
-                if (botLink.kickOnApproval && devices.length) {
+                // المستثنى بـ«.سكيب» يدخل ولا يُطرد حتى لو كان جهازه مرتبطاً.
+                const exemptFromKick = isSkippedMember(groupId, [info.jid, info.pn].filter(Boolean));
+                if (!exemptFromKick && botLink.kickOnApproval && devices.length) {
                     const { isAdmin, verified } = await isGroupAdminFast(sock, groupId, [info.jid, info.pn].filter(Boolean));
                     if (!isAdmin && verified) {
                         toKick.push(info.jid);

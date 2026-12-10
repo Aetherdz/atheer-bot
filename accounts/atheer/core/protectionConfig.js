@@ -70,6 +70,8 @@ export const DEFAULT_CONFIG = {
     exemptAdmins: true,
     scanIntervalSec: 60,
     groups: {},
+    // أشخاص مستثنون من الطرد عند ربط جهاز/بوت لاحقاً: { groupId: [pureId] }
+    skip: {},
   },
   antiSpam: {
     enabled: false,

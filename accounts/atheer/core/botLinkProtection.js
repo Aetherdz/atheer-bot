@@ -41,6 +41,69 @@ export function setBotLinkGroupSetting(groupId, setting, enabled) {
     return Boolean(enabled);
 }
 
+/* ─────────────── قائمة «سكيب»: مستثنون من الطرد عند ربط جهاز ─────────────── */
+
+/** كل المستثنين في قروب (أرقام صرفة). */
+export function getSkippedMembers(groupId) {
+    const key = String(groupId || '').trim();
+    if (!key) return [];
+    const raw = getProtectionConfig()?.antiBotLink?.skip?.[key];
+    if (!Array.isArray(raw)) return [];
+    return [...new Set(raw.map(normalizeBotLinkId).filter(Boolean))];
+}
+
+/** هل أي من المعرّفات الممرّرة مستثنى في هذا القروب؟ */
+export function isSkippedMember(groupId, participants = []) {
+    const skipped = new Set(getSkippedMembers(groupId));
+    if (!skipped.size) return false;
+    const list = Array.isArray(participants) ? participants : [participants];
+    return list.some((participant) => {
+        const pure = normalizeBotLinkId(participant);
+        return Boolean(pure) && skipped.has(pure);
+    });
+}
+
+/** إضافة مستثنين جدد (بلا تكرار) وإرجاع القائمة الكاملة. */
+export function addSkippedMembers(groupId, participants = []) {
+    const key = String(groupId || '').trim();
+    if (!key) return [];
+    const next = new Set(getSkippedMembers(key));
+    let changed = false;
+    for (const participant of participants) {
+        const pure = normalizeBotLinkId(participant);
+        if (!pure || next.has(pure)) continue;
+        next.add(pure);
+        changed = true;
+    }
+    if (changed) {
+        updateProtectionConfig((config) => {
+            config.antiBotLink ||= {};
+            config.antiBotLink.skip ||= {};
+            config.antiBotLink.skip[key] = [...next];
+        });
+    }
+    return [...next];
+}
+
+/** حذف مستثنين وإرجاع القائمة الباقية. */
+export function removeSkippedMembers(groupId, participants = []) {
+    const key = String(groupId || '').trim();
+    if (!key) return [];
+    const remove = new Set((participants || []).map(normalizeBotLinkId).filter(Boolean));
+    if (!remove.size) return getSkippedMembers(key);
+    const next = getSkippedMembers(key).filter((pure) => !remove.has(pure));
+    updateProtectionConfig((config) => {
+        config.antiBotLink ||= {};
+        config.antiBotLink.skip ||= {};
+        config.antiBotLink.skip[key] = next;
+    });
+    return next;
+}
+
+export function clearSkippedMembers(groupId) {
+    return removeSkippedMembers(groupId, getSkippedMembers(groupId));
+}
+
 /* ─────────────────────────── حالة التشغيل (ذاكرة فقط) ─────────────────────────── */
 
 const seenMembers = new Map();   // groupId -> Set<pure>

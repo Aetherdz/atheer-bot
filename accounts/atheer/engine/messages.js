@@ -569,8 +569,8 @@ async function resolveGroupArg(sock, raw, { adminOnly = false, ids = [] } = {}) 
  * الضغط على أي قروب يرسل أمراً كاملاً: `.الأمر <jid>` والرد يبقى في الخاص.
  */
 async function sendPrivateGroupPicker(sock, chatId, command, msg, prefix, sender = null) {
-  // أمر الطلبات يعرض فقط القروبات التي المرسل مشرف فيها؛ بقية الأوامر تعرض كل القروبات.
-  const adminOnly = command === "طلبات" || command === "رابط";
+  // أمر الطلبات وسكيب يعرضان فقط القروبات التي المرسل مشرف فيها؛ بقية الأوامر تعرض كل القروبات.
+  const adminOnly = command === "طلبات" || command === "رابط" || command === "سكيب";
   const all = adminOnly
     ? await listAdminGroups(sock, callerIdentityIds(sender, msg, chatId))
     : await listParticipatingGroups(sock);
@@ -609,7 +609,9 @@ async function sendPrivateGroupPicker(sock, chatId, command, msg, prefix, sender
   const current = currentTarget;
   const purpose = command === "رابط"
     ? "هذا الأمر يجلب رابط دعوة قروب واحد من قروباتك التي أنت مشرف فيها."
-    : "هذا الأمر يفحص طلبات قروب واحد من قروباتك التي أنت مشرف فيها.";
+    : command === "سكيب"
+      ? "هذا الأمر يعرض رابطي الأجهزة في قروب واحد من قروباتك التي أنت مشرف فيها لتستثنيهم من الطرد."
+      : "هذا الأمر يفحص طلبات قروب واحد من قروباتك التي أنت مشرف فيها.";
   return sendInteractiveCard(sock, chatId, {
     title: adminOnly ? "اختر قروباً أنت مشرف فيه." : `تنفيذ .${command} في قروب.`,
     body:
@@ -863,10 +865,11 @@ ELITE  : ${eliteStatus}`;
     let gidArg = args.find((a) => GROUP_JID_RE.test(String(a || "").trim()));
     if (gidArg) {
       args = args.filter((a) => a !== gidArg);
-    } else if (args.length) {
+    } else if (args.length && command !== "سكيب") {
       // اختيار القروب برقمه في القائمة أو باسمه (مثل: .طلبات 2 / .طلبات اسم القروب).
+      // أمر سكيب يستثنى: أرقامه اختيار من قائمة رابطي الأجهزة لا رقم قروب.
       const resolved = await resolveGroupArg(sock, args[0], {
-        adminOnly: command === "طلبات" || command === "رابط",
+        adminOnly: command === "طلبات" || command === "رابط" || command === "سكيب",
         ids: callerIdentityIds(sender, msg, chatId),
       });
       if (resolved) {
@@ -875,8 +878,9 @@ ELITE  : ${eliteStatus}`;
       }
     }
     const target = gidArg || privateGroupTargets.get(chatId) || "";
-    // طلبات/رابط من الخاص: القائمة تُعرض كل مرة عند الأمر المجرد حتى يختار المشرف القروب.
-    const forcePicker = !gidArg && args.length === 0 && (command === "طلبات" || command === "رابط");
+    // طلبات/رابط/سكيب من الخاص: القائمة تُعرض كل مرة عند الأمر المجرد حتى يختار المشرف القروب.
+    const forcePicker = !gidArg && args.length === 0
+      && (command === "طلبات" || command === "رابط" || command === "سكيب");
     if (forcePicker || !target) {
       return await sendPrivateGroupPicker(sock, chatId, command, msg, prefix, sender);
     }

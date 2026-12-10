@@ -36,6 +36,7 @@ import {
     activateGroup,
     deactivateGroup,
     getActiveGroups,
+    isSkippedMember,
 } from '../../core/botLinkProtection.js';
 import { startAtheerLoader, progressBar, sendInteractiveCard, quickButton, kvRow, statusMark, formatArabicDeviceCount } from '../../core/ui.js';
 
@@ -137,6 +138,9 @@ async function kickLinkedViolators(sock, chatId, violators) {
     const now = Date.now();
     const safeToKick = [];
     for (const v of violators) {
+        // استثناء «.سكيب»: عضو مستثنى لا يُطرد بأي مسار حتى لو ربط جهازاً.
+        if (isSkippedMember(chatId, [...(v.candidates || []), v.pure, v.jid])) continue;
+
         const key = `${chatId}:${v.pure}`;
         const prev = recentlyKicked.get(key);
         if (prev && now - prev < KICK_COOLDOWN_MS) continue;
@@ -303,6 +307,8 @@ async function scanGroupForLinkedBots(sock, chatId, mode = 'auto') {
         const candidates = [p.id, p.lid, p.jid, p.phoneNumber].filter(Boolean);
         const pure = normalizePureId(p.phoneNumber || p.id);
         if (!pure || (botPure && pure === botPure) || isOwnerCandidate(candidates)) continue;
+        // المستثنى بـ«.سكيب» لا يُفحص ولا يظهر في نتائج الطرد.
+        if (isSkippedMember(chatId, [...candidates, pure])) continue;
         nonAdmins.push({ pure, jid: p.id || jid, queryJid: p.phoneNumber || jid, candidates });
     }
 
