@@ -369,37 +369,165 @@ async function listParticipatingGroups(sock) {
 
 const pureIdOf = (value) => String(value || "").split("@")[0].split(":")[0];
 
+/** أدوار الإشراف في واتساب (admin/superadmin) مع دعم القيم المنطقية القديمة. */
+const ADMIN_ROLES = new Set(["admin", "superadmin"]);
+function isAdminRole(role) {
+  if (role === true) return true;
+  if (typeof role !== "string") return false;
+  const value = role.trim().toLowerCase();
+  return ADMIN_ROLES.has(value) || value === "true";
+}
+
+function participantsOf(meta) {
+  return Array.isArray(meta?.participants) ? meta.participants : [];
+}
+
+/** كل معرّفات عضو واحد بصيغها (رقم / lid / جهاز / بديل). */
+function participantIds(participant) {
+  return [...new Set(
+    [participant?.id, participant?.jid, participant?.phoneNumber, participant?.pn,
+      participant?.lid, participant?.lidJid]
+      .map(pureIdOf)
+      .filter(Boolean)
+  )];
+}
+
 /** هل أحد المعرّفات الممرّرة مشرف (admin/superadmin) في بيانات هذا القروب؟ */
 function metaHasAdmin(meta, ids) {
   const targets = new Set((ids || []).map(pureIdOf).filter(Boolean));
   if (!targets.size) return false;
-  return (Array.isArray(meta?.participants) ? meta.participants : []).some((p) => {
-    if (!p?.admin) return false;
-    return [p.id, p.lid, p.jid, p.phoneNumber]
-      .some((field) => {
-        const id = pureIdOf(field);
-        return id && targets.has(id);
-      });
+  return participantsOf(meta).some((p) => {
+    if (!isAdminRole(p?.admin)) return false;
+    return participantIds(p).some((id) => targets.has(id));
   });
 }
 
-/** قروبات يشارك فيها البوت ويكون المرسل مشرفاً فيها — نفس ترتيب الأسماء. */
+// كاش قصير لبيانات القروبات الناقصة: يمنع إعادة جلبها مع كل أمر (مفتاحه الجلسة).
+const adminMetaCache = new WeakMap();
+const ADMIN_META_TTL_MS = 2 * 60 * 1000;
+
+/**
+ * بيانات قروب محدّثة. تُستخدم فقط حين تكون بيانات groupFetchAllParticipating
+ * مبتورة (بلا أعضاء أو بلا أي مشرف)، حتى لا نُثقل واتساب بطلب بيانات كل قروب.
+ */
+async function freshGroupMeta(sock, jid) {
+  let cache = adminMetaCache.get(sock);
+  if (!cache) {
+    cache = new Map();
+    adminMetaCache.set(sock, cache);
+  }
+  const cached = cache.get(jid);
+  if (cached && Date.now() - cached.ts < ADMIN_META_TTL_MS) return cached.meta;
+  let meta = null;
+  try {
+    if (typeof sock?.groupMetadata === "function") meta = await sock.groupMetadata(jid);
+  } catch {}
+  cache.set(jid, { ts: Date.now(), meta: meta || null });
+  if (cache.size > 500) {
+    // حد أعلى يمنع تراكم بيانات قروبات قديمة في الجلسات الطويلة.
+    const now = Date.now();
+    for (const [key, entry] of cache) {
+      if (!entry || now - entry.ts >= ADMIN_META_TTL_MS) cache.delete(key);
+    }
+    while (cache.size > 500) {
+      const oldest = cache.keys().next().value;
+      if (oldest === undefined) break;
+      cache.delete(oldest);
+    }
+  }
+  return meta;
+}
+
+/** تحويل lid إلى رقم هاتف من مخزن واتساب المحلي (بلا أي طلب شبكة). */
+async function resolveLidToPn(sock, lidJid) {
+  const lid = String(lidJid || "");
+  if (!lid.endsWith("@lid")) return "";
+  if (sock?.signalRepository?.lidMapping?.getPNForLID) {
+    try {
+      const mapped = await sock.signalRepository.lidMapping.getPNForLID(lid);
+      const value = typeof mapped === "string"
+        ? mapped
+        : (mapped?.pn || mapped?.phoneNumber || mapped?.jid);
+      if (value) return pureIdOf(value);
+    } catch {}
+  }
+  if (sock?.authState?.keys?.get) {
+    try {
+      const reverseKey = `${pureIdOf(lid)}_reverse`;
+      const data = await sock.authState.keys.get("lid-mapping", [reverseKey]);
+      const value = data?.[reverseKey];
+      if (typeof value === "string" && value.trim()) return pureIdOf(value);
+    } catch {}
+  }
+  return "";
+}
+
+/** مطابقة إشراف مع جسر lid↔رقم: بيانات القروب قد تخزّن المشرف بـ lid فقط. */
+async function metaHasAdminDeep(sock, meta, ids) {
+  if (metaHasAdmin(meta, ids)) return true;
+  const targets = new Set((ids || []).map(pureIdOf).filter(Boolean));
+  if (!targets.size) return false;
+  const admins = participantsOf(meta).filter((p) => isAdminRole(p?.admin));
+  for (const participant of admins) {
+    const lids = [participant?.lid, participant?.lidJid, participant?.id, participant?.jid]
+      .filter((value) => String(value || "").endsWith("@lid"));
+    for (const lid of lids) {
+      const pn = await resolveLidToPn(sock, lid);
+      if (pn && targets.has(pn)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * كل القروبات التي يشارك فيها البوت ويكون المرسل مشرفاً فيها.
+ * - يبدأ من بيانات كل القروبات المشاركة (وليس من قائمة محفوظة مسبقاً).
+ * - يجلب بيانات القروب من جديد فقط إذا كانت البيانات مخزّنة مبتورة.
+ * - يطابق الهوية بالرقم وبالـ lid مع جسر lid↔رقم عند الحاجة.
+ */
 async function listAdminGroups(sock, ids) {
+  const targets = new Set((ids || []).map(pureIdOf).filter(Boolean));
+  if (!targets.size) return [];
   let groups = {};
   try {
     groups = await sock.groupFetchAllParticipating();
   } catch {}
-  return Object.entries(groups || {})
-    .filter(([id]) => String(id).endsWith("@g.us"))
-    .filter(([, meta]) => metaHasAdmin(meta, ids))
-    .map(([jid, meta]) => ({ jid, name: String(meta?.subject || jid) }))
+  const entries = Object.entries(groups || {}).filter(([id]) => String(id).endsWith("@g.us"));
+  const found = new Map();
+  for (const [jid, meta] of entries) {
+    if (metaHasAdmin(meta, [...targets])) {
+      found.set(jid, String(meta?.subject || jid));
+      continue;
+    }
+    const participants = participantsOf(meta);
+    // بيانات ناقصة (بلا أعضاء أو بلا أي مشرف): قد تكون قديمة أو مبتورة.
+    if (!participants.length || !participants.some((p) => isAdminRole(p?.admin))) {
+      const fresh = await freshGroupMeta(sock, jid);
+      if (fresh && metaHasAdmin(fresh, [...targets])) {
+        found.set(jid, String(fresh?.subject || meta?.subject || jid));
+      }
+    }
+  }
+  // جسر lid→رقم: يشمل القروبات التي فشلت مطابقتها المباشرة وفيها مشرفون.
+  for (const [jid, meta] of entries) {
+    if (found.has(jid)) continue;
+    const participants = participantsOf(meta);
+    const hasLidAdmin = participants.some((p) => isAdminRole(p?.admin)
+      && [p?.lid, p?.lidJid, p?.id, p?.jid].some((v) => String(v || "").endsWith("@lid")));
+    if (!hasLidAdmin) continue;
+    if (await metaHasAdminDeep(sock, meta, [...targets])) {
+      found.set(jid, String(meta?.subject || jid));
+    }
+  }
+  return [...found.entries()]
+    .map(([jid, name]) => ({ jid, name }))
     .sort((a, b) => a.name.localeCompare(b.name, "ar"));
 }
 
 /** معرّفات المرسل بكل الصيغ (رقم / lid / بديل) لمطابقة قوائم المشرفين. */
 function callerIdentityIds(sender, msg, chatId) {
   const ids = [sender?.pn];
-  // من هاتف البوت: الـ lid قد يُشتق خطأً من محادثة الخاص، فنستبعده إن طابقها.
+  // من هاتف البوت: الـ lid قد يُشتق خطأً من محادثة الخاص، فنستبعد الـ lid الذي يطابقها.
   if (sender?.lid && (!msg?.key?.fromMe || pureIdOf(sender.lid) !== pureIdOf(chatId))) {
     ids.push(sender.lid);
   }
@@ -778,6 +906,10 @@ ELITE  : ${eliteStatus}`;
         const originalSend = sock.sendMessage.bind(sock);
         scopedSock.sendMessage = (jid, content, opts) =>
           originalSend(jid === execChatId ? replyChatId : jid, content, opts);
+        // بطاقة الفحص تُرسل للقروب نفسه حتى تظهر المنشنات خضراء فعلياً،
+        // ثم يصل للخاص سطر تأكيد قصير.
+        scopedSock.privateOrigin = true;
+        scopedSock.sendToTarget = (jid, content, opts) => originalSend(jid, content, opts);
       }
       scopedSock.isElite = async (opts) => {
         const idToCheck = opts?.id || opts;

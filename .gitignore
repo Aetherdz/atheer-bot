@@ -13,3 +13,4 @@ accounts/*/engine/*.tmp
 *.tmp
 .env
 .DS_Store
+accounts/*/core/data/device-baselines.json

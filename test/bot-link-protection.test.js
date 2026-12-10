@@ -24,6 +24,7 @@ const {
     forgetMember,
     deviceChange,
     resetBotLinkRuntime,
+    flushBotLinkState,
     normalizeBotLinkId,
 } = await import('../accounts/atheer/core/botLinkProtection.js');
 const { reloadProtectionConfig } = await import('../accounts/atheer/core/protectionConfig.js');
@@ -133,6 +134,18 @@ test('rememberMembers / forgetMember يتتبعان الأعضاء الموجو�
     forgetMember(gid, '213550000005');
     assert.equal(isSeenMember(gid, '213550000005'), false);
     assert.equal(getDeviceBaseline(gid, '213550000005'), null);
+});
+
+test('خط الأساس يبقى بعد إعادة التشغيل (يُحفظ على القرص)', async () => {
+    const gid = '120363000000000016@g.us';
+    setDeviceBaseline(gid, '213550000008', [4, 9]);
+    flushBotLinkState();
+
+    // وحدة جديدة تقرأ الملف كأن البوت أُعيد تشغيله.
+    const fresh = await import('../accounts/atheer/core/botLinkProtection.js?restart=1');
+    assert.deepEqual(fresh.getDeviceBaseline(gid, '213550000008'), [4, 9]);
+    assert.equal(fresh.deviceChange(gid, '213550000008', [4, 9, 12]).status, 'new_device');
+    fresh.resetBotLinkRuntime();
 });
 
 test('resetBotLinkRuntime يفرّغ خط الأساس بالكامل', () => {

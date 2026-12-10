@@ -61,6 +61,26 @@ const DEVICE_CHECK_TTL_MS = 20_000;
 const identityCache = new Map(); // pureId -> { pnJid, mentionJid, expiresAt }
 const IDENTITY_TTL_MS = 5 * 60_000;
 
+// حدود صارمة تمنع تضخم الكاشين مع مرور الوقت (عدد الأعضاء المتراكمين).
+const DEVICE_CACHE_LIMIT = 2000;
+const IDENTITY_CACHE_LIMIT = 5000;
+
+/** إضافة مُقيّدة الحجم: تنظّف المنتهي أولاً ثم تُسقط الأقدم عند بلوغ الحد. */
+function setBoundedCache(map, key, value, limit) {
+    map.delete(key);
+    map.set(key, value);
+    if (map.size <= limit) return;
+    const now = Date.now();
+    for (const [k, v] of map) {
+        if (v && typeof v.expiresAt === 'number' && v.expiresAt <= now) map.delete(k);
+    }
+    while (map.size > limit) {
+        const oldest = map.keys().next().value;
+        if (oldest === undefined) break;
+        map.delete(oldest);
+    }
+}
+
 // للاختبارات: تفريغ كاش فحص الأجهزة لإعادة قراءة الحالة من واتساب فوراً.
 export function clearDeviceCheckCache() {
     deviceCheckCache.clear();
@@ -175,7 +195,7 @@ export async function checkUsersLinkedDevices(sock, jids) {
                     verified: devices.length > 0,
                     expiresAt: exp,
                 };
-                deviceCheckCache.set(pure, record);
+                setBoundedCache(deviceCheckCache, pure, record, DEVICE_CACHE_LIMIT);
                 results.set(pure, record);
             }
         } catch (err) {
@@ -391,17 +411,23 @@ async function directJoinHandler(sock, event) {
             // حماية رابط البوت/الجهاز: طرد الوافد الجديد المرتبط بجهاز فوراً.
             if (botLink.enabled) {
                 let devices = [];
+                let verified = false;
                 try {
                     const query = info.pn || info.jid;
                     const batch = await getLinkedDevicesBatch(sock, [query], { delayMs: 0 });
-                    devices = [...(batch.map.get(pureId(query)) || [])]
-                        .map(Number)
-                        .filter((d) => Number.isInteger(d) && d > 0)
-                        .sort((a, b) => a - b);
+                    const queryId = pureId(query);
+                    // لا نكتب خط أساس فارغاً إذا فشل الفحص، وإلا صار كل جهاز قديم «جديداً».
+                    if (batch?.map?.has(queryId)) {
+                        verified = true;
+                        devices = [...(batch.map.get(queryId) || [])]
+                            .map(Number)
+                            .filter((d) => Number.isInteger(d) && d > 0)
+                            .sort((a, b) => a - b);
+                    }
                 } catch {}
                 // خط أساس أجهزة الوافد لحظة الدخول: لا يُطرد بسببها لاحقاً،
                 // بل فقط إن أضاف جهازاً جديداً بعد الدخول (kickOnNewDevice).
-                setDeviceBaseline(groupId, info.pure, devices);
+                if (verified) setDeviceBaseline(groupId, info.pure, devices);
                 if (botLink.kickOnApproval && devices.length) {
                     const { isAdmin, verified } = await isGroupAdminFast(sock, groupId, [info.jid, info.pn].filter(Boolean));
                     if (!isAdmin && verified) {
@@ -579,11 +605,11 @@ async function resolveRequestIdentities(sock, gid, parsed) {
             }
             info.mentionJid = id?.mentionJid || info.jid;
             if (key && id?.pnJid) {
-                identityCache.set(key, {
+                setBoundedCache(identityCache, key, {
                     pnJid: id.pnJid,
                     mentionJid: info.mentionJid,
                     expiresAt: now + IDENTITY_TTL_MS,
-                });
+                }, IDENTITY_CACHE_LIMIT);
             }
         } catch {
             info.mentionJid = info.jid;
@@ -658,18 +684,9 @@ function formatRequestBucket(title, list, withDevices, mentions) {
     return `${title} (${list.length}):\n${lines.join('\n')}${extra}`;
 }
 
-/** غير المرتبطين (رابط واحد / بلا روابط / تعذر التحقق) في قسم واحد أسفل البطاقة. */
-function formatNonLinked(buckets, mentions) {
-    const rows = [
-        ...buckets.single.map((info) => ({ info, tag: 'رابط واحد' })),
-        ...buckets.none.map((info) => ({ info, tag: 'بلا روابط' })),
-        ...buckets.unverified.map((info) => ({ info, tag: 'تعذر التحقق' })),
-    ];
-    if (!rows.length) return '*غير المرتبطين*: لا أحد';
-    const shown = rows.slice(0, 25);
-    const lines = shown.map((row, i) => `${i + 1}. ${pushMention(mentions, row.info)} 〔${row.tag}〕`);
-    const extra = rows.length > shown.length ? `\n+${rows.length - shown.length} آخرين` : '';
-    return `*غير المرتبطين* (${rows.length}):\n${lines.join('\n')}${extra}`;
+/** غير المرتبطين (رابط واحد / بلا روابط / تعذر التحقق): عددهم فقط بلا سرد أسماء. */
+function nonLinkedCount(buckets) {
+    return buckets.single.length + buckets.none.length + buckets.unverified.length;
 }
 
 async function rejectRequestsMatching(sock, msg, chatId, title, pick) {
@@ -730,11 +747,19 @@ async function sendRequestsScanCard(sock, msg, chatId) {
         header,
         DECOR_RULE,
         formatRequestBucket('*أصحاب رابطان أو أكثر*', buckets.double, true, mentions),
-        formatNonLinked(buckets, mentions),
+        `*غير المرتبطين*: ${nonLinkedCount(buckets)}`,
         buckets.blocked.length ? formatRequestBucket('*محظورون*', buckets.blocked, false, mentions) : null,
     ].filter((x) => x !== null).join('\n\n');
 
-    return sendInteractiveCard(sock, chatId, {
+    // من الخاص: البطاقة تُرسل إلى القروب المختار حتى تظهر المنشنات خضراء فعلياً.
+    const cardSock = sock.privateOrigin && typeof sock.sendToTarget === "function"
+        ? Object.create(sock)
+        : sock;
+    if (cardSock !== sock) {
+        cardSock.sendMessage = (jid, content, opts) => sock.sendToTarget(jid, content, opts);
+    }
+
+    const card = await sendInteractiveCard(cardSock, chatId, {
         title: `فحص الطلبات — ${groupName}`,
         body,
         mentions,
@@ -753,8 +778,16 @@ async function sendRequestsScanCard(sock, msg, chatId) {
             }]),
         ],
         fallbackHint: '`.طلبات رفض_مزدوج` | `.طلبات رفض_مرتبط` | `.طلبات قبول_نظيف`',
-        quoted: msg,
+        quoted: cardSock === sock ? msg : null,
     });
+
+    if (cardSock !== sock) {
+        // سطر تأكيد قصير في الخاص: البطاقة نفسها في القروب.
+        await sock.sendMessage(chatId, {
+            text: `أُرسلت بطاقة فحص الطلبات إلى «${groupName}».`,
+        });
+    }
+    return card;
 }
 
 async function handleRequestsCommand(sock, msg, args, chatId) {

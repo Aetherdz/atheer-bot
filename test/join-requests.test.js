@@ -172,23 +172,74 @@ test('.طلبات من الخاص يعرض فقط القروبات التي ال
     assert.ok(!String(rows[0].id).includes(GROUP_B), 'لا يعرض قروباً ليس مشرفاً فيه');
 });
 
+test('يجلب بيانات القروب من جديد عندما تكون بيانات المشاركين ناقصة', async () => {
+    const { sock, sent } = makeHarness();
+    await run(sock, sent, message('.الهدف ازالة'), 250);
+
+    // بيانات القائمة بلا أعضاء: يجب ألا تُسقط القروب من قائمة الإشراف.
+    sock.groupFetchAllParticipating = async () => ({
+        [GROUP_A]: { id: GROUP_A, subject: 'قروب بلا أعضاء' },
+        [GROUP_B]: {
+            id: GROUP_B,
+            subject: 'قروب آخر',
+            participants: [{ id: '213588888888@s.whatsapp.net', admin: 'admin' }],
+        },
+    });
+    sock.groupMetadata = async (jid) => ({
+        id: jid,
+        subject: jid === GROUP_A ? 'قروب بلا أعضاء' : 'قروب آخر',
+        participants: jid === GROUP_A
+            ? [{ id: ADMIN, admin: 'superadmin' }]
+            : [{ id: '213588888888@s.whatsapp.net', admin: 'admin' }],
+    });
+
+    const replies = await run(sock, sent, message('.طلبات'));
+    const rows = buttonsOf(replies[0]);
+    assert.equal(rows.length, 1, 'قروب واحد فقط بعد جلب بياناته');
+    assert.ok(String(rows[0].id).includes(GROUP_A), 'يُضم القروب بعد جلب بياناته المبتورة');
+});
+
+test('يتعرّف على إشرافك عندما تُخزَّن هويتك في القروب بـ lid فقط', async () => {
+    const { sock, sent } = makeHarness();
+    await run(sock, sent, message('.الهدف ازالة'), 250);
+
+    sock.user = { id: '213500000000@s.whatsapp.net', name: 'Atheer' };
+    sock.groupFetchAllParticipating = async () => ({
+        [GROUP_A]: {
+            id: GROUP_A,
+            subject: 'قروب يخزّن المشرف بـ lid',
+            participants: [{ id: '555000111@lid', admin: 'admin' }],
+        },
+    });
+    sock.signalRepository = {
+        lidMapping: { getPNForLID: async () => '213500000000@s.whatsapp.net' },
+    };
+
+    const replies = await run(sock, sent, message('.طلبات', { fromMe: true, jid: ADMIN }));
+    const rows = buttonsOf(replies[0]);
+    assert.equal(rows.length, 1, 'يُطابق lid المشرف برقم حساب البوت');
+    assert.ok(String(rows[0].id).includes(GROUP_A));
+});
+
 test('فحص طلبات القروب يمنشن الطلبات ويصنّف الرابطين وغيرهم أسفلهم', async () => {
     const { sock, sent } = makeHarness();
     await run(sock, sent, message('.الهدف ازالة'), 250);
 
     const replies = await run(sock, sent, message(`.طلبات ${GROUP_A}`), 1400);
-    assert.equal(replies.length, 1);
-    const card = replies[0];
+    assert.equal(replies.length, 2, 'البطاقة في القروب + سطر تأكيد في الخاص');
+    const card = replies.find((r) => r.jid === GROUP_A);
+    assert.ok(card, 'البطاقة تُرسل إلى القروب المختار لتظهر المنشنات خضراء');
+    assert.ok(replies.some((r) => r.jid === ADMIN), 'سطر تأكيد قصير في الخاص');
     const text = String(card.text || '');
-    // منشنات حقيقية بدل الأرقام.
+    // منشنات حقيقية لأصحاب الرابطين فقط، وبلا سرد لغير المرتبطين.
     assert.match(text, /@213111111111/);
-    assert.match(text, /@213222222222/);
-    assert.match(text, /@213333333333/);
-    assert.match(text, /@213444444444/);
+    assert.ok(!text.includes('@213222222222'), 'لا تُسرد أسماء غير المرتبطين');
+    assert.ok(!text.includes('@213333333333'), 'لا تُسرد أسماء غير المرتبطين');
+    assert.ok(!text.includes('@213444444444'), 'لا تُسرد أسماء غير المرتبطين');
     assert.ok(!text.includes('+213111111111'), 'لا أرقام بصيغة +');
-    for (const jid of [REQ_DOUBLE, REQ_SINGLE, REQ_NONE, REQ_UNKNOWN]) {
-        assert.ok(Array.isArray(card.mentions) && card.mentions.includes(jid), `jid ${jid} في mentions`);
-    }
+    assert.ok(Array.isArray(card.mentions) && card.mentions.includes(REQ_DOUBLE), 'منشن صاحب الجهازين');
+    assert.deepEqual(card.mentions.filter((j) => j !== REQ_DOUBLE), [], 'المنشنات لأصحاب الرابطين فقط');
+    assert.match(text, /غير المرتبطين\*: 3/, 'عدد غير المرتبطين فقط');
     // الأجهزة المرتبطة فقط هي التي تُعدّ.
     assert.match(text, /جهازان/);
     assert.match(text, /رابط واحد/);
@@ -223,7 +274,8 @@ test('طلب بـ lid يُحل إلى رقمه بعد USync ويُمنشن به'
     };
 
     const replies = await run(sock, sent, message(`.طلبات ${GROUP_A}`), 1600);
-    const card = replies.at(-1);
+    const card = replies.find((r) => r.jid === GROUP_A);
+    assert.ok(card, 'البطاقة تصل إلى القروب');
     const text = String(card.text || '');
     assert.match(text, /@213666666666/, 'يُعرض رقم الهاتف بعد حل الـ lid');
     assert.ok(Array.isArray(card.mentions) && card.mentions.includes(PN), 'منشن بالرقم الحقيقي لا بالـ lid');
@@ -277,9 +329,10 @@ test('اختيار .طلبات برقم يستخدم ترتيب قروبات ا�
         },
     });
 
-    const replies = await run(sock, sent, message('.طلبات 1'), 1400);
-    assert.equal(replies.length, 1);
-    assert.equal(replies[0].jid, ADMIN, 'الرد في الخاص');
+    const replies = await run(sock, sent, message('.طلبات 1'), 1600);
+    assert.equal(replies.length, 2, 'بطاقة القروب + ملاحظة الخاص');
+    assert.ok(replies.some((r) => r.jid === GROUP_A), 'البطاقة في القروب المختار');
+    assert.ok(replies.some((r) => r.jid === ADMIN), 'ملاحظة في الخاص');
     assert.deepEqual(listCalls, [GROUP_A], 'الرقم 1 يشير لأول قروب في قائمة الإشراف');
 });
 

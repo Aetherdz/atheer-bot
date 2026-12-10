@@ -3,10 +3,13 @@
 //  - إعدادات لكل قروب: طرد الداخل الجديد المرتبط بجهاز، وطرد من يربط جهازاً
 //    جديداً بعد تفعيل الحماية (خط أساس = حالة الأعضاء وقت التفعيل).
 //  - لا يوجد طرد رجعي: من كان داخل القروب وجهازه مربوط قبل التفعيل يبقى.
-//  - الحالة في الذاكرة فقط (تُعاد تهيئتها عند إعادة التشغيل) لضمان عدم الطرد
-//    الخاطئ للقدامى بعد أي تحديث أو إعادة اتصال.
+//  - خط الأساس محفوظ على القرص (data/device-baselines.json) ليبقى بعد إعادة
+//    التشغيل، ويُطرد أي جهاز جديد يُرصد بعد آخر حالة محفوظة.
 // ══════════════════════════════════════════════════════════════════════════════
 
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { getProtectionConfig, updateProtectionConfig } from './protectionConfig.js';
 
 const isPlainObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -44,6 +47,61 @@ const seenMembers = new Map();   // groupId -> Set<pure>
 const deviceBaselines = new Map(); // `${groupId}:${pure}` -> number[]
 const activeGroups = new Map();  // groupId -> sock (مشتركة بين نسخ البلوجين بعد إعادة التحميل)
 
+/* ───────────── حفظ خط الأساس على القرص ليبقى بعد إعادة التشغيل ───────────── */
+
+const DATA_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'data');
+const STATE_PATH = path.join(DATA_DIR, 'device-baselines.json');
+const STATE_TMP = `${STATE_PATH}.tmp`;
+const MAX_STATE_ENTRIES = 20_000;
+
+let saveTimer = null;
+
+function cleanDevices(devices) {
+    return [...new Set((devices || []).map(Number).filter((n) => Number.isInteger(n) && n > 0))]
+        .sort((a, b) => a - b);
+}
+
+function loadDeviceBaselines() {
+    try {
+        const raw = JSON.parse(fs.readFileSync(STATE_PATH, 'utf8'));
+        const source = raw?.baselines && typeof raw.baselines === 'object' ? raw.baselines : raw;
+        for (const [key, devices] of Object.entries(source || {})) {
+            if (!/^.+@g\.us:\d+$/.test(key)) continue;
+            deviceBaselines.set(key, cleanDevices(devices));
+        }
+    } catch {
+        /* لا ملف بعد: أول تشغيل يبدأ بخط أساس فارغ. */
+    }
+}
+
+/** كتابة فورية للحالة (تُستخدم عند الإغلاق وفي الاختبارات). */
+export function flushBotLinkState() {
+    if (saveTimer) {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+    }
+    try {
+        fs.mkdirSync(DATA_DIR, { recursive: true });
+        const entries = [...deviceBaselines.entries()].slice(-MAX_STATE_ENTRIES);
+        fs.writeFileSync(STATE_TMP, JSON.stringify({ version: 1, baselines: Object.fromEntries(entries) }), 'utf8');
+        fs.renameSync(STATE_TMP, STATE_PATH);
+    } catch {
+        /* الحالة في الذاكرة تبقى صالحة حتى لو تعذر الحفظ. */
+    }
+}
+
+function scheduleSave() {
+    if (saveTimer) return;
+    saveTimer = setTimeout(() => {
+        saveTimer = null;
+        flushBotLinkState();
+    }, 800);
+    saveTimer.unref?.();
+}
+
+loadDeviceBaselines();
+
+
 const groupKey = (groupId, participant) => `${groupId}:${normalizeBotLinkId(participant)}`;
 
 export function rememberMembers(groupId, participants = []) {
@@ -67,8 +125,9 @@ export function isSeenMember(groupId, participant) {
 export function setDeviceBaseline(groupId, participant, devices = []) {
     const key = groupKey(groupId, participant);
     if (!normalizeBotLinkId(participant)) return [];
-    const clean = [...new Set((devices || []).map(Number).filter((n) => Number.isInteger(n) && n > 0))].sort((a, b) => a - b);
+    const clean = cleanDevices(devices);
     deviceBaselines.set(key, clean);
+    scheduleSave();
     return clean;
 }
 
@@ -81,6 +140,7 @@ export function forgetMember(groupId, participant) {
     if (!pure) return;
     deviceBaselines.delete(groupKey(groupId, participant));
     seenMembers.get(groupId)?.delete(pure);
+    scheduleSave();
 }
 
 /**
@@ -93,16 +153,18 @@ export function deviceChange(groupId, participant, devices = []) {
     const pure = normalizeBotLinkId(participant);
     if (!pure) return { status: 'unknown', added: [] };
     const key = groupKey(groupId, participant);
-    const current = [...new Set((devices || []).map(Number).filter((n) => Number.isInteger(n) && n > 0))].sort((a, b) => a - b);
+    const current = cleanDevices(devices);
     const baseline = deviceBaselines.get(key);
     if (!baseline) {
         deviceBaselines.set(key, current);
+        scheduleSave();
         return { status: 'baseline', added: [] };
     }
     const added = current.filter((device) => !baseline.includes(device));
     if (added.length) {
         // نضم الأجهزة الجديدة لخط الأساس حتى لا يتكرر التنبيه/الطرد نفسه.
         deviceBaselines.set(key, [...new Set([...baseline, ...current])].sort((a, b) => a - b));
+        scheduleSave();
         return { status: 'new_device', added };
     }
     return { status: 'ok', added: [] };
@@ -126,6 +188,12 @@ export function resetBotLinkRuntime() {
     seenMembers.clear();
     deviceBaselines.clear();
     activeGroups.clear();
+    if (saveTimer) {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+    }
+    try { fs.rmSync(STATE_PATH, { force: true }); } catch {}
+    try { fs.rmSync(STATE_TMP, { force: true }); } catch {}
 }
 
 export default {
@@ -141,4 +209,5 @@ export default {
     deactivateGroup,
     getActiveGroups,
     resetBotLinkRuntime,
+    flushBotLinkState,
 };
