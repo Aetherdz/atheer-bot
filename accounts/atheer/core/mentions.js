@@ -1,12 +1,18 @@
 // ══════════════════════════════════════════════════════════════════════════════
-//  mentions.js — بناء المنشن الصحيح لكل سياق (Atheer v2.4.34)
-//  القاعدة التي أثبتها واتساب:
-//   • المنشن يُعرض أخضر فقط عندما يطابق نصّه (@المعرّف) معرّفاً موجوداً في
-//     contextInfo.mentionedJid، ويُقرأ المعرّف بصيغة المحادثة نفسها:
-//       - قروب مرقّم (addressingMode = pn)  → @رقم الهاتف + pn@s.whatsapp.net
-//       - قروب يوزرات (addressingMode = lid) → @معرّف lid + lid@lid
-//   • في الخاص لا يوجد منشن أصلاً: @123 تبقى نصاً خاماً. لذلك نعرض الاسم/الرقم.
-//  كان البوت يخلط الصيغتين، فتظهر أرقام lid خام أو @رقم بلا منشن أخضر.
+//  mentions.js — بناء المنشن الصحيح لكل سياق (Atheer v2.4.35)
+//  القاعدة التي يطبّقها واتساب فعلياً (من كود عميل الويب نفسه):
+//   • نص الرسالة يُقسَّم على الرموز @<أرقام>، وكل رمز يُستبدل ببطاقة منشن
+//     (MentionMutatorComponent) ما دام رقمه يطابق أي jid في mentionedJid.
+//     هذا المطابق لا يشترط قروباً ولا عضوية في المحادثة، فيعمل في الخاص أيضاً.
+//   • لذلك نرسل دائماً @أرقام + قائمة mentionedJid، ونمرّر صيغتي المعرّف معاً
+//     (pn@s.whatsapp.net و lid@lid) لأن العميل يطابق بأرقام (user) الـ jid.
+//   • صيغة النص تتبع صيغة المحادثة حين نكتب داخل قروب:
+//       - قروب مرقّم (addressingMode = pn)  → @رقم الهاتف
+//       - قروب يوزرات (addressingMode = lid) → @معرّف lid
+//     وفي الخاص نفضّل رقم الهاتف لأنه أوضح لدى عميل المستقبِل.
+//   • بطاقة المنشن تعرض اسم الشخص (أو يوزره) من دليل جهاز المستقيم، والضغط
+//     عليها يفتح ملفه. إن كان مجهولاً لديه تظهر كرقم قابل للضغط.
+//  بدون جid صالح لا نكتب @إطلاقاً، لأن @ بلا منشن يظهر نصاً خاماً.
 // ══════════════════════════════════════════════════════════════════════════════
 
 const PN_DOMAIN = /@(s\.whatsapp\.net|c\.us)$/i;
@@ -89,7 +95,7 @@ export function preferredJid(info, addressingMode = '') {
     return pn[0] || lid[0] || '';
 }
 
-/** اسم مقروء للعرض حين لا يوجد منشن (الخاص أو هوية بلا معرّف). */
+/** اسم مقروء للعرض حين لا يوجد معرّف صالح أصلاً (لا يمكن بناء منشن). */
 export function displayName(info) {
     const name = String(info?.name || info?.pushName || info?.notify || '').trim();
     if (name) return name;
@@ -103,23 +109,28 @@ export function displayName(info) {
 
 /**
  * نتيجة جاهزة للدمج في نص ورسالة:
- *   label    => ما يُكتب في النص (منشن @معرّف أو اسم في الخاص)
+ *   label    => ما يُكتب في النص (منشن @معرّف، أو اسم عند تعذّر المنشن)
  *   mentions => قائمة jids التي تُمرَّر إلى sendMessage
  *   jid      => المعرّف المختار للنص (null إذا لا منشن)
  *
  * @param {object} info هوية موحّدة أو أي كائن فيه jid/pn/lid/name
- * @param {{chatId?:string, addressingMode?:string, inGroup?:boolean}} ctx
- *        وجهة الإرسال وصيغتها؛ `inGroup` يلزم حين لا يتوفر معرّف القروب
- *        (إشعارات تُوجَّه إلى قروب آخر غير الحدث).
+ * @param {{chatId?:string, addressingMode?:string, inGroup?:boolean, plain?:boolean}} ctx
+ *        وجهة الإرسال وصيغتها؛ `inGroup` يلزم حين لا يتوفر معرّف المحادثة
+ *        (إشعارات تُوجَّه إلى قروب آخر غير الحدث). `plain` يفرض نصاً بلا منشن
+ *        (عناوين أزرار أو سياق لا يُرسل معه mentions).
  */
-export function formatMention(info, { chatId = '', addressingMode = '', inGroup } = {}) {
-    const targeted = typeof inGroup === 'boolean' ? inGroup : isGroupChat(chatId);
-    const chosen = preferredJid(info, addressingMode);
+export function formatMention(info, { chatId = '', addressingMode = '', inGroup, plain = false } = {}) {
+    // سياق لا يمرّر mentions معه (زر، عنوان، سجل): @ هنا يبقى نصاً خاماً.
+    if (plain) return { label: displayName(info), mentions: [], jid: null };
 
-    // الخاص: لا منشن أخضر مهما أرسلنا؛ نعرض اسماً واضحاً بدل @رقم خام.
-    if (!targeted) return { label: displayName(info), mentions: [], jid: null };
+    // صيغة المعرّف تتبع صيغة المحادثة؛ وفي الخاص نختار الرقم أولاً لأنه
+    // أوضح لدى الجهاز المستقيم (lid في الخاص قد يظهر أرقاماً بلا اسم).
+    const groupTarget = typeof inGroup === 'boolean' ? inGroup : isGroupChat(chatId);
+    const mode = groupTarget ? addressingMode : '';
 
-    // قروب بلا أي معرّف صالح: اسم فقط، بلا منشن مكسور.
+    const chosen = preferredJid(info, mode);
+
+    // هوية بلا معرّف صالح: اسم فقط، بلا @ مكسور.
     if (!chosen) return { label: displayName(info), mentions: [], jid: null };
 
     const { all } = identityJids(info);

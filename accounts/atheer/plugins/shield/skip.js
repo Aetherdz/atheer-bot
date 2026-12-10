@@ -177,20 +177,18 @@ async function collectLinkedMembers(sock, chatId) {
     return { groupName: String(meta?.subject || chatId), scanned: candidatesList.length, found, addressingMode };
 }
 
-/** نتيجة منشن جاهزة حسب وجهة الإرسال (قروب = @معرّف، خاص = اسم/رقم). */
+/** نتيجة منشن جاهزة حسب وجهة الإرسال (منشن حقيقي في القروب والخاص). */
 function mentionFor(entry, destChat, addressingMode) {
     return formatMention(entry, { chatId: destChat, addressingMode });
 }
 
 function displayTag(entry, index, { destChat = '', addressingMode = '' } = {}) {
     const m = mentionFor(entry, destChat, addressingMode);
-    const name = entry.name ? ` (${entry.name})` : '';
-    const hasMention = Boolean(m.jid);
     const count = Array.isArray(entry.linkedDevices)
         ? entry.linkedDevices.length
         : (Number.isFinite(entry.count) ? entry.count : null);
     const devices = count === null ? 'تعذر التحقق' : formatArabicDeviceCount(count);
-    return `${index}. ${m.label}${hasMention ? name : ''} — ${devices}`;
+    return `${index}. ${m.label} — ${devices}`;
 }
 
 /** يُزيل رسالة التحميل بعد انتهاء الفحص. */

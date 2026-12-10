@@ -119,7 +119,7 @@ async function execute({ sock, msg, args }) {
     try {
         await pacedCall('groupMemberAction', () => sock.groupParticipantsUpdate(chatId, [actionJid], action), { minGapMs: 250 });
         const verb = action === 'remove' ? 'تم طرد' : (action === 'promote' ? 'تمت ترقية' : 'تم تنزيل');
-        // المنشن بصيغة القروب نفسها (رقم أو lid)؛ في الخاص يظهر الاسم بدل @ خام.
+        // المنشن بصيغة القروب نفسها (رقم أو lid)؛ وفي الخاص @رقم الهاتف.
         const who = formatMention(info, {
             chatId,
             addressingMode: metadata?.addressingMode || info.addressingMode || '',

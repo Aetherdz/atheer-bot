@@ -268,7 +268,7 @@ async function notifyMainGroup(sock, text, mentions = []) {
 /** سياق وجهة التنبيهات: قروب الإشعارات وصيغته (رقم أو lid) لبناء منشن صحيح. */
 async function notifyMentionContext(sock) {
     const chatId = getNotifyGroup();
-    // بلا قروب إشعارات: التنبيه يذهب للأونر في الخاص، فلا منشن أخضر هناك.
+    // بلا قروب إشعارات: التنبيه يذهب للأونر في الخاص، ونمنشن فيه برقم الهاتف.
     if (!chatId || !String(chatId).endsWith('@g.us')) {
         return { chatId: chatId || '', addressingMode: '' };
     }
@@ -640,8 +640,9 @@ async function handleAllGroupRequests(sock, msg, chatId) {
 
 /**
  * منشن حقيقي للعضو حسب وجهة الإرسال:
- * - داخل قروب: النص @المعرّف + كل صيغ jid المتاحة (pn و lid).
- * - من الخاص: لا منشن أخضر ممكناً، فنعرض الاسم أو الرقم بدل @معرّف خام.
+ * - داخل قروب: النص @المعرّف بصيغة القروب + كل صيغ jid المتاحة (pn و lid).
+ * - من الخاص: المنشن نفسه يعمل (العميل يطابق الرقم مع mentionedJid)،
+ *   ونختار رقم الهاتف لأنه أوضح، فتُعرض بطاقة قابلة للضغط تفتح ملف الشخص.
  */
 function mentionOf(info, { chatId = '', addressingMode = '' } = {}) {
     return formatMention(info, { chatId, addressingMode });
@@ -859,20 +860,20 @@ const TEXT_CHUNK_LINES = 35;    // عدد الأسطر في كل رسالة تف
 const TEXT_CHUNK_CHARS = 2600;  // حد الأحرف في الرسالة التفصيلية
 const OUTCOME_PREVIEW_LINES = 8; // ما يُعرض داخل بطاقة النتيجة قبل التفصيل
 
-/** سطر واحد لطالب: منشن حقيقي + الاسم + عدد الأجهزة + السبب عند الحظر. */
+/** سطر واحد لطالب: منشن حقيقي + عدد الأجهزة + السبب عند الحظر. */
 function requestLine(info, index, mentions, { withDevices = false, privateOrigin = false } = {}) {
-    // من الخاص لا منشن: نعرض اسماً مقروءاً. داخل القروب نمنشن بصيغة القروب نفسها.
+    // المنشن يعمل في القروب وفي الخاص معاً؛ صيغته تتبع المحادثة، وفي الخاص
+    // نفضّل رقم الهاتف. لا نكرّر الاسم في النص لأن بطاقة المنشن تعرضه.
     const m = mentionOf(info, {
         inGroup: !privateOrigin,
         addressingMode: info.addressingMode || '',
     });
     pushMentions(mentions, m.jid ? m.mentions : []);
-    const name = m.jid && info.name ? ` (${info.name})` : '';
     const count = withDevices && Number.isFinite(info.count)
         ? ` — ${formatArabicDeviceCount(info.count)}`
         : '';
     const reason = info.reason ? ` — ${info.reason}` : '';
-    return `${index + 1}. ${m.label}${name}${count}${reason}`;
+    return `${index + 1}. ${m.label}${count}${reason}`;
 }
 
 /** يبني قسماً كاملاً (كل الأسطر) مع منشنات كل سطر، بلا أي سقف عددي. */
@@ -1002,7 +1003,7 @@ async function rejectRequestsMatching(sock, msg, chatId, title, pick) {
             quickButton('المتبقي', `.طلبات ${chatId}`),
         ],
         fallbackHint: '`.طلبات` لإعادة عرض الطلبات المتبقية',
-        note: 'الحسابات التي لا يظهر رقمها لا يمكن منشنها بالأخضر، لكنها مرفوضة فعلياً.',
+        note: 'كل من ظهر أعلاه مرفوض فعلياً؛ ومن تعذّر التحقق من رقمه يظهر برقمه المجهول.',
     });
 }
 

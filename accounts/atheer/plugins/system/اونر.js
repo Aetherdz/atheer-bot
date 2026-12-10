@@ -86,7 +86,7 @@ async function execute({ sock, msg, args = [], sender }) {
         ? await getCachedGroupMetadata(sock, chat).catch(() => null)
         : null;
     const addressingMode = String(meta?.addressingMode || '').toLowerCase();
-    /** منشن صحيح لوجهة الإرسال: قروب = @معرّف، خاص = اسم/رقم بلا @. */
+    /** منشن صحيح لوجهة الإرسال: منشن حقيقي في القروب والخاص معا. */
     const whoOf = (ids = []) => formatMention({
         jid: ids.find((v) => v) || '',
         pn: ids.find((v) => isPnJid(v)) || '',

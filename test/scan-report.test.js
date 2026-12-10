@@ -50,12 +50,11 @@ test('.كشف يرسل نتيجة واحدة فقط بأسماء مقروءة ف
     const results = finals(sent);
     assert.equal(results.length, 1, 'بطاقة نتيجة واحدة فقط');
     assert.equal(results[0].jid, CHAT, 'الرد يبقى في الخاص');
-    // البطاقة في الخاص: لا منشن أخضر لطرف ثالث، فيظهر الرقم مقروءاً بلا @.
-    assert.ok(String(results[0].text).includes('+213511111111'), 'رقم العضو ظاهر');
-    assert.ok(!String(results[0].text).includes('@213511111111'), 'لا @ خام في الخاص');
-    assert.ok(!Array.isArray(results[0].mentions) || results[0].mentions.length === 0, 'لا منشنات في الخاص');
-    // لا منشن في الخاص، فتُعدَّل رسالة التحميل نفسها بلا نسخة ثانية.
-    assert.ok(results[0].edit, 'تُعدَّل رسالة التحميل بالنتيجة');
+    // البطاقة في الخاص: المنشن يعمل هناك أيضاً فيظهر @الرقم مع mentionedJid.
+    assert.ok(String(results[0].text).includes('@213511111111'), 'منشن العضو ظاهر');
+    assert.ok((results[0].mentions || []).includes(MEMBER), 'العضو ضمن المنشنات');
+    // وجود المنشن يجعل الإرسال عبر حذف رسالة التحميل ثم رسالة واحدة.
+    assert.ok(!results[0].edit, 'لا تعديل مكرر');
     assert.equal(finals(sent).length, 1, 'لا نسخة مكررة');
 });
 
@@ -67,8 +66,8 @@ test('.كشف بلا صلاحية حذف: يعدّل نفس الرسالة بل�
     const results = finals(sent);
     assert.equal(results.length, 1, 'لا يُرسل إلا نص نهائي واحد');
     assert.ok(results[0].edit, 'يُعدّل رسالة التحميل نفسها');
-    assert.ok(String(results[0].text).includes('+213511111111'), 'رقم العضو ظاهر');
-    assert.ok(!Array.isArray(results[0].mentions) || results[0].mentions.length === 0, 'لا منشنات في الخاص');
+    assert.ok(String(results[0].text).includes('@213511111111'), 'منشن العضو ظاهر');
+    assert.ok((results[0].mentions || []).includes(MEMBER), 'العضو ضمن المنشنات');
 });
 
 test('.كشف يعدّ الأجهزة المرتبطة فقط ويستبعد الهاتف الرئيسي', async () => {

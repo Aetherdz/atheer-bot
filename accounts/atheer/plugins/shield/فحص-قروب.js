@@ -89,8 +89,8 @@ async function scan(sock, chat, group, msg) {
             return loader.finish('نتيجة الكشف.', `${header}\n\n✓ القروب نظيف — لا توجد أجهزة مرتبطة.`);
         }
 
-        // المنشن حسب وجهة الإرسال: داخل القروب @معرّف حقيقي بصيغة القروب،
-        // ومن الخاص لا منشن أصلاً فنعرض اسماً أو رقماً بدل @رقم خام.
+        // المنشن حقيقي في الوجهتين: داخل القروب بصيغة القروب، وفي الخاص برقم
+        // الهاتف لأن العميل المستقيم يطابق @الرقم مع mentionedJid ويعرض بطاقة.
         const destChat = sock.privateOrigin ? '' : chat;
         const mode = meta?.addressingMode || '';
         const rowFor = (identity, devices, index) => {

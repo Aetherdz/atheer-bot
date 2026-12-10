@@ -1,8 +1,9 @@
 // ══════════════════════════════════════════════════════════════════════════════
-//  mentions.test.js — قواعد المنشن الصحيح لكل سياق (v2.4.34)
+//  mentions.test.js — قواعد المنشن الصحيح لكل سياق (v2.4.35)
 //  • قروب يوزرات (addressingMode = lid): النص @lid + [pn, lid] في mentions.
 //  • قروب مرقّم (addressingMode = pn): النص @pn + [pn, lid].
-//  • الخاص: لا منشن ثالث؛ يُعرض اسم مقروء أو رقم بلا @.
+//  • الخاص: منشن حقيقي @رقم الهاتف + [pn, lid]، لأن العميل يطابق الرقم
+//    مع mentionedJid بلا شرط قروب.
 //  • هوية بلا معرّف صالح: اسم بديل بلا منشن مكسور.
 // ══════════════════════════════════════════════════════════════════════════════
 
@@ -46,16 +47,31 @@ test('قروب يوزرات بلا رقم معروف: منشن lid يعمل بد
     assert.deepEqual(m.mentions, [LID]);
 });
 
-test('الخاص: اسم مقروء بلا @ ولا منشنات', () => {
+test('الخاص: منشن حقيقي برقم الهاتف مع الصيغتين', () => {
     const m = formatMention(WHO, { chatId: '213555000111@s.whatsapp.net' });
-    assert.equal(m.label, 'أحمد');
-    assert.equal(m.jid, null);
-    assert.deepEqual(m.mentions, []);
+    assert.equal(m.label, `@${PN.split('@')[0]}`);
+    assert.equal(m.jid, PN);
+    assert.deepEqual(m.mentions.sort(), [PN, LID].sort());
 });
 
-test('الخاص بلا اسم: رقم مقروء بدل @ خام', () => {
+test('الخاص بلا اسم: منشن @رقم بدل رقم مكتوب', () => {
     const m = formatMention({ pn: PN }, { chatId: '213555000111@s.whatsapp.net' });
-    assert.equal(m.label, '+213555000111');
+    assert.equal(m.label, `@${PN.split('@')[0]}`);
+    assert.equal(m.jid, PN);
+    assert.deepEqual(m.mentions, [PN]);
+});
+
+test('الخاص بهوية lid فقط: منشن @lid يعمل بلا رقم', () => {
+    const m = formatMention({ lid: LID }, { chatId: '213555000111@s.whatsapp.net' });
+    assert.equal(m.label, '@99887766554433');
+    assert.equal(m.jid, LID);
+    assert.deepEqual(m.mentions, [LID]);
+});
+
+test('plain: نص بلا منشن لسياق لا يمرّر mentions', () => {
+    const m = formatMention(WHO, { chatId: GROUP, plain: true });
+    assert.equal(m.label, 'أحمد');
+    assert.equal(m.jid, null);
     assert.deepEqual(m.mentions, []);
 });
 

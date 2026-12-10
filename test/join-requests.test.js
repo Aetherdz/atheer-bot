@@ -236,14 +236,16 @@ test('فحص طلبات القروب يمنشن الطلبات ويصنّف ال
     assert.equal(card.jid, ADMIN, 'البطاقة تُرسل إلى الخاص لا إلى القروب');
     assert.ok(!replies.some((r) => r.jid === GROUP_A), 'لا يُرسل أي شيء إلى القروب');
     const text = String(card.text || '');
-    // البطاقة تُرسل إلى الخاص: لا منشن أخضر لطرف ثالث هناك، فنعرض أرقاماً مقروءة
-    // بلا @ بدل منشن وهمي لا يظهر.
-    assert.match(text, /\+213111111111/);
-    assert.match(text, /\+213222222222/);
-    assert.match(text, /\+213333333333/);
-    assert.match(text, /\+213444444444/);
-    assert.ok(!text.includes('@213111111111'), 'لا @ خام في الخاص');
-    assert.ok(!Array.isArray(card.mentions) || card.mentions.length === 0, 'لا منشنات في الخاص');
+    // البطاقة تُرسل إلى الخاص: المنشن يعمل هناك أيضاً (العميل يطابق @الرقم
+    // مع mentionedJid)، فتظهر بطاقة منشن قابلة للضغط لكل طالب.
+    assert.match(text, /@213111111111/);
+    assert.match(text, /@213222222222/);
+    assert.match(text, /@213333333333/);
+    assert.match(text, /@213444444444/);
+    const mentionedIds = Array.isArray(card.mentions) ? card.mentions : [];
+    assert.ok(mentionedIds.includes(REQ_DOUBLE), 'منشن صاحب الرابطين');
+    assert.ok(mentionedIds.includes(REQ_SINGLE), 'منشن صاحب الرابط الواحد');
+    assert.ok(mentionedIds.includes(REQ_NONE), 'منشن الطلب النظيف');
     // الأجهزة المرتبطة فقط هي التي تُعدّ.
     assert.match(text, /جهازان/);
     assert.match(text, /رابط واحد/);
@@ -283,8 +285,8 @@ test('طلب بـ lid يُحل إلى رقمه بعد USync ويُمنشن به'
     assert.ok(card, 'البطاقة تصل إلى الخاص');
     assert.ok(!replies.some((r) => r.jid === GROUP_A), 'لا يُرسل شيء إلى القروب');
     const text = String(card.text || '');
-    assert.match(text, /\+213666666666/, 'يُعرض رقم الهاتف بعد حل الـ lid');
-    assert.ok(!Array.isArray(card.mentions) || card.mentions.length === 0, 'لا منشنات في الخاص');
+    assert.match(text, /@213666666666/, 'يُعرض رقم الهاتف كمنشن بعد حل الـ lid');
+    assert.ok((card.mentions || []).includes(PN), 'هوية الرقم ضمن المنشنات');
     assert.ok(!text.includes('@999999999901'), 'لا يُعرض lid خام');
     assert.match(text, /جهازان/);
 });
@@ -300,9 +302,9 @@ test('رفض المرتبطين يُظهر أسماء من رُفض بمنشنا
     assert.equal(card.jid, ADMIN, 'كل شيء في الخاص');
     const text = String(card.text || '');
     assert.match(text, /تم رفض 2 طلباً/);
-    assert.match(text, /\+213111111111/, 'اسم/رقم صاحب الجهازين');
-    assert.match(text, /\+213222222222/, 'اسم/رقم صاحب الجهاز الواحد');
-    assert.ok(!Array.isArray(card.mentions) || card.mentions.length === 0, 'لا منشنات في الخاص');
+    assert.match(text, /@213111111111/, 'منشن صاحب الجهازين');
+    assert.match(text, /@213222222222/, 'منشن صاحب الجهاز الواحد');
+    assert.ok(Array.isArray(card.mentions) && card.mentions.length > 0, 'بطاقة الرفض تحمل منشنات');
 
     const reject = updates.filter((u) => u.action === 'reject').pop();
     assert.deepEqual(reject.participants.sort(), [REQ_DOUBLE, REQ_SINGLE].sort(), 'رفض كل من ربط جهازاً');
@@ -346,8 +348,8 @@ test('طلب يحمل phone_number مع lid يُمنشن بالرقم مباشر
     const card = replies.find((r) => r.jid === ADMIN);
     assert.ok(card, 'البطاقة في الخاص');
     const text = String(card.text || '');
-    assert.match(text, /\+213777777777/, 'الرقم الحقيقي من phone_number');
-    assert.ok(!Array.isArray(card.mentions) || card.mentions.length === 0, 'لا منشنات في الخاص');
+    assert.match(text, /@213777777777/, 'الرقم الحقيقي من phone_number كمنشن');
+    assert.ok((card.mentions || []).includes(PN), 'الرقم ضمن المنشنات');
     assert.ok(!text.includes('@999999999902'), 'لا يُعرض lid خام');
 });
 
@@ -367,10 +369,10 @@ test('بطاقة الفحص تعرض كل الأسماء بلا سقف حتى ل
     assert.ok(!replies.some((r) => r.jid === GROUP_A), 'لا شيء يذهب إلى القروب');
     const all = replies.map((r) => String(r.text || '')).join('\n');
     for (const jid of jids) {
-        assert.ok(all.includes(`+${jid.split('@')[0]}`), `الاسم ${jid} ظاهر كاملاً`);
+        assert.ok(all.includes(`@${jid.split('@')[0]}`), `منشن ${jid} ظاهر كاملاً`);
     }
     const mentioned = replies.flatMap((r) => r.mentions || []);
-    assert.equal(mentioned.length, 0, 'لا منشنات وهمية في الخاص');
+    assert.ok(mentioned.length >= jids.length, 'كل الطلبات تُمنشن لا تُكتب أرقاماً');
 });
 
 test('رفض المرتبطين يُظهر اثني عشر اسماً كاملة في البطاقة والتفصيل', async () => {
@@ -388,7 +390,7 @@ test('رفض المرتبطين يُظهر اثني عشر اسماً كاملة
     const all = replies.map((r) => String(r.text || '')).join('\n');
     assert.match(all, /تم رفض 12 طلباً/);
     for (const jid of jids) {
-        assert.ok(all.includes(`+${jid.split('@')[0]}`), `اسم ${jid} ظاهر كاملاً`);
+        assert.ok(all.includes(`@${jid.split('@')[0]}`), `منشن ${jid} ظاهر كاملاً`);
     }
     const reject = updates.filter((u) => u.action === 'reject').pop();
     assert.equal(reject.participants.length, 12, 'رفض كل المرتبطين فعلياً');
@@ -526,8 +528,8 @@ test('.سكيب طلبات يفحص الطلبات ويذكر أصحابها ف�
     assert.ok(!replies.some((r) => r.jid === GROUP_A), 'لا شيء في القروب');
     const text = String(card.text || '');
     assert.match(text, /طلبات الانضمام \(4\)/);
-    assert.match(text, /\+213111111111/, 'رقم صاحب الرابطين في الخاص');
-    assert.ok(!Array.isArray(card.mentions) || card.mentions.length === 0, 'لا منشنات في الخاص');
+    assert.match(text, /@213111111111/, 'منشن صاحب الرابطين في الخاص');
+    assert.ok(Array.isArray(card.mentions) && card.mentions.length > 0, 'بطاقة .سكيب تحمل منشنات');
 });
 
 test('فحص .طلبات يعرض مؤشر تحميل ثم يزيله', async () => {

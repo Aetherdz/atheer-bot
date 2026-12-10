@@ -163,7 +163,7 @@ async function applyEliteChange(sock, chatId, replyMsg, isAdd, rawTargets) {
 
         if (info.mentionJid) mentions.push(info.mentionJid);
 
-        // الاسم/المنشن حسب وجهة الإرسال: قروب = @معرّف بصيغته، خاص = اسم بلا @.
+        // منشن حقيقي حسب وجهة الإرسال: قروب = @معرّف بصيغته، خاص = @رقم الهاتف.
         const who = formatMention(info, { chatId, addressingMode });
         if (who.jid) mentions.push(...who.mentions);
 
