@@ -161,9 +161,18 @@ function inspectCandidate(candidates) {
  * فحص دفعة أرقام عبر USync لمعرفة من لديه جهاز مرتبط (device > 0)
  * يرجع Map<pureId, { hasLinkedDevice: boolean, devices: number[], verified: boolean }>
  */
-export async function checkUsersLinkedDevices(sock, jids) {
+export async function checkUsersLinkedDevices(sock, jids, options = {}) {
     const results = new Map();
     if (!sock || typeof sock.getUSyncDevices !== 'function') return results;
+
+    // الزمن المسموح لقبول نتيجة سابقة: قصير للفحص الفوري، وأطول للمسح الدوري
+    // حتى لا يُعاد استعلام نفس الأعضاء بلا فائدة في كل تمريرة.
+    // force يتجاوز الكاش كلياً: إشارة جهاز جديد من مفتاح رسالة يجب أن تُفحص
+    // الآن ولا تكتفي بنتيجة عمرها ثوانٍ.
+    const force = options.force === true;
+    const maxAgeMs = Number.isFinite(options.maxAgeMs) && options.maxAgeMs > 0
+        ? options.maxAgeMs
+        : DEVICE_CHECK_TTL_MS;
 
     const now = Date.now();
     const toFetch = [];
@@ -172,7 +181,7 @@ export async function checkUsersLinkedDevices(sock, jids) {
         const pure = normalizePureId(raw);
         if (!pure) continue;
         const cached = deviceCheckCache.get(pure);
-        if (cached && cached.expiresAt > now) {
+        if (!force && cached && now - (cached.at || 0) < maxAgeMs) {
             results.set(pure, cached);
             continue;
         }
@@ -223,6 +232,7 @@ export async function checkUsersLinkedDevices(sock, jids) {
                 const devices = [...devSet].sort((a, b) => a - b);
                 const linkedOnly = devices.filter((d) => d > 0);
                 const record = {
+                    at: Date.now(),
                     hasLinkedDevice: linkedOnly.length > 0,
                     linkedDevices: linkedOnly,
                     devices,

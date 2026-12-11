@@ -6,9 +6,12 @@
 //    تخمين من صيغة معرّف الرسالة (معرّفات واتساب العادية تبدأ بـ 3EB0 أيضاً،
 //    فاعتبارها بصمة بوت يطرد الأبرياء).
 //  - مقاوم تماماً لـ Rate Limit:
-//      1) كشف فوري بـ 0ms حين يصدر جهاز غير موجود في خط الأساس.
-//      2) تجميع فحص النشطين في طلب USync واحد كل 3 ثوان (بحد فحص كل 60 ثانية للعضو).
-//      3) مسح دوري متباعد (60 ثانية افتراضياً حسب الإعدادات) للقروبات المفعّلة فقط، وخط الأساس محفوظ بعد إعادة التشغيل.
+//      1) الطبقة الفورية (بلا طلبات): جهاز الإرسال ظاهر في مفتاح كل رسالة؛
+//         أي جهاز مرتبط غير معروف ⇒ فحص USync واحد فوري ثم طرد في نفس الثانية.
+//      2) نفس الشيء لأي حدث قروب يقوم به عضو غير مشرف (إضافة/إخراج/تعديل).
+//      3) مسح دوري على شرائح صغيرة (120 عضواً كل 15 ثانية) مع سقف صارم لطلبات
+//         USync في الدقيقة، فأي قروب حتى 1500 عضو يُمسح كاملاً بلا انفجارات.
+//      4) خط الأساس محفوظ على القرص ويصمد بعد إعادة التشغيل.
 //  - أوامر سهلة: .طرد_بوت | .مضاد_البوت | .رابط_جهاز
 // ══════════════════════════════════════════════════════════════════════════════
 
@@ -177,7 +180,7 @@ async function kickLinkedViolators(sock, chatId, violators) {
     }
 }
 
-async function flushGroupChecks(sock, chatId) {
+async function flushGroupChecks(sock, chatId, { force = false } = {}) {
     const batch = pendingBatches.get(chatId);
     if (!batch) return;
     pendingBatches.delete(chatId);
@@ -190,7 +193,7 @@ async function flushGroupChecks(sock, chatId) {
     const settings = getBotLinkGroupSettings(chatId);
     if (!settings.kickOnNewDevice) return;
 
-    const devMap = await checkUsersLinkedDevices(sock, entries.map((e) => e.jid));
+    const devMap = await checkUsersLinkedDevices(sock, entries.map((e) => e.jid), { force });
     rememberMembers(chatId, entries.flatMap((e) => [e.jid, ...(e.candidates || [])]));
     const violators = [];
     for (const entry of entries) {
@@ -225,13 +228,14 @@ function queueUserCheck(sock, chatId, pure, jid, candidates, { immediate = false
     }
     batch.users.set(pure, { pure, jid, candidates });
 
-    // إشارة جهاز جديد من مفتاح الرسالة: افحص فوراً بدل انتظار الدفعة (3 ثوان).
+    // إشارة جهاز جديد من مفتاح الرسالة: افحص فوراً وبلا كاش بدل انتظار
+    // الدفعة (3 ثوان) أو الاكتفاء بنتيجة فحص قديمة.
     if (immediate) {
         if (batch.timer) {
             clearTimeout(batch.timer);
             batch.timer = null;
         }
-        return flushGroupChecks(sock, chatId);
+        return flushGroupChecks(sock, chatId, { force: true });
     }
 
     if (!batch.timer) {
@@ -262,15 +266,15 @@ async function messageHandler(sock, msg) {
     const pure = normalizePureId(msg.key.participantAlt || participant);
     if (!pure || isOwnerCandidate(candidates) || isBotSelf(sock, candidates)) return;
 
-    // جهاز الإرسال ظاهر في مفتاح الرسالة: إن لم يكن في خط الأساس فهو جهاز
-    // ربطه العضو للتو — نفحصه فوراً بلا انتظار الدفعة أو مهلة الفحص.
+    // جهاز الإرسال ظاهر في مفتاح الرسالة: إن كان جهازاً مرتبطاً (غير الهاتف
+    // الأساسي 0) ولم يكن في خط الأساس ⇒ إشارة قوية. حتى لو لم نكن نعرف خط
+    // الأساس بعد، نفحص العضو فوراً (طلب واحد) لنسجّل أجهزته الحقيقية كلها.
     const senderDevice = [msg.key.participant, msg.key.participantAlt]
         .map(deviceIdOf)
         .find((device) => device > 0) || 0;
     const baseline = getDeviceBaseline(chatId, pure);
     const newDeviceSignal = senderDevice > 0
-        && Array.isArray(baseline)
-        && !baseline.includes(senderDevice);
+        && (!Array.isArray(baseline) || !baseline.includes(senderDevice));
 
     // 2) فحص مجمّع عبر USync للعضو النشط (بحد مرة كل 60 ثانية لكل عضو)
     const queryJid = msg.key.participantAlt?.endsWith('@s.whatsapp.net')
@@ -280,10 +284,47 @@ async function messageHandler(sock, msg) {
 }
 
 /* ========================================================================== */
-/*            الطبقة 2: مسح دوري مجمّع للقروبات المفعّلة (كل 60 ثانية)         */
+/*            الطبقة 2: مسح دوري على شرائح بسقف طلبات ثابت                  */
 /* ========================================================================== */
 
-async function scanGroupForLinkedBots(sock, chatId, mode = 'auto') {
+// مؤشر دوران لكل قروب: يضمن أن كل الأعضاء يُفحصون بالتناوب بلا تكرار.
+const scanCursors = new Map(); // chatId -> number
+
+/**
+ * يختار شريحة من الأعضاء لتمريرة واحدة.
+ * الأولوية لمن لم يُفحص له خط أساس قط (الأعضاء الجدد ومتأخرو أول تفعيل)،
+ * ثم بقية الأعضاء بالتناوب من موضع المؤشر.
+ */
+function pickSlice(chatId, members, limit, exclude) {
+    const skip = exclude instanceof Set ? exclude : new Set();
+    if (!Number.isFinite(limit) || limit <= 0 || limit >= members.length) {
+        return members.filter((u) => !skip.has(u.pure));
+    }
+
+    const picked = [];
+    const chosen = new Set();
+    for (const u of members) {
+        if (picked.length >= limit) break;
+        if (skip.has(u.pure) || chosen.has(u.pure)) continue;
+        if (getDeviceBaseline(chatId, u.pure)) continue;
+        chosen.add(u.pure);
+        picked.push(u);
+    }
+
+    const cursor = scanCursors.get(chatId) || 0;
+    let i = 0;
+    while (picked.length < limit && i < members.length) {
+        const candidate = members[(cursor + i) % members.length];
+        i += 1;
+        if (skip.has(candidate.pure) || chosen.has(candidate.pure)) continue;
+        chosen.add(candidate.pure);
+        picked.push(candidate);
+    }
+    scanCursors.set(chatId, (cursor + i) % Math.max(members.length, 1));
+    return picked;
+}
+
+async function scanGroupForLinkedBots(sock, chatId, mode = 'auto', opts = {}) {
     // تحديث أعضاء «قروب الأمان» (مُقيَّد بمهلة) ليُعفوا في المسح الدوري أيضاً.
     await refreshSafeGroupMembers(sock).catch(() => {});
     const meta = await getCachedGroupMetadata(sock, chatId);
@@ -305,16 +346,27 @@ async function scanGroupForLinkedBots(sock, chatId, mode = 'auto') {
     }
 
     if (!nonAdmins.length) {
-        return { scanned: 0, found: [], kicked: [], fresh: [] };
+        return { scanned: 0, found: [], kicked: [], fresh: [], checked: [], remaining: 0 };
+    }
+
+    // الفحص اليدوي يغطي كل الأعضاء؛ المسح الدوري يعمل على شريحة محدودة
+    // حتى يبقى عدد طلبات USync في الدقيقة داخل الحد الآمن.
+    const slice = Number.isFinite(opts.limit) && opts.limit > 0
+        ? pickSlice(chatId, nonAdmins, opts.limit, opts.exclude)
+        : nonAdmins;
+    if (!slice.length) {
+        return { scanned: 0, found: [], kicked: [], fresh: [], checked: [], remaining: 0 };
     }
 
     const settings = getBotLinkGroupSettings(chatId);
-    const devMap = await checkUsersLinkedDevices(sock, nonAdmins.map((u) => u.queryJid));
-    rememberMembers(chatId, nonAdmins.flatMap((u) => [u.jid, u.queryJid, ...(u.candidates || [])]));
+    const devMap = await checkUsersLinkedDevices(sock, slice.map((u) => u.queryJid), {
+        maxAgeMs: opts.maxAgeMs,
+    });
+    rememberMembers(chatId, slice.flatMap((u) => [u.jid, u.queryJid, ...(u.candidates || [])]));
 
     const found = [];
     const fresh = [];
-    for (const u of nonAdmins) {
+    for (const u of slice) {
         const info = devMap.get(u.pure);
         if (!info?.verified) continue;
         const devices = info.hasLinkedDevice ? info.linkedDevices : [];
@@ -343,16 +395,37 @@ async function scanGroupForLinkedBots(sock, chatId, mode = 'auto') {
         kicked = await kickLinkedViolators(sock, chatId, fresh);
     }
 
-    return { scanned: nonAdmins.length, found, kicked, fresh };
+    return {
+        scanned: slice.length,
+        found,
+        kicked,
+        fresh,
+        checked: slice.map((u) => u.pure),
+        remaining: nonAdmins.length - slice.length,
+    };
 }
 
-// واتساب يحدّ الطلبات عند كثرة استعلامات USync؛ الفحص الدوري يقرأ المدة من
-// الإعدادات (60 ثانية افتراضياً، وأدنى 20) ويفصل بين القروبات لتفادي الحظر.
+// القيد الحقيقي ليس الفاصل الزمني بل عدد طلبات USync في الدقيقة: قروب بـ1500
+// عضو يحتاج 38 دفعة، فلا يمكن مسحه كاملاً كل دقيقة. لذلك نمسح شريحة صغيرة
+// في كل نبضة ونكمل التمريرة على نبضات متتالية، ونعطي كل قروب دوره بالتناوب.
 const SWEEP_TICK_MS = 15_000;
-const MIN_SWEEP_INTERVAL_SEC = 20;
+const SWEEP_MAX_SLICE = 120;            // ~3 دفعات USync في النبضة (12 دفعة/دقيقة)
+const MIN_SWEEP_INTERVAL_SEC = 40;      // أقل مدة بين تمريرتين كاملتين لنفس القروب
+const MAX_SWEEP_INTERVAL_SEC = 900;
 const GROUP_REFRESH_MS = 5 * 60_000;    // تحديث قائمة القروبات في الوضع العام
 let lastGroupRefreshAt = 0;
-let lastSweepAt = 0;
+
+// حالة كل قروب في المسح: من فُحص في التمريرة الحالية ومتى تبدأ التالية.
+const sweepState = new Map(); // chatId -> { checked:Set, inPass:boolean, lastSliceAt:number, nextPassAt:number }
+
+function sweepStatus(chatId) {
+    let state = sweepState.get(chatId);
+    if (!state) {
+        state = { checked: new Set(), inPass: false, lastSliceAt: 0, nextPassAt: 0 };
+        sweepState.set(chatId, state);
+    }
+    return state;
+}
 
 /** يضمن أن كل قروب مفعّل في الإعدادات يُفحص حتى بعد إعادة تشغيل البوت. */
 async function refreshActiveGroups(sock) {
@@ -385,31 +458,54 @@ global.__antiBotLinkTimer = setInterval(async () => {
     if (sweepInFlight) return;
     const sock = lastSock;
     if (!sock) return;
-    const intervalSec = Math.max(
-        MIN_SWEEP_INTERVAL_SEC,
-        Number(getProtectionConfig().antiBotLink?.scanIntervalSec) || 60
-    );
-    if (Date.now() - lastSweepAt < intervalSec * 1000) return;
-    lastSweepAt = Date.now();
     sweepInFlight = true;
     try {
         await refreshActiveGroups(sock);
         if (activeGroups.size === 0) return;
-        let scanned = 0;
+
+        const intervalSec = Math.min(
+            MAX_SWEEP_INTERVAL_SEC,
+            Math.max(MIN_SWEEP_INTERVAL_SEC, Number(getProtectionConfig().antiBotLink?.scanIntervalSec) || 60)
+        );
+        const now = Date.now();
+
+        // اختر القروب المستحق الذي لم يُمسح منذ أطول مدة، ليتناوب الجميع بلا حرمان.
+        let target = null;
         for (const [chatId, groupSock] of activeGroups.entries()) {
             if (!isAntiBotLinkEnabledForGroup(chatId)) {
                 deactivateGroup(chatId);
+                sweepState.delete(chatId);
                 continue;
             }
-            try {
-                await scanGroupForLinkedBots(groupSock, chatId, 'auto');
-            } catch {}
-            scanned += 1;
-            // تباعد بين القروبات حتى لا تتحول الدورة إلى دفعة طلبات واحدة.
-            if (scanned < activeGroups.size) {
-                await new Promise((resolve) => setTimeout(resolve, 1200));
+            const state = sweepStatus(chatId);
+            const due = state.inPass || now >= state.nextPassAt;
+            if (!due) continue;
+            if (!target || state.lastSliceAt < target.state.lastSliceAt) {
+                target = { chatId, groupSock, state };
             }
         }
+        if (!target) return;
+
+        const state = target.state;
+        if (!state.inPass) state.checked = new Set();
+        const res = await scanGroupForLinkedBots(target.groupSock, target.chatId, 'auto', {
+            limit: SWEEP_MAX_SLICE,
+            exclude: state.checked,
+            maxAgeMs: intervalSec * 1000,
+        });
+        for (const pure of res.checked || []) state.checked.add(pure);
+        state.lastSliceAt = Date.now();
+
+        // التمريرة انتهت حين لا يعود هناك أعضاء جدد في الشريحة.
+        if (!res.checked || res.checked.length === 0 || res.remaining === 0) {
+            state.inPass = false;
+            state.checked = new Set();
+            state.nextPassAt = Date.now() + intervalSec * 1000;
+        } else {
+            state.inPass = true;
+        }
+    } catch {
+        /* نبضة فاشلة لا توقف المسح */
     } finally {
         sweepInFlight = false;
     }
@@ -421,6 +517,42 @@ if (!global.messageEvHandlers) global.messageEvHandlers = [];
 messageHandler.__pluginTag = 'anti-bot-link';
 global.messageEvHandlers = global.messageEvHandlers.filter((h) => h.__pluginTag !== 'anti-bot-link');
 global.messageEvHandlers.push(messageHandler);
+
+/* ========================================================================== */
+/*      الطبقة 3: حدث قروب من عضو غير مشرف (إضافة/إخراج/تعديل) ⇒ فحص فوري     */
+/* ========================================================================== */
+
+// أي إجراء إداري يقوم به عضو غير مشرف يعني أنه يعمل من جهاز مرتبط؛ نفحصه
+// فوراً بطلب واحد بدل انتظار التمريرة الدورية كاملة.
+async function groupEventHandler(sock, update) {
+    try {
+        const chatId = update?.id;
+        if (!chatId || !String(chatId).endsWith('@g.us')) return;
+        if (!isAntiBotLinkEnabledForGroup(chatId)) return;
+        if (!getBotLinkGroupSettings(chatId).kickOnNewDevice) return;
+        if (!sock) return;
+
+        const candidates = [update?.author, update?.authorPn].filter(Boolean);
+        if (!candidates.length) return;
+        if (isOwnerCandidate(candidates) || isBotSelf(sock, candidates)) return;
+
+        const pure = normalizePureId(update.authorPn || update.author);
+        if (!pure || isSkippedMember(chatId, [...candidates, pure])) return;
+
+        const { isAdmin, verified } = await isGroupAdminFast(sock, chatId, candidates);
+        if (!verified || isAdmin) return;
+
+        activateGroup(chatId, sock);
+        await queueUserCheck(sock, chatId, pure, update.authorPn || update.author, candidates, { immediate: true });
+    } catch {
+        /* حدث فاشل لا يوقف بقية المعالجة */
+    }
+}
+
+if (!global.groupEvHandlers) global.groupEvHandlers = [];
+groupEventHandler.__pluginTag = 'anti-bot-link';
+global.groupEvHandlers = global.groupEvHandlers.filter((h) => h.__pluginTag !== 'anti-bot-link');
+global.groupEvHandlers.push(groupEventHandler);
 
 /* ========================================================================== */
 /*                           أوامر .طرد_بوت السهلة                            */

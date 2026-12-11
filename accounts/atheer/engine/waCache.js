@@ -97,6 +97,45 @@ function sleep(ms) {
 }
 
 /**
+ * سقف صارم لعدد الطلبات في نافذة زمنية لكل نوع طلب.
+ * السبب: أي قروب كبير (1500 عضو) يعني ~38 طلب USync في التمريرة الواحدة،
+ * فمهما تعددت الميزات (فحص يدوي + مسح دوري + حماية الانضمام) لا يمكن أن
+ * تتجاوز السرعة الآمنة لحساب واتساب واحد. السقف هنا هو الحارس الأخير.
+ */
+const BUCKET_BUDGETS = {
+  usyncDeviceCheck: { limit: 26, windowMs: 60_000 },
+  fetchGroups: { limit: 15, windowMs: 60_000 },
+};
+const budgetWindows = new Map(); // bucket -> number[] (طوابع زمنية للإرسال)
+
+/** ينتظر حتى يتوفر مكان في نافذة الطلبات ثم يحجز مكانه. */
+async function reserveBudget(bucket, limit, windowMs) {
+  if (!Number.isFinite(limit) || limit <= 0) return;
+  const key = String(bucket || 'default');
+  for (;;) {
+    const now = Date.now();
+    const stamps = budgetWindows.get(key) || [];
+    while (stamps.length && now - stamps[0] >= windowMs) stamps.shift();
+    if (stamps.length < limit) {
+      stamps.push(now);
+      budgetWindows.set(key, stamps);
+      return;
+    }
+    budgetWindows.set(key, stamps);
+    await sleep(windowMs - (now - stamps[0]) + 20);
+  }
+}
+
+/** كم طلباً أُرسل في النافذة الحالية (للتشخيص والاختبارات). */
+export function bucketUsage(bucket) {
+  const budget = BUCKET_BUDGETS[String(bucket || 'default')];
+  const stamps = budgetWindows.get(String(bucket || 'default')) || [];
+  if (!budget) return stamps.length;
+  const now = Date.now();
+  return stamps.filter((ts) => now - ts < budget.windowMs).length;
+}
+
+/**
  * Detect WhatsApp / Baileys rate-limit errors.
  */
 export function isRateLimitError(err) {
@@ -120,7 +159,13 @@ function getBucket(bucket) {
   return state;
 }
 
-async function executePaced(state, fn, maxRetries, baseDelayMs, minGapMs) {
+async function executePaced(bucket, state, fn, maxRetries, baseDelayMs, minGapMs, budget) {
+  // أثناء الاختبارات نعطّل السقف الافتراضي فقط (كائنات سوكت وهمية كثيرة في
+  // عملية واحدة)؛ أي سقف يُمرَّر صريحاً يبقى مطبَّقاً وقابلاً للاختبار.
+  const limits = budget || (IN_TESTS ? null : BUCKET_BUDGETS[String(bucket || 'default')]);
+  const limit = limits?.limit;
+  const windowMs = limits?.windowMs;
+
   let attempt = 0;
 
   while (true) {
@@ -134,6 +179,10 @@ async function executePaced(state, fn, maxRetries, baseDelayMs, minGapMs) {
     if (gap > 0) {
       await sleep(gap);
     }
+
+    // الحجز قبل الإرسال: إن امتلأت النافذة ينتظر الطلب دوره بدل أن يُرسل
+    // هو والبقية معاً ثم نصطدم بـ rate-overlimit من واتساب.
+    await reserveBudget(bucket, limit, windowMs);
 
     state.lastStart = Date.now();
 
@@ -160,17 +209,21 @@ async function executePaced(state, fn, maxRetries, baseDelayMs, minGapMs) {
 }
 
 /**
- * Serialize calls per bucket, enforce a minimum gap between bursts and retry
- * rate-limit errors with exponential backoff + jitter.
+ * Serialize calls per bucket, enforce a minimum gap between bursts, cap the
+ * requests per time window and retry rate-limit errors with exponential
+ * backoff + jitter.
  *
  * @param {string} bucket
  * @param {() => Promise<any>} fn
- * @param {{ maxRetries?: number, baseDelayMs?: number, minGapMs?: number }} [options]
+ * @param {{ maxRetries?: number, baseDelayMs?: number, minGapMs?: number, limit?: number, windowMs?: number }} [options]
  */
 export function pacedCall(bucket, fn, options = {}) {
   const maxRetries = Number.isFinite(options.maxRetries) ? options.maxRetries : 2;
   const baseDelayMs = Number.isFinite(options.baseDelayMs) ? options.baseDelayMs : 1500;
   const minGapMs = Number.isFinite(options.minGapMs) ? options.minGapMs : 150;
+  const budget = Number.isFinite(options.limit)
+    ? { limit: options.limit, windowMs: Number.isFinite(options.windowMs) ? options.windowMs : 60_000 }
+    : null;
 
   const state = getBucket(bucket);
   const previous = state.tail;
@@ -183,7 +236,7 @@ export function pacedCall(bucket, fn, options = {}) {
   return (async () => {
     try {
       await previous.catch(() => {});
-      return await executePaced(state, fn, maxRetries, baseDelayMs, minGapMs);
+      return await executePaced(bucket, state, fn, maxRetries, baseDelayMs, minGapMs, budget);
     } finally {
       release();
     }
