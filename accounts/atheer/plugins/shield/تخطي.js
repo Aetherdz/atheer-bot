@@ -1,17 +1,20 @@
 // ══════════════════════════════════════════════════════════════════════════════
-//  تخطي.js — استثناء قروبات كاملة من فحص الأجهزة المرتبطة (Atheer)
-//  - `.تخطي`              في الخاص: قائمة بكل قروبات البوت، اختر قروباً فيُتخطى
-//                          أو يُلغى تخطيه. في القروب: تخطي/إلغاء هذا القروب.
-//  - `.تخطي قائمة`        نص بكل القروبات المتخطاة حالياً.
-//  - `.تخطي <jid|رقم|اسم>` تخطي قروب محدد بلا قائمة.
-//  - `.تخطي حذف <هدف>`    إعادة القروب إلى الفحص.
-//  - `.تخطي الكل` / `.تخطي مسح` تخطي كل القروبات / إلغاء التخطي عن الجميع.
+//  تخطي.js — استثناء قروبات من الفحص التلقائي للأجهزة المرتبطة (Atheer)
+//  - `.تخطي`                 في الخاص: قائمة مرقّمة بكل قروبات البوت + أزرار.
+//                            في القروب: تخطي/إلغاء تخطي هذا القروب.
+//  - `.تخطي 1 2 3`           تخطي هذه القروبات بأرقامها من القائمة (عدة قروبات دفعة).
+//  - `.تخطي حذف 1 2`         إعادة القروبات إلى الفحص التلقائي.
+//  - `.تخطي قائمة`           نص بكل القروبات المتخطاة.
+//  - `.تخطي الكل` / `.تخطي مسح`
 //
-//  القروب المتخطى لا يُفحص نهائياً: لا عند دخول عضو، لا عند طلب انضمام،
-//  ولا بالأمر اليدوي. يُحفظ التخطي في protection.json ويصمد بعد إعادة التشغيل.
+//  المقياس: التخطي يوقف الفحص *التلقائي* فقط. أما الفحص اليدوي (`.كشف`
+//  و`.فحص_قروب` و`.طرد_بوت فحص`)، وفحص العضو عند دخوله، وفحص طالب الانضمام
+//  فتبقى تعمل دائماً في كل القروبات بلا استثناء.
+//  الأمر للأونر والنخبة فقط: أي عضو آخر لا يستطيع تعطيل الفحص عن قروبه.
 // ══════════════════════════════════════════════════════════════════════════════
 
 import config from '../../core/config.js';
+import { isGrantedOwner } from '../../core/owners.js';
 import {
     isGroupScanSkipped,
     setGroupScanSkipped,
@@ -28,7 +31,7 @@ import {
 
 const Atheer = {
     command: ['تخطي', 'تجاهل', 'skipgroup'],
-    description: 'استثناء قروبات كاملة من فحص الأجهزة المرتبطة (دخول، طلبات، وفحص يدوي)',
+    description: 'استثناء قروبات من الفحص التلقائي فقط: .تخطي 1 2 3 (الفحص اليدوي والدخول والطلبات تعمل دائماً)',
     elite: 'off',
     group: false,
     prv: false,
@@ -50,35 +53,63 @@ const LIST_WORDS = ['قائمة', 'الحالة', 'حالة', 'list', 'status'];
 const ALL_WORDS = ['الكل', 'كل', 'كلها'];
 const CLEAR_WORDS = ['مسح', 'تفريغ', 'حذف_الكل'];
 
-async function callerIds(sock, msg, sender) {
+const ALWAYS_NOTE = 'الفحص اليدوي وعند الدخول وطلبات الانضمام يعمل دائماً في كل القروبات.';
+
+const pureId = (value) => String(value || '').split('@')[0].split(':')[0].replace(/\D/g, '');
+
+/**
+ * كل صيغ هوية المرسل، مع جسر lid↔رقم من مخزن واتساب المحلي عند توفره،
+ * حتى لا يُرفض الأونر إذا وصلت رسالته بصيغة lid فقط.
+ */
+async function identityIds(sock, msg, sender) {
     const ids = [
         sender?.pn,
         sender?.lid,
         msg?.key?.participant,
         msg?.key?.participantAlt,
+        msg?.key?.participantPn,
         msg?.key?.remoteJidAlt,
+        msg?.key?.remoteJidPn,
         msg?.key?.remoteJid,
     ].filter(Boolean);
-    if (msg?.key?.fromMe) ids.push('me');
+
+    const mapping = sock?.signalRepository?.lidMapping;
+    if (mapping) {
+        for (const id of [...ids]) {
+            try {
+                if (String(id).endsWith('@lid')) {
+                    const pn = await mapping.getPNForLID?.(String(id));
+                    const value = typeof pn === 'string' ? pn : (pn?.pn || pn?.phoneNumber || pn?.jid);
+                    if (value) ids.push(value);
+                } else {
+                    const lid = await mapping.getLIDForPN?.(`${pureId(id)}@s.whatsapp.net`);
+                    if (lid) ids.push(lid);
+                }
+            } catch {}
+        }
+    }
+
     return [...new Set(ids)];
 }
 
-/** الأمر للأونر والنخبة فقط (وإلا فتحه أي عضو ليعطّل الحماية عن قروبه). */
+/** الأمر للأونر (الأصلي أو الممنوح) والنخبة فقط. */
 async function canManage({ sock, msg, sender }) {
     if (msg?.key?.fromMe) return true;
 
-    const ownerDigits = String(config?.owner || '').replace(/\D/g, '');
-    const ids = await callerIds(sock, msg, sender);
-    if (ownerDigits && ids.some((id) => String(id).replace(/\D/g, '') === ownerDigits)) return true;
+    const ids = await identityIds(sock, msg, sender);
+    if (isGrantedOwner(ids)) return true;
+
+    const ownerDigits = pureId(config?.owner);
+    if (ownerDigits && ids.some((id) => pureId(id) === ownerDigits)) return true;
 
     for (const id of ids) {
-        if (id === 'me') continue;
         try {
             if (await sock.isElite?.({ sock, id })) return true;
         } catch {}
     }
     return false;
 }
+
 
 async function fetchGroups(sock) {
     const groups = await getParticipatingGroups(sock).catch(() => []);
@@ -96,12 +127,13 @@ async function groupName(sock, jid) {
     return jid;
 }
 
+/** يقبل رقم القائمة، أو اسم القروب، أو معرّفه الكامل. */
 function resolveTarget(entries, raw) {
     const value = norm(raw).trim();
     if (!value) return null;
 
     if (GROUP_JID_RE.test(value)) {
-        return entries.find((group) => group.jid === value) || null;
+        return entries.find((group) => group.jid === value) || { jid: value, name: value };
     }
 
     const index = Number(value);
@@ -116,7 +148,7 @@ function resolveTarget(entries, raw) {
         || null;
 }
 
-const stateLine = (jid) => isGroupScanSkipped(jid) ? '⛔ متخطى' : '✅ يُفحص';
+const stateLine = (jid) => isGroupScanSkipped(jid) ? '⛔ متخطى (لا فحص تلقائي)' : '✅ فحص تلقائي';
 
 async function showPicker(sock, chat, msg, note = '') {
     const entries = await fetchGroups(sock);
@@ -126,7 +158,7 @@ async function showPicker(sock, chat, msg, note = '') {
         }, { quoted: msg });
     }
 
-    const shown = entries.slice(0, 30);
+    const shown = entries.slice(0, 40);
     const sections = [];
     for (let i = 0; i < shown.length; i += 8) {
         sections.push({
@@ -142,27 +174,28 @@ async function showPicker(sock, chat, msg, note = '') {
 
     const skippedCount = entries.filter((group) => isGroupScanSkipped(group.jid)).length;
     const fullList = shown
-        .map((group, i) => `${i + 1}. ${stateLine(group.jid)} — ${group.name}`)
+        .map((group, i) => `${i + 1}. ${isGroupScanSkipped(group.jid) ? '⛔ متخطى' : '✅'} ${group.name}`)
         .join('\n');
 
     return sendInteractiveCard(sock, chat, {
-        title: 'تخطي قروبات من فحص الأجهزة.',
+        title: 'تخطي القروبات من الفحص التلقائي.',
         body: [
             ...(note ? [note, ''] : []),
             kvRow('الـقـروبات', entries.length),
             kvRow('الـمـتـخـطـاة', skippedCount),
             '',
-            'اختر قروباً من الأزرار لتخطيه، واختره مرة أخرى لإلغاء تخطيه.',
-            'القروب المتخطى لا يُفحص عند الدخول ولا عند طلب الانضمام ولا بالأمر اليدوي.',
+            'اكتب أرقام القروبات مباشرة: `.تخطي 1 2 3` — وللإلغاء: `.تخطي حذف 1 2`.',
+            'أو اضغط القروب من الأزرار.',
+            ALWAYS_NOTE,
             '',
-            '*الحالة الحالية:*',
+            '*القروبات وأرقامها:*',
             fullList,
         ].join('\n'),
         buttons: [
             selectMenuButton('اختر القروب', sections),
             quickButton('القروبات المتخطاة', '.تخطي قائمة'),
         ],
-        fallbackHint: 'اكتب `.تخطي <رقم أو اسم القروب>` للتخطي، أو `.تخطي حذف <رقم>` للرجوع.',
+        fallbackHint: '`.تخطي 1 3` للتخطي، `.تخطي حذف 1` للرجوع، `.تخطي قائمة` للعرض.',
         quoted: msg,
     });
 }
@@ -171,7 +204,7 @@ async function showList(sock, chat, msg) {
     const skipped = getSkippedScanGroups();
     if (!skipped.length) {
         return sock.sendMessage(chat, {
-            text: atheerCard('القروبات المتخطاة.', 'لا يوجد قروب متخطٍ — كل القروبات تُفحص.'),
+            text: atheerCard('القروبات المتخطاة.', 'لا يوجد قروب متخطٍ — الفحص التلقائي يعمل في كل القروبات.'),
         }, { quoted: msg });
     }
 
@@ -187,15 +220,12 @@ async function showList(sock, chat, msg) {
             ...lines,
             extra,
             '',
-            'للرجوع إلى الفحص: `.تخطي حذف <رقم أو اسم>` أو `.تخطي` واختر القروب.',
+            ALWAYS_NOTE,
+            '',
+            'للرجوع إلى الفحص التلقائي: `.تخطي حذف <الرقم أو الاسم>`.',
         ].filter((line) => line !== null).join('\n')),
     }, { quoted: msg });
 }
-
-const STATE_TEXT = {
-    skipped: '⛔ لن يُفحص هذا القروب نهائياً: لا عند الدخول، لا عند طلب الانضمام، ولا بالأمر اليدوي.',
-    scanned: '✅ عاد القروب إلى الفحص: عند الدخول، عند طلب الانضمام، وبالأمر اليدوي.',
-};
 
 async function applyState(sock, chat, msg, group, skipped) {
     setGroupScanSkipped(group.jid, skipped, group.name);
@@ -204,15 +234,42 @@ async function applyState(sock, chat, msg, group, skipped) {
             skipped ? 'تم تخطي القروب.' : 'تم إلغاء تخطي القروب.',
             [
                 kvRow('الـقـروب', group.name),
-                kvRow('الـحـالـة', skipped ? '⛔ متخطى' : '✅ يُفحص'),
+                kvRow('الـحـالـة', skipped ? '⛔ لا فحص تلقائي' : '✅ فحص تلقائي'),
                 kvRow('الـمـعـرّف', `\`${group.jid}\``),
                 '',
-                skipped ? STATE_TEXT.skipped : STATE_TEXT.scanned,
+                ALWAYS_NOTE,
                 '',
-                'لعرض القائمة والتغيير بالأزرار: `.تخطي`.',
+                'لعرض القائمة والتغيير بالأرقام أو الأزرار: `.تخطي`.',
             ].join('\n')
         ),
         buttons: [quickButton('القروبات المتخطاة', '.تخطي قائمة'), quickButton('تغيير بالاختيار', '.تخطي')],
+        quoted: msg,
+    });
+}
+
+async function applyMany(sock, chat, msg, groups, skipped, failedTokens) {
+    for (const group of groups) setGroupScanSkipped(group.jid, skipped, group.name);
+
+    const doneLines = groups.map((group, i) => `${i + 1}. ${group.name}\n   \`${group.jid}\``);
+    const failedLines = failedTokens.length
+        ? ['', 'لم أطابق:', ...failedTokens.map((token) => `• ${token}`)]
+        : [];
+
+    return sock.sendMessage(chat, {
+        text: atheerCard(
+            skipped
+                ? `تم تخطي ${groups.length} قروباً.`
+                : `تم إلغاء تخطي ${groups.length} قروباً.`,
+            [
+                ...doneLines,
+                ...failedLines,
+                '',
+                ALWAYS_NOTE,
+                '',
+                'للتغيير لاحقاً: `.تخطي` (قائمة مرقّمة) أو `.تخطي حذف <رقم>`.',
+            ].join('\n')
+        ),
+        buttons: [quickButton('القروبات المتخطاة', '.تخطي قائمة'), quickButton('القائمة المرقّمة', '.تخطي')],
         quoted: msg,
     });
 }
@@ -223,7 +280,7 @@ async function execute({ sock, msg, args = [], sender }) {
 
     if (!(await canManage({ sock, msg, sender }))) {
         return sock.sendMessage(chat, {
-            text: atheerCard('تخطي القروبات.', 'هذا الأمر للأونر أو النخبة فقط.'),
+            text: atheerCard('تخطي القروبات.', 'هذا الأمر للأونر فقط.'),
         }, { quoted: msg });
     }
 
@@ -247,9 +304,11 @@ async function execute({ sock, msg, args = [], sender }) {
     }
 
     const remove = REMOVE_WORDS.includes(first);
-    const rawTarget = (remove ? args.slice(1) : args).join(' ').trim();
+    const tokens = (remove ? args.slice(1) : args)
+        .map((token) => norm(token).trim())
+        .filter(Boolean);
 
-    if (!rawTarget) {
+    if (!tokens.length) {
         if (isGroup) {
             const name = await groupName(sock, chat);
             return applyState(sock, chat, msg, { jid: chat, name }, !isGroupScanSkipped(chat));
@@ -257,22 +316,36 @@ async function execute({ sock, msg, args = [], sender }) {
         return showPicker(sock, chat, msg);
     }
 
-    const value = norm(rawTarget).trim();
-    let group = null;
-    if (GROUP_JID_RE.test(value)) {
-        // معرّف مباشر: يكفي أن يكون قروباً صالحاً، حتى لو لم يظهر في القائمة.
-        group = { jid: value, name: await groupName(sock, value) };
-    } else {
-        group = resolveTarget(await fetchGroups(sock), value);
+    const entries = await fetchGroups(sock);
+    const groups = [];
+    const failedTokens = [];
+    const seen = new Set();
+    for (const token of tokens) {
+        const group = resolveTarget(entries, token);
+        if (!group) {
+            failedTokens.push(token);
+            continue;
+        }
+        if (seen.has(group.jid)) continue;
+        seen.add(group.jid);
+        if (group.name === group.jid) group.name = await groupName(sock, group.jid);
+        groups.push(group);
     }
 
-    if (!group) {
+    if (!groups.length) {
         return sock.sendMessage(chat, {
-            text: atheerCard('تخطي القروبات.', `لم أجد القروب «${rawTarget}».\nأرسل \`.تخطي\` لاختياره من القائمة.`),
+            text: atheerCard(
+                'تخطي القروبات.',
+                [
+                    `لم أطابق: ${failedTokens.join(', ')}`,
+                    '',
+                    'أرسل `.تخطي` لعرض القائمة المرقّمة، ثم اكتب الأرقام: `.تخطي 1 2 3`.',
+                ].join('\n')
+            ),
         }, { quoted: msg });
     }
 
-    return applyState(sock, chat, msg, group, !remove);
+    return applyMany(sock, chat, msg, groups, !remove, failedTokens);
 }
 
 export default { Atheer, execute };

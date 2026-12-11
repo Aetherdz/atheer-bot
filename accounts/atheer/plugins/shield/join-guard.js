@@ -22,7 +22,6 @@ import {
     removeBlockedPrefix,
     getJoinGuardForGroup,
     setGroupJoinGuard,
-    isGroupScanSkipped,
 } from '../../core/protectionConfig.js';
 import {
     getCachedGroupMetadata,
@@ -376,7 +375,6 @@ async function joinRequestHandler(sock, event) {
         //    المستثنى بـ«.سكيب» أو «قروب الأمان» لا يُرفض بسبب جهاز مرتبط.
         const inSafeGroup = groupId === getSafeGroupId();
         if ((guard.autoApproveNoDevice || guard.rejectLinkedRequests)
-            && !isGroupScanSkipped(groupId)
             && !isSkippedMember(groupId, [targetJid, ...candidates])) {
             const queryJid = event.participantPn || targetJid;
             const devMap = await checkUsersLinkedDevices(sock, [queryJid]);
@@ -524,8 +522,8 @@ async function directJoinHandler(sock, event) {
             }
 
             // حماية رابط البوت/الجهاز: طرد الوافد الجديد المرتبط بجهاز فوراً.
-            // القروب المتخطى «.تخطي» لا يُفحص إطلاقاً.
-            if (botLink.enabled && !isGroupScanSkipped(groupId)) {
+            // هذا الفحص دائم ولا يتأثر بـ«.تخطي» (التخطي للفحص التلقائي فقط).
+            if (botLink.enabled) {
                 let devices = [];
                 let verified = false;
                 try {

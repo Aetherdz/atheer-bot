@@ -1,11 +1,12 @@
 // ══════════════════════════════════════════════════════════════════════════════
-//  scan-skip.test.js — «.تخطي»: استثناء قروب كامل من فحص الأجهزة
+//  scan-skip.test.js — «.تخطي»: إيقاف الفحص *التلقائي* فقط
 //  يتحقق أن:
-//    - الأمر يضيف التخطي ويزيله ويحفظه في protection.json.
-//    - .كشف / .فحص_قروب يرفضان فحص قروب متخطى بلا أي طلب USync.
-//    - الفحص اليدوي (scanGroupForLinkedBots) لا يفحص قروباً متخطى.
-//    - الدخول المباشر بجهاز مرتبط لا يُطرد في قروب متخطى، ويعود الطرد فوراً
-//      بعد إلغاء التخطي.
+//    - الأمر للأونر والنخبة فقط: الأونر الممنوح يعمل، وأي رقم آخر يُرفض برسالة واضحة.
+//    - الأمر يقبل أرقام القروبات دفعة واحدة (`.تخطي 1 3`).
+//    - الفحص التلقائي (إشارة جهاز في رسالة) لا يعمل في قروب متخطى.
+//    - الفحص اليدوي يعمل دائماً في القروب المتخطى.
+//    - الدخول المباشر بجهاز مرتبط يُفحص ويُطرد دائماً حتى في قروب متخطى.
+//    - `.تخطي حذف` يعيد القروب إلى الفحص التلقائي.
 // ══════════════════════════════════════════════════════════════════════════════
 
 import test from 'node:test';
@@ -17,14 +18,16 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..');
 const PROTECTION_PATH = path.join(ROOT, 'accounts', 'atheer', 'core', 'data', 'protection.json');
+const OWNERS_PATH = path.join(ROOT, 'accounts', 'atheer', 'core', 'data', 'owners.json');
 const originalRaw = fs.readFileSync(PROTECTION_PATH, 'utf8');
+const ownersRaw = fs.existsSync(OWNERS_PATH) ? fs.readFileSync(OWNERS_PATH, 'utf8') : null;
 
 const skipPlugin = await import('../accounts/atheer/plugins/shield/تخطي.js');
-const scanPlugin = await import('../accounts/atheer/plugins/shield/فحص-قروب.js');
 const antiBot = await import('../accounts/atheer/plugins/shield/anti-bot-link.js');
 const protection = await import('../accounts/atheer/core/protectionConfig.js');
 const botLink = await import('../accounts/atheer/core/botLinkProtection.js');
 const guard = await import('../accounts/atheer/plugins/shield/join-guard.js');
+const owners = await import('../accounts/atheer/core/owners.js');
 
 if (global.__antiBotLinkTimer) {
     clearInterval(global.__antiBotLinkTimer);
@@ -32,13 +35,16 @@ if (global.__antiBotLinkTimer) {
 }
 
 const GID = '120363500000000011@g.us';
+const GID_B = '120363500000000012@g.us';
+const GID_C = '120363500000000013@g.us';
 const MEMBER = '213577770011';
 const MEMBER_JID = `${MEMBER}@s.whatsapp.net`;
 const BOT_ID = '213500000000:1@s.whatsapp.net';
 const OWNER_CHAT = '213500000000@s.whatsapp.net';
+const OTHER_CHAT = '213599990001@s.whatsapp.net';
 
-const ownerMsg = (text) => ({
-    key: { remoteJid: OWNER_CHAT, participant: OWNER_CHAT, fromMe: true, id: `SK${text}` },
+const msgFrom = (chat, text, { fromMe = false } = {}) => ({
+    key: { remoteJid: chat, participant: chat, fromMe, id: `SK${text}` },
     message: { conversation: text },
 });
 
@@ -50,6 +56,8 @@ test.beforeEach(() => {
         cfg.antiBotLink ||= {};
         cfg.antiBotLink.groups ||= {};
         cfg.antiBotLink.groups[GID] = { enabled: true, kickOnApproval: true, kickOnNewDevice: true };
+        cfg.antiBotLink.groups[GID_B] = { enabled: true, kickOnApproval: true, kickOnNewDevice: true };
+        cfg.antiBotLink.groups[GID_C] = { enabled: true, kickOnApproval: true, kickOnNewDevice: true };
     });
 });
 
@@ -57,17 +65,29 @@ test.after(() => {
     botLink.resetBotLinkRuntime();
     fs.writeFileSync(PROTECTION_PATH, originalRaw, 'utf8');
     protection.reloadProtectionConfig();
+    if (ownersRaw === null) fs.rmSync(OWNERS_PATH, { force: true });
+    else fs.writeFileSync(OWNERS_PATH, ownersRaw, 'utf8');
+    owners.reloadOwners();
 });
 
 function makeSock() {
     const kicks = [];
+    const sent = [];
     let usyncCalls = 0;
     const sock = {
         user: { id: BOT_ID, name: 'Atheer' },
-        sendMessage: async () => ({}),
+        sendMessage: async (jid, content) => {
+            sent.push({ jid, ...content });
+            return { key: { id: `m${sent.length}` } };
+        },
+        groupFetchAllParticipating: async () => ({
+            [GID]: { id: GID, subject: 'ألف', participants: [] },
+            [GID_B]: { id: GID_B, subject: 'باء', participants: [] },
+            [GID_C]: { id: GID_C, subject: 'جيم', participants: [] },
+        }),
         groupMetadata: async (jid) => ({
             id: jid,
-            subject: 'قروب متخطى',
+            subject: 'قروب الاختبار',
             participants: [
                 { id: MEMBER_JID, phoneNumber: MEMBER_JID, admin: null },
                 { id: BOT_ID, admin: 'superadmin' },
@@ -85,65 +105,104 @@ function makeSock() {
             return [];
         },
     };
-    return { sock, kicks, usyncCalls: () => usyncCalls };
+    return { sock, kicks, sent, usyncCalls: () => usyncCalls };
 }
 
-test('«.تخطي» يضيف القروب ويحفظه، و«.تخطي حذف» يعيده', async () => {
+test('«.تخطي 1 3» يخطي القروبات بأرقامها دفعة واحدة (أونر)', async () => {
     const { sock } = makeSock();
 
-    await skipPlugin.default.execute({ sock, msg: ownerMsg(`.تخطي ${GID}`), args: [GID] });
-    assert.equal(protection.isGroupScanSkipped(GID), true, 'القروب متخطى بعد الأمر');
-    assert.deepEqual(protection.getSkippedScanGroups().map((g) => g.jid), [GID]);
-    assert.equal(protection.getSkippedScanGroups()[0].name, 'قروب متخطى', 'الاسم محفوظ للعرض');
+    // من هاتف البوت نفسه (fromMe) = الأونر.
+    await skipPlugin.default.execute({ sock, msg: msgFrom(OWNER_CHAT, '.تخطي 1 3', { fromMe: true }), args: ['1', '3'] });
 
-    await skipPlugin.default.execute({ sock, msg: ownerMsg('.تخطي حذف'), args: ['حذف', GID] });
-    assert.equal(protection.isGroupScanSkipped(GID), false, 'أُلغي التخطي');
+    const skipped = protection.getSkippedScanGroups().map((g) => g.jid);
+    assert.deepEqual(skipped.sort(), [GID, GID_C].sort(), 'تخطي الأول والثالث فقط');
+    assert.equal(protection.isGroupScanSkipped(GID_B), false, 'الثاني بقي يُفحص');
+
+    await skipPlugin.default.execute({ sock, msg: msgFrom(OWNER_CHAT, '.تخطي حذف 1', { fromMe: true }), args: ['حذف', '1'] });
+    assert.equal(protection.isGroupScanSkipped(GID), false, 'أُلغي تخطي الأول');
+    assert.equal(protection.isGroupScanSkipped(GID_C), true, 'الثالث بقي متخطياً');
 });
 
-test('القروب المتخطى: .كشف يرفض الفحص بلا أي طلب USync', async () => {
-    protection.setGroupScanSkipped(GID, true, 'قروب متخطى');
+test('«.تخطي» يرفض غير الأونر ويقبل الأونر الممنوح برقمه', async () => {
+    const outsider = makeSock();
+    await skipPlugin.default.execute({
+        sock: outsider.sock,
+        msg: msgFrom(OTHER_CHAT, '.تخطي 1'),
+        args: ['1'],
+        sender: { pn: OTHER_CHAT, lid: OTHER_CHAT },
+    });
+
+    assert.match(String(outsider.sent.at(-1)?.text || ''), /للأونر فقط/, 'غير الأونر يُرفض بوضوح');
+    assert.equal(protection.isGroupScanSkipped(GID), false, 'لا تغيير على حالة التخطي');
+
+    // الأونر الممنوح عبر `.اونر` برقم مختلف عن رقم البوت: يجب أن يُقبل.
+    owners.addGrantedOwners([OTHER_CHAT]);
+    try {
+        const granted = makeSock();
+        await skipPlugin.default.execute({
+            sock: granted.sock,
+            msg: msgFrom(OTHER_CHAT, '.تخطي 1'),
+            args: ['1'],
+            sender: { pn: OTHER_CHAT, lid: OTHER_CHAT },
+        });
+        assert.equal(protection.isGroupScanSkipped(GID), true, 'الأونر الممنوح خطّى القروب');
+    } finally {
+        if (ownersRaw === null) fs.rmSync(OWNERS_PATH, { force: true });
+        else fs.writeFileSync(OWNERS_PATH, ownersRaw, 'utf8');
+        owners.reloadOwners();
+    }
+});
+
+test('الفحص اليدوي يعمل دائماً حتى في قروب متخطى', async () => {
+    protection.setGroupScanSkipped(GID, true, 'قروب');
     const { sock, usyncCalls } = makeSock();
-    const sent = [];
-    sock.sendMessage = async (jid, content) => {
-        sent.push({ jid, ...content });
-        return { key: { id: 'm1' } };
-    };
 
-    await scanPlugin.default.execute({ sock, msg: ownerMsg(`.كشف ${GID}`), args: [GID] });
+    const res = await antiBot.scanGroupForLinkedBots(sock, GID, 'report');
 
-    const allText = sent.map((m) => String(m.text || '')).join('\n');
-    assert.match(allText, /متخطى/, 'رسالة واضحة بأن القروب متخطى');
-    assert.equal(usyncCalls(), 0, 'لا يُرسل أي طلب فحص');
+    assert.equal(res.scanned, 1, 'العضو غير المشرف فُحص');
+    assert.ok(usyncCalls() >= 1, 'الفحص اليدوي أرسل طلبه');
 });
 
-test('الفحص اليدوي لا يمسّ قروباً متخطى', async () => {
-    protection.setGroupScanSkipped(GID, true, 'قروب متخطى');
-    const { sock, usyncCalls } = makeSock();
-
-    const res = await antiBot.scanGroupForLinkedBots(sock, GID, 'force');
-
-    assert.equal(res.skipped, true);
-    assert.equal(res.scanned, 0);
-    assert.equal(usyncCalls(), 0, 'لا استعلام أجهزة لقروب متخطى');
-});
-
-test('الدخول المباشر: لا طرد في قروب متخطى، ويعود الطرد بعد إلغاء التخطي', async () => {
+test('الدخول المباشر بجهاز مرتبط يُطرد دائماً حتى في قروب متخطى', async () => {
     const handler = global.groupEvHandlers.find((h) => h.__pluginTag === 'join-guard-add');
     assert.ok(handler, 'معالج الدخول مسجّل');
 
-    const event = { id: GID, action: 'add', participants: [MEMBER_JID] };
+    protection.setGroupScanSkipped(GID, true, 'قروب');
+    const { sock, kicks, usyncCalls } = makeSock();
+    await handler(sock, { id: GID, action: 'add', participants: [MEMBER_JID] });
 
-    protection.setGroupScanSkipped(GID, true, 'قروب متخطى');
+    assert.ok(usyncCalls() >= 1, 'الداخل يُفحص حتى مع التخطي');
+    assert.equal(kicks.length, 1, 'يُطرد الداخل بجهاز مرتبط');
+    assert.equal(kicks[0].action, 'remove');
+});
+
+test('الفحص التلقائي (رسالة من جهاز جديد) يتوقف في قروب متخطى ويعود بعد الإلغاء', async () => {
+    const handler = global.messageEvHandlers.find((h) => h.__pluginTag === 'anti-bot-link');
+    assert.ok(handler, 'معالج الرسائل مسجّل');
+
+    const message = {
+        key: {
+            remoteJid: GID,
+            participant: `${MEMBER}:7@s.whatsapp.net`,
+            participantAlt: MEMBER_JID,
+            fromMe: false,
+            id: 'AUTO1',
+        },
+        message: { conversation: 'مرحبا' },
+    };
+
+    protection.setGroupScanSkipped(GID, true, 'قروب');
+    botLink.setDeviceBaseline(GID, MEMBER, [0]);
     let { sock, kicks, usyncCalls } = makeSock();
-    await handler(sock, event);
-    assert.equal(usyncCalls(), 0, 'لا فحص أجهزة في قروب متخطى');
-    assert.equal(kicks.length, 0, 'لا طرد في قروب متخطى');
+    await handler(sock, message);
+    assert.equal(usyncCalls(), 0, 'لا فحص تلقائي في قروب متخطى');
+    assert.equal(kicks.length, 0, 'لا طرد تلقائي في قروب متخطى');
 
-    protection.setGroupScanSkipped(GID, false, 'قروب متخطى');
+    protection.setGroupScanSkipped(GID, false, 'قروب');
     botLink.resetBotLinkRuntime();
     guard.clearDeviceCheckCache();
     ({ sock, kicks } = makeSock());
-    await handler(sock, event);
-    assert.equal(kicks.length, 1, 'يُطرد الداخل بجهاز مرتبط بعد إلغاء التخطي');
-    assert.equal(kicks[0].action, 'remove');
+    botLink.setDeviceBaseline(GID, MEMBER, [0]);
+    await handler(sock, message);
+    assert.equal(kicks.length, 1, 'عاد الطرد التلقائي بعد إلغاء التخطي');
 });

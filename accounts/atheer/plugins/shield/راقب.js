@@ -48,12 +48,12 @@ function normalizeDeviceIds(values) {
         .sort((a, b) => a - b);
 }
 
-async function scanGroup(sock, groupId, joined = []) {
+async function scanGroup(sock, groupId, joined = [], { manual = false } = {}) {
     const prot = getProtectionConfig().raqib || {};
     if (prot.enabled === false) return 0;
     if (!groupId || !String(groupId).endsWith('@g.us')) return 0;
-    // قروب متخطى «.تخطي»: لا فحص أجهزة فيه إطلاقاً.
-    if (isGroupScanSkipped(groupId)) return 0;
+    // «.تخطي» يوقف الفحص التلقائي فقط؛ الفحص اليدوي يعمل دائماً.
+    if (!manual && isGroupScanSkipped(groupId)) return 0;
 
     let meta;
     try { meta = await getCachedGroupMetadata(sock, groupId); } catch { return 0; }
@@ -200,7 +200,7 @@ export default {
             const gids = groups.map((entry) => entry.jid).filter((id) => String(id).endsWith('@g.us'));
             let totalAlerts = 0;
             for (let i = 0; i < gids.length; i++) {
-                totalAlerts += await scanGroup(sock, gids[i]);
+                totalAlerts += await scanGroup(sock, gids[i], [], { manual: true });
                 // فاصل بين القروبات حتى لا يتسبب الفحص اليدوي في rate-overlimit.
                 if (i + 1 < gids.length) await new Promise((resolve) => setTimeout(resolve, 900));
             }

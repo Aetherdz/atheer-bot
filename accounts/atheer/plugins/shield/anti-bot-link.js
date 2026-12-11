@@ -287,9 +287,7 @@ async function messageHandler(sock, msg) {
 /* ========================================================================== */
 
 async function scanGroupForLinkedBots(sock, chatId, mode = 'auto') {
-    if (isGroupScanSkipped(chatId)) {
-        return { skipped: true, scanned: 0, found: [], kicked: [], fresh: [] };
-    }
+    // الفحص اليدوي دائم ولا يتأثر بـ«.تخطي»؛ التخطي يخص الفحص التلقائي فقط.
     // تحديث أعضاء «قروب الأمان» (مُقيَّد بمهلة) ليُعفوا من الطرد أيضاً.
     await refreshSafeGroupMembers(sock).catch(() => {});
     const meta = await getCachedGroupMetadata(sock, chatId);
@@ -442,11 +440,6 @@ async function execute({ sock, msg, args }) {
     }
 
     if (sub === 'فحص') {
-        if (isGroupScanSkipped(chatId)) {
-            return sock.sendMessage(chatId, {
-                text: '⛔ هذا القروب متخطى من فحص الأجهزة، فلا يُفحص نهائياً.\nلإعادته للفحص: `.تخطي` ثم اختر القروب، أو `.تخطي حذف` داخل القروب.',
-            }, { quoted: msg });
-        }
         const mode = sub2 === 'طرد' ? 'force' : 'report';
         const loader = await startAtheerLoader(sock, chatId, 'فحص رابطي البوتات.', 'فحص الأجهزة المرتبطة للأعضاء غير المشرفين', msg, 35);
         try {
@@ -479,14 +472,10 @@ async function execute({ sock, msg, args }) {
                 const ids = [p.id, p.jid, p.lid, p.phoneNumber].map(normalizePureId);
                 return ids.some((id) => id && self.includes(id)) && Boolean(p.admin);
             }));
-            let scanned = 0, linked = 0, kicked = 0, errors = 0, skippedGroups = 0;
+            let scanned = 0, linked = 0, kicked = 0, errors = 0;
             const results = [];
             for (let i = 0; i < managed.length; i++) {
                 const [gid] = managed[i];
-                if (isGroupScanSkipped(gid)) {
-                    skippedGroups += 1;
-                    continue;
-                }
                 try {
                     const result = await scanGroupForLinkedBots(sock, gid, forceKick ? 'force' : 'report');
                     scanned += result.scanned;
@@ -500,7 +489,7 @@ async function execute({ sock, msg, args }) {
                 const pct = 15 + Math.round(((i + 1) / Math.max(managed.length, 1)) * 80);
                 await loader.update(pct, '⏳ جارٍ فحص الأعضاء...', `${i + 1}/${managed.length} قروب`);
             }
-            const summary = `${progressBar(100)}\n\n🏘️ القروبات المدارة: ${managed.length}\n⛔ متخطاة: ${skippedGroups}\n👥 أعضاء فُحصوا: ${scanned}\n🔗 روابط مكتشفة: ${linked} | طُردوا: ${kicked}\n⚠️ تعذّر فحص: ${errors}${forceKick ? '\n🚨 وضع الطرد القسري مفعّل.' : ''}${results.length ? `\n\n${results.slice(0, 8).join('\n')}` : ''}`;
+            const summary = `${progressBar(100)}\n\n🏘️ القروبات المدارة: ${managed.length}\n👥 أعضاء فُحصوا: ${scanned}\n🔗 روابط مكتشفة: ${linked} | طُردوا: ${kicked}\n⚠️ تعذّر فحص: ${errors}${forceKick ? '\n🚨 وضع الطرد القسري مفعّل.' : ''}${results.length ? `\n\n${results.slice(0, 8).join('\n')}` : ''}`;
             await loader.finish('ملخص فحص كل القروبات', summary);
             return sendInteractiveCard(sock, chatId, {
                 title: 'ملخص فحص كل القروبات',

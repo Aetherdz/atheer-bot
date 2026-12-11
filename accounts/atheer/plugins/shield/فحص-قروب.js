@@ -70,11 +70,6 @@ async function scan(sock, chat, group, msg) {
 }
 
 async function runScan(sock, chat, group, msg) {
-    if (isGroupScanSkipped(group)) {
-        return sock.sendMessage(chat, {
-            text: '⛔ هذا القروب متخطى من فحص الأجهزة، فلا يُفحص نهائياً.\nلإعادته: `.تخطي` ثم اختر القروب، أو `.تخطي حذف` داخل القروب.',
-        }, { quoted: msg });
-    }
     const loader = await startAtheerLoader(sock, chat, 'فحص الأجهزة.', 'جمع أعضاء القروب', msg, 25);
     try {
         const meta = await getCachedGroupMetadata(sock, group);
