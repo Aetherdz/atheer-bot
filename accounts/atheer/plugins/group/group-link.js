@@ -14,7 +14,7 @@ import {
     DECOR_RULE,
     decorRow,
 } from '../../core/ui.js';
-import { getCachedGroupMetadata, getCachedInviteCode } from '../../engine/waCache.js';
+import { getCachedGroupMetadata, getCachedInviteCode, getParticipatingGroups } from '../../engine/waCache.js';
 
 const GROUP_JID_RE = /^[0-9]{6,}(?:-[0-9]+)?@g\.us$/;
 const ARABIC_DIACRITICS = /[\u064B-\u0652\u0670\u0640]/g;
@@ -61,14 +61,11 @@ function isAdmin(meta, ids) {
 
 /** قروبات يشارك فيها البوت ويكون المرسل مشرفاً فيها. */
 async function adminGroups(sock, ids) {
-    let groups = {};
-    try {
-        groups = await sock.groupFetchAllParticipating();
-    } catch {}
-    return Object.entries(groups || {})
-        .filter(([jid]) => String(jid).endsWith('@g.us'))
-        .filter(([, meta]) => isAdmin(meta, ids))
-        .map(([jid, meta]) => ({ jid, name: String(meta?.subject || jid) }))
+    const groups = await getParticipatingGroups(sock).catch(() => []);
+    return (groups || [])
+        .filter((entry) => String(entry?.jid || '').endsWith('@g.us'))
+        .filter((entry) => isAdmin(entry.meta, ids))
+        .map((entry) => ({ jid: entry.jid, name: String(entry.name || entry.jid) }))
         .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
 }
 

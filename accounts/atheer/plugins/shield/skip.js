@@ -31,7 +31,7 @@ import {
     removeSafeGroupMember,
     getSafeGroupMemberCount,
 } from '../../core/botLinkProtection.js';
-import { getCachedGroupMetadata, isGroupAdminFast, normalizePureId } from '../../engine/waCache.js';
+import { getCachedGroupMetadata, getParticipatingGroups, isGroupAdminFast, normalizePureId } from '../../engine/waCache.js';
 import { checkUsersLinkedDevices, scanRequestsForSkip } from './join-guard.js';
 import { rememberFromParticipants, resolvePnJidForLid } from '../../core/lid-map.js';
 import { formatMention, displayName } from '../../core/mentions.js';
@@ -427,14 +427,14 @@ async function addByNumbers(sock, chatId, msg, args) {
     return true;
 }
 
-/** هل يملك المرسل صلاحية تعديل قائمة سكيب؟ (الأونر/النخبة/مشرف القروب) */
 /** هل المرسل مشرف في أي قروب يشارك فيه البوت؟ (لأوامر الأمان من الخاص). */
 async function isAdminInAnyBotGroup(sock, senderIds) {
     const wanted = new Set(senderIds.map((id) => normalizePureId(id)).filter(Boolean));
     if (!wanted.size) return false;
     try {
-        const groups = await sock.groupFetchAllParticipating?.();
-        for (const meta of Object.values(groups || {})) {
+        const groups = await getParticipatingGroups(sock);
+        for (const entry of groups || []) {
+            const meta = entry?.meta;
             const participants = Array.isArray(meta?.participants) ? meta.participants : [];
             for (const participant of participants) {
                 if (!participant) continue;
@@ -499,11 +499,10 @@ async function persistSafeGroup(sock, groupId) {
 
 /** كل قروبات البوت مرتبة بالاسم، بنفس الشكل الذي نبنيه في المنتقي. */
 async function listBotGroups(sock) {
-    let groups = {};
-    try { groups = await sock.groupFetchAllParticipating(); } catch {}
-    return Object.entries(groups || {})
-        .filter(([jid]) => isGroupJid(jid))
-        .map(([jid, meta]) => ({ jid, name: String(meta?.subject || jid) }))
+    const groups = await getParticipatingGroups(sock).catch(() => []);
+    return (groups || [])
+        .filter((entry) => isGroupJid(entry?.jid))
+        .map((entry) => ({ jid: entry.jid, name: String(entry.name || entry.jid) }))
         .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
 }
 

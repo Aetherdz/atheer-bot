@@ -12,9 +12,16 @@
  * ---------------------------------------------------------------------------
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { rememberFromParticipants } from '../core/lid-map.js';
 
 const GROUP_META_TTL_MS = 5 * 60 * 1000; // 5 minutes
+// أثناء الاختبارات لا نقرأ/نكتب كاش القروبات على القرص حتى لا تتلوث القوائم.
+const IN_TESTS = Boolean(process.env.NODE_TEST_CONTEXT)
+  || process.argv.includes('--test')
+  || process.execArgv.includes('--test');
 
 /**
  * Strip a WhatsApp JID down to its bare numeric/identity part.
@@ -181,6 +188,123 @@ export function pacedCall(bucket, fn, options = {}) {
       release();
     }
   })();
+}
+
+/* -------------------------------------------------------------------------- */
+/*                         Participating groups list                          */
+/* -------------------------------------------------------------------------- */
+
+const GROUP_LIST_TTL_MS = 3 * 60 * 1000;
+const GROUPS_CACHE_PATH = path.join(
+  path.dirname(fileURLToPath(import.meta.url)), '..', 'core', 'data', 'groups-cache.json'
+);
+const GROUP_LIST_MAX = 1000;
+
+/** @type {WeakMap<object, { at: number, entries: Array<{jid: string, name: string}> }>} */
+const groupListCache = new WeakMap();
+/** @type {WeakMap<object, Promise<Array<{jid: string, name: string}>>>} */
+const groupListInFlight = new WeakMap();
+
+let persistedGroups = null;
+
+/** آخر قائمة قروبات ناجحة من القرص: تنجّي القوائم بعد إعادة التشغيل عند ضغط واتساب. */
+function loadPersistedGroups() {
+  if (persistedGroups) return persistedGroups;
+  persistedGroups = [];
+  if (IN_TESTS) return persistedGroups;
+  try {
+    const raw = JSON.parse(fs.readFileSync(GROUPS_CACHE_PATH, 'utf8'));
+    if (Array.isArray(raw)) {
+      persistedGroups = raw
+        .filter((entry) => entry && String(entry.jid || '').endsWith('@g.us'))
+        .map((entry) => ({ jid: String(entry.jid), name: String(entry.name || entry.jid) }));
+    }
+  } catch {
+    /* أول تشغيل أو ملف تالف: نبدأ بقائمة فارغة */
+  }
+  return persistedGroups;
+}
+
+function persistGroups(entries) {
+  persistedGroups = entries.slice(0, GROUP_LIST_MAX).map(({ jid, name }) => ({ jid, name }));
+  if (IN_TESTS) return;
+  try {
+    fs.mkdirSync(path.dirname(GROUPS_CACHE_PATH), { recursive: true });
+    const tmp = `${GROUPS_CACHE_PATH}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(persistedGroups), 'utf8');
+    fs.renameSync(tmp, GROUPS_CACHE_PATH);
+  } catch {
+    /* الكاش تحسيني: فشل الكتابة لا يعطّل أي أمر */
+  }
+}
+
+function entriesFromGroups(groups) {
+  if (!groups || typeof groups !== 'object') return [];
+  return Object.entries(groups)
+    .filter(([jid]) => String(jid).endsWith('@g.us'))
+    .map(([jid, meta]) => ({ jid, name: String(meta?.subject || jid), meta }));
+}
+
+/** قروبات معروفة من كاش الميتاداتا (بلا أي طلب شبكة) عند تعذّر جلب القائمة. */
+function entriesFromMetaCache() {
+  const seen = new Set();
+  const entries = [];
+  for (const [jid, entry] of groupMetaStore.entries()) {
+    if (!String(jid).endsWith('@g.us') || seen.has(jid)) continue;
+    seen.add(jid);
+    entries.push({ jid, name: String(entry?.value?.subject || jid), meta: entry?.value });
+  }
+  return entries;
+}
+
+/**
+ * قائمة قروبات البوت مع كاش قصير ومنع تداخل الطلبات.
+ * عند فشل واتساب (rate-overlimit/انقطاع) نُرجع آخر قائمة ناجحة أو الكاش
+ * المحلي بدل أن تظهر «لا توجد قروبات». بلا أي طلب شبكة إضافي.
+ */
+export async function getParticipatingGroups(sock, { ttlMs = GROUP_LIST_TTL_MS, force = false } = {}) {
+  if (!sock) return [];
+  const cached = groupListCache.get(sock);
+  if (!force && cached && Date.now() - cached.at < ttlMs) return cached.entries;
+
+  if (typeof sock.groupFetchAllParticipating !== 'function') {
+    if (cached?.entries?.length) return cached.entries;
+    const saved = loadPersistedGroups();
+    return saved.length ? saved : entriesFromMetaCache();
+  }
+
+  const pending = groupListInFlight.get(sock);
+  if (pending) return pending;
+
+  const task = (async () => {
+    let entries = [];
+    try {
+      const groups = await pacedCall(
+        'fetchGroups',
+        () => sock.groupFetchAllParticipating(),
+        { minGapMs: 200, maxRetries: 2 }
+      );
+      entries = entriesFromGroups(groups);
+    } catch {
+      // نكمل إلى البدائل أدناه بدل إظهار خطأ للمستخدم.
+    }
+    if (entries.length) {
+      groupListCache.set(sock, { at: Date.now(), entries });
+      persistGroups(entries);
+      return entries;
+    }
+    if (cached?.entries?.length) return cached.entries;
+    const saved = loadPersistedGroups();
+    if (saved.length) return saved;
+    return entriesFromMetaCache();
+  })();
+
+  groupListInFlight.set(sock, task);
+  try {
+    return await task;
+  } finally {
+    if (groupListInFlight.get(sock) === task) groupListInFlight.delete(sock);
+  }
 }
 
 /* -------------------------------------------------------------------------- */

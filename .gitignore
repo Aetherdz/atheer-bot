@@ -17,3 +17,4 @@ accounts/*/core/data/device-baselines.json
 accounts/*/core/data/owners.json
 accounts/*/core/data/lid-map.json
 node_modules
+accounts/*/core/data/groups-cache.json

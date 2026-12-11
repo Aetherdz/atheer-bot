@@ -5,8 +5,9 @@
 //  - الرد النهائي رسالة واحدة فقط (لا نسخة مكررة بعد التعديل).
 // ══════════════════════════════════════════════════════════════════════════════
 
-import { getCachedGroupMetadata } from '../../engine/waCache.js';
+import { getCachedGroupMetadata, getParticipatingGroups, isRateLimitError } from '../../engine/waCache.js';
 import { resolveIdentityAsync, getLinkedDevicesBatch, pureId } from '../../core/identity.js';
+import { rememberFromParticipants } from '../../core/lid-map.js';
 import { formatMention } from '../../core/mentions.js';
 import {
     atheerCard,
@@ -34,13 +35,8 @@ const ARABIC_DIACRITICS = /[\u064B-\u0652\u0670\u0640]/g;
 const fold = (s) => norm(s).toLowerCase().replace(ARABIC_DIACRITICS, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').trim();
 
 async function listGroups(sock) {
-    let groups = {};
-    try {
-        groups = await sock.groupFetchAllParticipating();
-    } catch {}
-    return Object.entries(groups || {})
-        .filter(([id]) => String(id).endsWith('@g.us'))
-        .map(([jid, meta]) => ({ jid, name: String(meta?.subject || jid) }));
+    // كاش قصير + منع تداخل + رجوع لآخر قائمة ناجحة عند ضغط واتساب.
+    return getParticipatingGroups(sock);
 }
 
 function resolveGroup(entries, raw) {
@@ -56,16 +52,39 @@ function resolveGroup(entries, raw) {
         || null;
 }
 
+const scansInFlight = new Set();
+
 async function scan(sock, chat, group, msg) {
+    if (scansInFlight.has(group)) {
+        return sock.sendMessage(chat, {
+            text: 'فحص هذا القروب جارٍ بالفعل. انتظر وصول النتيجة بدل تكرار الطلب.',
+        }, { quoted: msg });
+    }
+    scansInFlight.add(group);
+    try {
+        return await runScan(sock, chat, group, msg);
+    } finally {
+        scansInFlight.delete(group);
+    }
+}
+
+async function runScan(sock, chat, group, msg) {
     const loader = await startAtheerLoader(sock, chat, 'فحص الأجهزة.', 'جمع أعضاء القروب', msg, 25);
     try {
         const meta = await getCachedGroupMetadata(sock, group);
         const participants = meta?.participants || [];
-        const identities = await Promise.all(participants.map((p) => resolveIdentityAsync(sock, group, p, meta)));
-        const { map, failed } = await getLinkedDevicesBatch(
+        // نخزّن المشاركين مرة واحدة بدل O(n²) داخل كل استدعاء.
+        rememberFromParticipants(participants);
+        const identities = await Promise.all(
+            participants.map((p) => resolveIdentityAsync(sock, group, p, meta, { skipRemember: true }))
+        );
+        const { map, failed, rateLimited } = await getLinkedDevicesBatch(
             sock,
             identities.map((x) => x.pnJid || x.lidJid).filter(Boolean),
             {
+                // دفعات أكبر وتباعد أطول = طلبات أقل إلى واتساب لكل قروب.
+                chunkSize: 40,
+                delayMs: 900,
                 onProgress: (pct, done, total) => loader.update(Math.max(25, pct), `فحص ${done}/${total}`),
             }
         );
@@ -84,9 +103,17 @@ async function scan(sock, chat, group, msg) {
             decorRow('🔗', 'رابـطـو أجـهـزة', found.length),
             ...(failed ? [decorRow('❓', 'تـعـذر الـفـحـص', failed)] : []),
         ].join('\n');
+        const throttleNote = rateLimited
+            ? '\n\n⏳ واتساب يحدّ الطلبات الآن، فأُوقف الفحص مبكراً وحُفظت النتائج الجزئية. أعد المحاولة بعد دقيقة لإكمال بقية الأعضاء.'
+            : '';
 
         if (!found.length) {
-            return loader.finish('نتيجة الكشف.', `${header}\n\n✓ القروب نظيف — لا توجد أجهزة مرتبطة.`);
+            return loader.finish(
+                rateLimited ? 'فحص غير مكتمل.' : 'نتيجة الكشف.',
+                rateLimited
+                    ? `${header}\n\nلم يكتمل الفحص بسبب ضغط الطلبات.${throttleNote}`
+                    : `${header}\n\n✓ القروب نظيف — لا توجد أجهزة مرتبطة.`
+            );
         }
 
         // المنشن حقيقي في الوجهتين: داخل القروب بصيغة القروب، وفي الخاص برقم
@@ -109,7 +136,7 @@ async function scan(sock, chat, group, msg) {
         // إن تعذّر الحذف. لا تُرسل نسخة ثانية بعد التعديل أبداً.
         await loader.finish(
             'أصحاب الأجهزة المرتبطة.',
-            `${header}\n\n${inlineRows}${restCount > 0 ? `\n\n+${restCount} في الرسائل التالية` : ''}`,
+            `${header}\n\n${inlineRows}${restCount > 0 ? `\n\n+${restCount} في الرسائل التالية` : ''}${throttleNote}`,
             { mentions: [...new Set(rows.slice(0, inlineCount).flatMap((r) => r.mentions))] }
         );
 
@@ -124,7 +151,15 @@ async function scan(sock, chat, group, msg) {
             }
         }
     } catch (error) {
-        await loader.finish('تعذر الفحص.', error?.message || String(error));
+        const throttled = isRateLimitError(error)
+            || /connection closed|stream errored|timed out|timeout|ECONNRESET|ETIMEDOUT/i
+                .test(String(error?.message || error));
+        await loader.finish(
+            'تعذر الفحص.',
+            throttled
+                ? 'واتساب يحدّ الطلبات حالياً بسبب كثرة الفحوصات. انتظر دقيقة ثم أعد المحاولة؛ سيعود الفحص طبيعياً دون إعادة تشغيل البوت.'
+                : (error?.message || String(error))
+        );
     }
 }
 
@@ -147,7 +182,9 @@ export default {
 
         const entries = await listGroups(sock);
         if (!entries.length) {
-            return sock.sendMessage(chat, { text: 'لا توجد قروبات متاحة للفحص.' }, { quoted: msg });
+            return sock.sendMessage(chat, {
+                text: 'لا توجد قروبات متاحة الآن.\nإن كان البوت موجوداً في قروبات فواتساب يحدّ الطلبات مؤقتاً بسبب كثرة الفحوصات. انتظر دقيقة وأعد المحاولة، أو أرسل معرّف القروب مباشرة: `.كشف 1203630...@g.us`.',
+            }, { quoted: msg });
         }
 
         const query = parts.join(' ').trim();

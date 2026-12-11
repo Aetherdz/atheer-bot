@@ -21,6 +21,7 @@ import {
     atheerCard,
     kvRow,
 } from '../../core/ui.js';
+import { getParticipatingGroups } from '../../engine/waCache.js';
 
 const Atheer = {
     command: ['بوت', 'bot', 'تشغيل_البوت', 'ايقاف_البوت'],
@@ -63,13 +64,10 @@ function getLastList(chat) {
 }
 
 async function fetchGroups(sock, chat) {
-    let groups = {};
-    try {
-        groups = await sock.groupFetchAllParticipating();
-    } catch {}
-    const entries = Object.entries(groups || {})
-        .filter(([id]) => String(id).endsWith('@g.us'))
-        .map(([jid, meta]) => ({ jid, name: String(meta?.subject || jid) }))
+    const groups = await getParticipatingGroups(sock).catch(() => []);
+    const entries = (groups || [])
+        .filter((entry) => String(entry?.jid || '').endsWith('@g.us'))
+        .map((entry) => ({ jid: entry.jid, name: String(entry.name || entry.jid) }))
         .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
     if (entries.length) setLastList(chat, entries);
     return entries;

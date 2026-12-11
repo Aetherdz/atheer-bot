@@ -13,6 +13,7 @@ import {
     rememberFromParticipants,
 } from './lid-map.js';
 import { preferredJid } from './mentions.js';
+import { pacedCall, isRateLimitError } from '../engine/waCache.js';
 
 export function cleanDigits(value) {
     return String(value || '').replace(/\D/g, '');
@@ -136,8 +137,11 @@ export async function resolveIdentityAsync(sock, groupId, input, metadata = null
     }
     const info = resolveIdentity(input, groupMetadata, extra);
     // أي مطابقة lid↔pn نراها تُخزّن فوراً ليستفيد منها البوت كله في المنشنات.
-    rememberFromKey(input && typeof input === 'object' ? input : null);
-    rememberFromParticipants(groupMetadata?.participants);
+    // الفحوصات الدفعية تُمرّر skipRemember وتخزّن المشاركين مرة واحدة بدل كل عضو.
+    if (!extra?.skipRemember) {
+        rememberFromKey(input && typeof input === 'object' ? input : null);
+        rememberFromParticipants(groupMetadata?.participants);
+    }
     if (!info.pnJid && info.lidJid) {
         const resolvedPn = await resolvePnJidForLid(sock, info.lidJid);
         if (resolvedPn && /^\d{6,}$/.test(pureId(resolvedPn))) {
@@ -160,48 +164,57 @@ export async function resolveIdentityAsync(sock, groupId, input, metadata = null
     return info;
 }
 
+const isThrottleError = (error) => isRateLimitError(error)
+    || /connection closed|stream errored|timed out|timeout|ECONNRESET|ETIMEDOUT|too many|limit/i
+        .test(String(error?.message || error));
+
 export async function getLinkedDevicesBatch(sock, jids, {
-    chunkSize = 35, delayMs = 600, maxDelayMs = 4000, onProgress,
+    chunkSize = 40, delayMs = 700, maxDelayMs = 5000, onProgress,
 } = {}) {
     const unique = [...new Map((jids || []).filter(Boolean).map((jid) => [pureId(jid), jid])).values()];
     const map = new Map();
     let failed = 0;
     let delay = Math.max(0, delayMs);
+    let rateLimited = false;
+    // كل طلبات USync تتقاسم نفس الطابور مع بقية ميزات الحماية، فلا تتزاحم
+    // الفحوصات المتوازية (المسح الدوري + فحص يدوي + طلبات الانضمام) على واتساب.
+    outer:
     for (let i = 0; i < unique.length; i += Math.max(1, chunkSize)) {
         const chunk = unique.slice(i, i + Math.max(1, chunkSize));
-        let ok = false;
-        for (let attempt = 0; attempt < 2 && !ok; attempt++) {
-            try {
-                const result = await sock.getUSyncDevices(chunk, false, false);
-                for (const j of chunk) {
-                    const d = pureId(j);
-                    if (d && !map.has(d)) map.set(d, new Set());
-                }
-                for (const item of result || []) {
-                    const digits = pureId(item?.jid || item?.id || item?.user);
-                    if (!digits) continue;
-                    const devices = map.get(digits) || new Set();
-                    const device = Number(item?.device ?? item?.deviceId ?? 0);
-                    // نعدّ فقط الأجهزة المرتبطة الإضافية (device > 0)، وليس الهاتف الرئيسي (0)
-                    if (Number.isFinite(device) && device > 0) devices.add(device);
-                    map.set(digits, devices);
-                }
-                delay = Math.max(0, delayMs);
-                ok = true;
-            } catch (error) {
-                const isRl = /rate|429|too many|limit/i.test(String(error?.message || error));
-                if (isRl) delay = Math.min(maxDelayMs, Math.max(delay * 2, delayMs));
-                if (attempt === 0 && isRl) {
-                    await new Promise((resolve) => setTimeout(resolve, delay));
-                } else {
-                    failed++;
-                }
+        try {
+            const result = await pacedCall(
+                'usyncDeviceCheck',
+                () => sock.getUSyncDevices(chunk, false, false),
+                { minGapMs: 400, maxRetries: 2, baseDelayMs: 2000 }
+            );
+            for (const j of chunk) {
+                const d = pureId(j);
+                if (d && !map.has(d)) map.set(d, new Set());
             }
+            for (const item of result || []) {
+                const digits = pureId(item?.jid || item?.id || item?.user);
+                if (!digits) continue;
+                const devices = map.get(digits) || new Set();
+                const device = Number(item?.device ?? item?.deviceId ?? 0);
+                // نعدّ فقط الأجهزة المرتبطة الإضافية (device > 0)، وليس الهاتف الرئيسي (0)
+                if (Number.isFinite(device) && device > 0) devices.add(device);
+                map.set(digits, devices);
+            }
+            delay = Math.max(0, delayMs);
+        } catch (error) {
+            if (isThrottleError(error)) {
+                // توقف مبكر: الاستمرار في بقية الدفعات يزيد الحظر ويُفقد الفحص كله.
+                failed += Math.max(0, unique.length - i);
+                rateLimited = true;
+                break outer;
+            }
+            failed += chunk.length;
+            delay = Math.min(maxDelayMs, Math.max(delay * 2, delayMs));
         }
         onProgress?.(Math.min(100, Math.round(((i + chunk.length) / Math.max(unique.length, 1)) * 100)), i + chunk.length, unique.length);
         if (i + chunk.length < unique.length && delay) await new Promise((resolve) => setTimeout(resolve, delay));
     }
-    return { map, failed };
+    return { map, failed, rateLimited };
 }
 
 /**

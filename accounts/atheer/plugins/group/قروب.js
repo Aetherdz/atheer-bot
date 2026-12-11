@@ -9,6 +9,7 @@ import { getSlots, setSlotTarget, getSlotOf, assignGroup, unassignGroup, groupsO
 import { getNotifyGroup } from '../../core/protectionConfig.js';
 import { pureId } from '../../core/identity.js';
 import { kvRow, atheerCard, sendInteractiveCard, quickButton, extractMessageInput, noteBlock } from '../../core/ui.js';
+import { getParticipatingGroups } from '../../engine/waCache.js';
 
 const norm = (s) => String(s || '').replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
 
@@ -42,8 +43,10 @@ const handler = {
         }
 
         if (Number.isInteger(slot) && slot >= 1 && slot <= 20) {
-            const groups = await sock.groupFetchAllParticipating();
-            const entries = Object.entries(groups || {}).filter(([id]) => id.endsWith('@g.us'));
+            const list = await getParticipatingGroups(sock).catch(() => []);
+            const entries = list
+                .filter((entry) => String(entry?.jid || '').endsWith('@g.us'))
+                .map((entry) => [entry.jid, entry.meta || { id: entry.jid, subject: entry.name }]);
             const assigned = new Set(groupsOfSlot(slot));
             const lines = entries
                 .slice(0, 45)

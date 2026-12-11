@@ -50,6 +50,7 @@ import {
     kvRow,
     statusMark,
 } from '../../core/ui.js';
+import { getParticipatingGroups } from '../../engine/waCache.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -324,11 +325,10 @@ async function execute({ sock, msg }) {
 
     const showBotLinkGroups = async () => {
         state = "PROT_ANTIBOT_GROUPS";
-        let groups = {};
-        try {
-            groups = await sock.groupFetchAllParticipating();
-        } catch {}
-        const entries = Object.entries(groups || {}).filter(([id]) => id.endsWith('@g.us'));
+        const list = await getParticipatingGroups(sock).catch(() => []);
+        const entries = list
+            .filter((entry) => String(entry?.jid || '').endsWith('@g.us'))
+            .map((entry) => [entry.jid, entry.meta || { id: entry.jid, subject: entry.name }]);
         temp.botLinkGroups = entries;
         if (!entries.length) {
             return sendSimple('حماية القروبات.', 'لا توجد قروبات يشارك فيها البوت حالياً.');

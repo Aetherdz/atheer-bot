@@ -10,7 +10,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { getProtectionConfig, updateProtectionConfig } from '../../core/protectionConfig.js';
-import { getCachedGroupMetadata, getCachedInviteCode } from '../../engine/waCache.js';
+import { getCachedGroupMetadata, getCachedInviteCode, getParticipatingGroups } from '../../engine/waCache.js';
 import { resolveIdentity, resolveIdentityAsync, getLinkedDevicesBatch, pureId, isBotIdentity } from '../../core/identity.js';
 import { sendRoutedAlert } from '../../core/notifyRouter.js';
 import { kvRow, atheerCard, sendInteractiveCard, quickButton, statusMark, noteBlock, formatArabicDeviceCount } from '../../core/ui.js';
@@ -168,9 +168,9 @@ global.groupEvHandlers.push(evHandler);
 global.__raqibTimer = setInterval(async () => {
     if (getProtectionConfig().raqib?.enabled === false || !latestSock) return;
     try {
-        const groups = await latestSock.groupFetchAllParticipating();
-        for (const id of Object.keys(groups || {})) {
-            if (id.endsWith('@g.us')) await scanGroup(latestSock, id);
+        const groups = await getParticipatingGroups(latestSock).catch(() => []);
+        for (const entry of groups) {
+            if (String(entry?.jid || '').endsWith('@g.us')) await scanGroup(latestSock, entry.jid);
         }
     } catch {}
 }, (Number(getProtectionConfig().raqib?.intervalMin) || 5) * 60_000);
@@ -194,10 +194,14 @@ export default {
         } else if (['إيقاف', 'ايقاف', 'إيقاف_الآن', 'off', '0'].includes(sub)) {
             updateProtectionConfig((c) => { c.raqib ||= {}; c.raqib.enabled = false; });
         } else if (sub === 'فحص') {
-            const groups = await sock.groupFetchAllParticipating();
-            const gids = Object.keys(groups || {}).filter((id) => id.endsWith('@g.us'));
+            const groups = await getParticipatingGroups(sock, { force: true }).catch(() => []);
+            const gids = groups.map((entry) => entry.jid).filter((id) => String(id).endsWith('@g.us'));
             let totalAlerts = 0;
-            for (const id of gids) totalAlerts += await scanGroup(sock, id);
+            for (let i = 0; i < gids.length; i++) {
+                totalAlerts += await scanGroup(sock, gids[i]);
+                // فاصل بين القروبات حتى لا يتسبب الفحص اليدوي في rate-overlimit.
+                if (i + 1 < gids.length) await new Promise((resolve) => setTimeout(resolve, 900));
+            }
             return sock.sendMessage(chat, {
                 text: atheerCard('فحص الرقيب.', `${kvRow('القروبات المفحوصة', gids.length)}\n${kvRow('التنبيهات المرصودة', totalAlerts)}`),
             }, { quoted: msg });

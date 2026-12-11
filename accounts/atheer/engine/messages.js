@@ -7,7 +7,7 @@ import path from "path";
 import chalk from "chalk";
 import { DisconnectReason } from "@whiskeysockets/baileys";
 import { fileURLToPath } from "url";
-import { isRateLimitError, groupMetaStore } from "./waCache.js";
+import { isRateLimitError, groupMetaStore, getParticipatingGroups } from "./waCache.js";
 import { extractMessageInput, sendInteractiveCard, selectMenuButton, quickButton, atheerCard } from "../core/ui.js";
 import { isEliteModeOn, isBotEnabled } from "../core/modeState.js";
 import { rawLog, isCommandLogsEnabled } from "../core/logControl.js";
@@ -446,12 +446,13 @@ async function freshGroupMeta(sock, jid) {
  * القروبات المعروفة فقط تُجلب لها البيانات عند الحاجة وبحد أقصى، والباقي يُتجاهل.
  */
 async function fetchGroupEntries(sock) {
-  let groups = {};
-  try {
-    groups = await sock.groupFetchAllParticipating();
-  } catch {}
+  // قائمة بكاش قصير ومنع تداخل، مع رجوع لآخر قائمة ناجحة عند ضغط واتساب
+  // بدل أن تصبح كل قوائم القروبات فارغة بعد rate-overlimit.
+  const base = await getParticipatingGroups(sock).catch(() => []);
   const map = new Map(
-    Object.entries(groups || {}).filter(([id]) => String(id).endsWith("@g.us"))
+    (base || [])
+      .filter((entry) => String(entry?.jid || "").endsWith("@g.us"))
+      .map((entry) => [entry.jid, entry.meta || { id: entry.jid, subject: entry.name }])
   );
   let extras = 0;
   for (const jid of groupMetaStore.keys()) {
@@ -1056,8 +1057,13 @@ ELITE  : ${eliteStatus}`;
       console.error(`[ERROR] ${command}:`, err);
       logToHistory(`__________________\n[ERROR] EXECUTION FAILED\nCMD: ${command}\nMSG: ${err.message}\n__________________`);
       // لا نكشف مسارات/تفاصيل داخلية للمستخدم؛ التفاصيل في اللوق أعلاه.
+      const throttled = isRateLimitError(err)
+        || /connection closed|stream errored|timed out|timeout|ECONNRESET|ETIMEDOUT/i
+          .test(String(err?.message || err));
       await safeSendMessage(sock, chatId, {
-        text: '❌ حدث خطأ غير متوقع أثناء تنفيذ الأمر.\nتم تسجيل التفاصيل في السجل.',
+        text: throttled
+          ? '⏳ واتساب يحدّ الطلبات حالياً بسبب كثرة العمليات. انتظر دقيقة ثم أعد الأمر؛ لا حاجة لإعادة تشغيل البوت.'
+          : '❌ حدث خطأ غير متوقع أثناء تنفيذ الأمر.\nتم تسجيل التفاصيل في السجل.',
       }, { quoted: msg });
     }
   };

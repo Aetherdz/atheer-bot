@@ -8,7 +8,7 @@
 //  - مقاوم تماماً لـ Rate Limit:
 //      1) كشف فوري بـ 0ms حين يصدر جهاز غير موجود في خط الأساس.
 //      2) تجميع فحص النشطين في طلب USync واحد كل 3 ثوان (بحد فحص كل 60 ثانية للعضو).
-//      3) مسح دوري سريع كل 10 ثوان للقروبات المفعّلة فقط، وخط الأساس محفوظ بعد إعادة التشغيل.
+//      3) مسح دوري متباعد (60 ثانية افتراضياً حسب الإعدادات) للقروبات المفعّلة فقط، وخط الأساس محفوظ بعد إعادة التشغيل.
 //  - أوامر سهلة: .طرد_بوت | .مضاد_البوت | .رابط_جهاز
 // ══════════════════════════════════════════════════════════════════════════════
 
@@ -24,6 +24,7 @@ import {
 import { notifyDeviceKicks } from '../../core/kickNotice.js';
 import {
     getCachedGroupMetadata,
+    getParticipatingGroups,
     isGroupAdminFast,
     pacedCall,
     normalizePureId,
@@ -345,9 +346,13 @@ async function scanGroupForLinkedBots(sock, chatId, mode = 'auto') {
     return { scanned: nonAdmins.length, found, kicked, fresh };
 }
 
-const SWEEP_INTERVAL_MS = 10_000;       // فحص دوري سريع: كل 10 ثوان
+// واتساب يحدّ الطلبات عند كثرة استعلامات USync؛ الفحص الدوري يقرأ المدة من
+// الإعدادات (60 ثانية افتراضياً، وأدنى 20) ويفصل بين القروبات لتفادي الحظر.
+const SWEEP_TICK_MS = 15_000;
+const MIN_SWEEP_INTERVAL_SEC = 20;
 const GROUP_REFRESH_MS = 5 * 60_000;    // تحديث قائمة القروبات في الوضع العام
 let lastGroupRefreshAt = 0;
+let lastSweepAt = 0;
 
 /** يضمن أن كل قروب مفعّل في الإعدادات يُفحص حتى بعد إعادة تشغيل البوت. */
 async function refreshActiveGroups(sock) {
@@ -362,13 +367,11 @@ async function refreshActiveGroups(sock) {
     if (!cfg.enabled || !sock) return;
     if (Date.now() - lastGroupRefreshAt < GROUP_REFRESH_MS) return;
     lastGroupRefreshAt = Date.now();
-    try {
-        const all = await sock.groupFetchAllParticipating();
-        for (const gid of Object.keys(all || {})) {
-            if (!String(gid).endsWith('@g.us')) continue;
-            if (isAntiBotLinkEnabledForGroup(gid)) activateGroup(gid, sock);
-        }
-    } catch {}
+    const all = await getParticipatingGroups(sock).catch(() => []);
+    for (const entry of all) {
+        if (!String(entry?.jid || '').endsWith('@g.us')) continue;
+        if (isAntiBotLinkEnabledForGroup(entry.jid)) activateGroup(entry.jid, sock);
+    }
 }
 
 // مؤقت مسح دوري نظيف (يُزال تلقائياً عند إعادة التحميل بـ .حدث)
@@ -382,10 +385,17 @@ global.__antiBotLinkTimer = setInterval(async () => {
     if (sweepInFlight) return;
     const sock = lastSock;
     if (!sock) return;
+    const intervalSec = Math.max(
+        MIN_SWEEP_INTERVAL_SEC,
+        Number(getProtectionConfig().antiBotLink?.scanIntervalSec) || 60
+    );
+    if (Date.now() - lastSweepAt < intervalSec * 1000) return;
+    lastSweepAt = Date.now();
     sweepInFlight = true;
     try {
         await refreshActiveGroups(sock);
         if (activeGroups.size === 0) return;
+        let scanned = 0;
         for (const [chatId, groupSock] of activeGroups.entries()) {
             if (!isAntiBotLinkEnabledForGroup(chatId)) {
                 deactivateGroup(chatId);
@@ -394,11 +404,16 @@ global.__antiBotLinkTimer = setInterval(async () => {
             try {
                 await scanGroupForLinkedBots(groupSock, chatId, 'auto');
             } catch {}
+            scanned += 1;
+            // تباعد بين القروبات حتى لا تتحول الدورة إلى دفعة طلبات واحدة.
+            if (scanned < activeGroups.size) {
+                await new Promise((resolve) => setTimeout(resolve, 1200));
+            }
         }
     } finally {
         sweepInFlight = false;
     }
-}, SWEEP_INTERVAL_MS);
+}, SWEEP_TICK_MS);
 global.__antiBotLinkTimer.unref?.();
 
 // تسجيل آمن ضد التكرار في global.messageEvHandlers

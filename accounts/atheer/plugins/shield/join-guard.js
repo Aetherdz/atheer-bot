@@ -26,6 +26,7 @@ import {
 import {
     getCachedGroupMetadata,
     isGroupAdminFast,
+    isRateLimitError,
     pacedCall,
     normalizePureId,
 } from '../../engine/waCache.js';
@@ -64,9 +65,9 @@ const Atheer = {
     lock:        'off',
 };
 
-// كاش قصير لفحص الأجهزة المرتبطة لكل رقم (20 ثانية) لتفادي الضغط
+// كاش قصير لفحص الأجهزة المرتبطة لكل رقم (45 ثانية) لتفادي الضغط
 const deviceCheckCache = new Map(); // pureId -> { hasLinkedDevice, devices, verified, expiresAt }
-const DEVICE_CHECK_TTL_MS = 20_000;
+const DEVICE_CHECK_TTL_MS = 45_000;
 
 // كاش حل الهوية lid → رقم (5 دقائق) حتى لا يتكرر نفس الاستعلام مع كل فحص طلبات.
 const identityCache = new Map(); // pureId -> { pnJid, mentionJid, expiresAt }
@@ -239,6 +240,12 @@ export async function checkUsersLinkedDevices(sock, jids) {
             for (const q of chunk) {
                 const pure = normalizePureId(q);
                 results.set(pure, { hasLinkedDevice: false, linkedDevices: [], devices: [], verified: false });
+            }
+            // توقف عن بقية الدفعات عند ضغط واتساب: الاستمرار يضاعف الحظر.
+            if (isRateLimitError(err)
+                || /connection closed|stream errored|timed out|timeout|ECONNRESET|ETIMEDOUT/i
+                    .test(String(err?.message || err))) {
+                break;
             }
         }
     }
