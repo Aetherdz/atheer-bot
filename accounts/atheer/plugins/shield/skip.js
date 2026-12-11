@@ -1,11 +1,15 @@
 // ══════════════════════════════════════════════════════════════════════════════
-//  skip.js — أمر «.سكيب»: استثناء أعضاء من طرد ربط الأجهزة/البوتات
-//  - يعرض كل من ربط جهازاً/بوتاً في القروب مرقّمين بالترتيب.
-//  - العضو يكتب `.سكيب 1 2 3` فيُستثنى أول ثلاثة بالترتيب فلا يُطردون
-//    حتى لو ربطوا جهازاً جديداً لاحقاً (حتى بعد إعادة التشغيل).
-//  - `.سكيب قائمة` لعرض المستثنين، `.سكيب ازالة <رقم>` لإعادتهم للحماية،
-//    `.سكيب مسح` لحذف القائمة كاملة.
-//  - يُطبَّق الاستثناء في جميع مسارات الطرد: الفحص الفوري، الدوري، والقسري،
+//  skip.js — أمر «.سكيب / .امان»: إعفاء أعضاء من طرد ربط الأجهزة/البوتات
+//  - «قروب الأمان»: تختار قروباً واحداً، وكل أعضائه معفيّون من الطرد في كل
+//    القروبات ما داموا داخل قروب الأمان (الإعفاء مرتبط بالعضوية ويُحدَّث تلقائياً
+//    عند الدخول والخروج).
+//  - «أرقام الأمان»: أرسل رقم الهاتف مباشرة فيُضاف إلى إعفاء عالمي دائم:
+//    `.سكيب 2135xxxxxxx` أو `.سكيب اضافة 2135xxxxxxx`.
+//  - `.سكيب` وحده يعرض لوحة الأمان: قروب الأمان + عدد الأرقام + إجراءات سريعة.
+//  - `.سكيب قائمة` يعرض الحالة، `.سكيب ازالة <رقم>` يزيل رقماً من الأمان،
+//    `.سكيب مسح` يفرّغ أرقام الأمان، `.سكيب قروب ازالة` يلغي قروب الأمان.
+//  - تبقى قائمة «سكيب» القديمة لكل قروب محفوظة ومحترمة (لا تراجع).
+//  - يُطبَّق الإعفاء في جميع مسارات الطرد: الفحص الفوري، الدوري، والقسري،
 //    وعند الدخول المباشر أو قبول الطلبات.
 // ══════════════════════════════════════════════════════════════════════════════
 
@@ -15,6 +19,17 @@ import {
     addSkippedMembers,
     removeSkippedMembers,
     clearSkippedMembers,
+    getSafeGroupId,
+    setSafeGroupId,
+    clearSafeGroupId,
+    getSafetyMembers,
+    addSafetyMembers,
+    removeSafetyMembers,
+    clearSafetyMembers,
+    setSafeGroupMembers,
+    addSafeGroupMember,
+    removeSafeGroupMember,
+    getSafeGroupMemberCount,
 } from '../../core/botLinkProtection.js';
 import { getCachedGroupMetadata, isGroupAdminFast, normalizePureId } from '../../engine/waCache.js';
 import { checkUsersLinkedDevices, scanRequestsForSkip } from './join-guard.js';
@@ -25,8 +40,11 @@ import {
     sendInteractiveCard,
     sendMentionNote,
     quickButton,
+    selectMenuButton,
     startAtheerLoader,
     formatArabicDeviceCount,
+    kvRow,
+    statusMark,
 } from '../../core/ui.js';
 
 const OWNER_NUMBER = configImport?.owner
@@ -34,8 +52,8 @@ const OWNER_NUMBER = configImport?.owner
     : '';
 
 const Atheer = {
-    command:     ['سكيب', 'skip'],
-    description: 'استثناء أعضاء من طرد ربط الأجهزة/البوتات',
+    command:     ['سكيب', 'skip', 'امان', 'أمان'],
+    description: 'أمان ربط الأجهزة: قروب أمان وأرقام معفاة في كل القروبات',
     elite:       'on',
     group:       true,
     prv:         false,
@@ -224,19 +242,19 @@ async function sendTargetChoice(sock, chatId, msg) {
 }
 
 /** فحص طلبات الانضمام في القروب المحدد وعرضها مرقّمة للاستثناء. */
-async function showRequestsScan(sock, chatId, msg) {
+async function showRequestsScan(sock, chatId, msg, targetGroup = chatId) {
     const loader = await startAtheerLoader(
         sock, chatId, 'فحص الطلبات.', 'جارٍ جلب الطلبات وفحص الأجهزة المرتبطة...',
-        sock.privateOrigin ? null : msg, 20
+        sock.privateOrigin || !isGroupJid(chatId) ? null : msg, 20
     );
     let result = null;
     try {
-        result = await scanRequestsForSkip(sock, chatId);
+        result = await scanRequestsForSkip(sock, targetGroup);
     } catch (e) {
         await dismissLoader(sock, chatId, loader);
         return sock.sendMessage(chatId, {
             text: atheerCard('تعذر جلب الطلبات.', `تأكد أن البوت مشرف في القروب:\n${e?.message || e}`),
-        }, { quoted: sock.privateOrigin ? undefined : msg });
+        }, { quoted: sock.privateOrigin || !isGroupJid(chatId) ? undefined : msg });
     }
     await dismissLoader(sock, chatId, loader);
 
@@ -251,7 +269,8 @@ async function showRequestsScan(sock, chatId, msg) {
     const shown = list.slice(0, MAX_LISTED);
     setLastScan(chatId, shown, addressingMode);
 
-    const destChat = sock.privateOrigin ? '' : chatId;
+    const destChat = sock.privateOrigin || !isGroupJid(chatId) ? '' : chatId;
+    const groupSuffix = targetGroup && targetGroup !== chatId ? ` ${targetGroup}` : '';
     const lines = shown.map((entry, index) => displayTag(entry, index + 1, { destChat, addressingMode, plain: true }));
     const extra = list.length > shown.length
         ? `\n\nتُعرض أول ${shown.length} من ${list.length}.`
@@ -267,13 +286,13 @@ async function showRequestsScan(sock, chatId, msg) {
         '`.سكيب 1 2` — يستثني أول اثنين.',
     ].join('\n');
 
-    const quoted = sock.privateOrigin ? null : msg;
+    const quoted = sock.privateOrigin || !isGroupJid(chatId) ? null : msg;
     const card = await sendInteractiveCard(sock, chatId, {
         title: 'سكيب الطلبات.',
         body,
         buttons: [
-            quickButton('فحص الأعضاء', '.سكيب اعضاء'),
-            quickButton('قائمة المستثنين', '.سكيب قائمة'),
+            quickButton('فحص الأعضاء', `.سكيب اعضاء${groupSuffix}`),
+            quickButton('قائمة الأمان', '.سكيب قائمة'),
         ],
         fallbackHint: '`.سكيب 1 2` | `.سكيب اعضاء` | `.سكيب قائمة`',
         quoted,
@@ -329,12 +348,12 @@ async function listSkipped(sock, chatId, msg) {
     }, { quoted: msg });
 }
 
-async function showScan(sock, chatId, msg) {
+async function showScan(sock, chatId, msg, targetGroup = chatId) {
     const loader = await startAtheerLoader(
         sock, chatId, 'فحص الأعضاء.', 'جارٍ فحص أجهزة أعضاء القروب...',
-        sock.privateOrigin ? null : msg, 20
+        sock.privateOrigin || !isGroupJid(chatId) ? null : msg, 20
     );
-    const { groupName, scanned, found, addressingMode } = await collectLinkedMembers(sock, chatId);
+    const { groupName, scanned, found, addressingMode } = await collectLinkedMembers(sock, targetGroup);
     await dismissLoader(sock, chatId, loader);
     if (!found.length) {
         setLastScan(chatId, []);
@@ -346,7 +365,7 @@ async function showScan(sock, chatId, msg) {
     const shown = found.slice(0, MAX_LISTED);
     setLastScan(chatId, shown, addressingMode);
 
-    const destChat = sock.privateOrigin ? '' : chatId;
+    const destChat = sock.privateOrigin || !isGroupJid(chatId) ? '' : chatId;
     const mentions = [...new Set(shown.flatMap((entry) => mentionFor(entry, destChat, addressingMode).mentions))];
     const lines = shown.map((entry, index) => displayTag(entry, index + 1, { destChat, addressingMode }));
     const extra = found.length > shown.length
@@ -409,6 +428,25 @@ async function addByNumbers(sock, chatId, msg, args) {
 }
 
 /** هل يملك المرسل صلاحية تعديل قائمة سكيب؟ (الأونر/النخبة/مشرف القروب) */
+/** هل المرسل مشرف في أي قروب يشارك فيه البوت؟ (لأوامر الأمان من الخاص). */
+async function isAdminInAnyBotGroup(sock, senderIds) {
+    const wanted = new Set(senderIds.map((id) => normalizePureId(id)).filter(Boolean));
+    if (!wanted.size) return false;
+    try {
+        const groups = await sock.groupFetchAllParticipating?.();
+        for (const meta of Object.values(groups || {})) {
+            const participants = Array.isArray(meta?.participants) ? meta.participants : [];
+            for (const participant of participants) {
+                if (!participant) continue;
+                const admin = participant.admin;
+                if (!(admin === 'admin' || admin === 'superadmin' || admin === true)) continue;
+                if (idsOfParticipant(participant).some((id) => wanted.has(normalizePureId(id)))) return true;
+            }
+        }
+    } catch {}
+    return false;
+}
+
 async function canManage(sock, chatId, msg, sender) {
     if (msg?.key?.fromMe) return true;
     const senderIds = [sender?.pn, sender?.lid, msg?.key?.participant].filter(Boolean);
@@ -420,120 +458,355 @@ async function canManage(sock, chatId, msg, sender) {
         const { isAdmin } = await isGroupAdminFast(sock, chatId, senderIds);
         if (isAdmin) return true;
     } catch {}
+    // أوامر الأمان تعمل من الخاص أيضاً: يكفي أن يكون المرسل مشرفاً في أحد قروبات البوت.
+    if (!isGroupJid(chatId) && await isAdminInAnyBotGroup(sock, senderIds)) return true;
     return false;
+}
+
+const isGroupJid = (value) => String(value || '').endsWith('@g.us');
+
+/** كل معرّفات عضو واحد بصيغها (رقم / lid / جهاز). */
+function idsOfParticipant(participant) {
+    if (!participant) return [];
+    if (typeof participant === 'object') {
+        return [participant.id, participant.lid, participant.lidJid, participant.jid,
+            participant.phoneNumber, participant.phone_number].filter(Boolean).map(String);
+    }
+    return [String(participant)];
+}
+
+async function groupNameOf(sock, groupId) {
+    try {
+        const meta = await getCachedGroupMetadata(sock, groupId);
+        return String(meta?.subject || groupId);
+    } catch {
+        return String(groupId);
+    }
+}
+
+/** يحفظ قروب الأمان فوراً ويلتقط أعضاءه الحاليين ليكون الإعفاء سارياً من اللحظة. */
+async function persistSafeGroup(sock, groupId) {
+    const id = setSafeGroupId(groupId);
+    if (!id) return { ok: false };
+    try {
+        const meta = await getCachedGroupMetadata(sock, id, { forceRefresh: true });
+        setSafeGroupMembers((meta?.participants || []).map(idsOfParticipant));
+    } catch {
+        setSafeGroupMembers([]);
+    }
+    return { ok: true, id, name: await groupNameOf(sock, id), count: getSafeGroupMemberCount() };
+}
+
+/** كل قروبات البوت مرتبة بالاسم، بنفس الشكل الذي نبنيه في المنتقي. */
+async function listBotGroups(sock) {
+    let groups = {};
+    try { groups = await sock.groupFetchAllParticipating(); } catch {}
+    return Object.entries(groups || {})
+        .filter(([jid]) => isGroupJid(jid))
+        .map(([jid, meta]) => ({ jid, name: String(meta?.subject || jid) }))
+        .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+}
+
+function buildGroupSections(entries, { current = '', prefix = '', description = 'اختيار القروب' } = {}) {
+    const sections = [];
+    for (let i = 0; i < entries.length; i += 10) {
+        sections.push({
+            title: `القروبات ${i + 1}-${Math.min(i + 10, entries.length)}`,
+            rows: entries.slice(i, i + 10).map((entry, offset) => {
+                const index = i + offset + 1;
+                const selected = entry.jid === current;
+                return {
+                    title: `${selected ? '✓ ' : ''}${index}. ${entry.name}`.slice(0, 60),
+                    description: selected ? 'المحدد حالياً' : description,
+                    id: `${prefix} ${entry.jid}`,
+                };
+            }),
+        });
+    }
+    return sections;
+}
+
+/** قائمة اختيار قروب الأمان من الخاص (كل قروبات البوت). */
+async function sendSafeGroupPicker(sock, chatId, msg) {
+    const entries = await listBotGroups(sock);
+    if (!entries.length) {
+        return sock.sendMessage(chatId, {
+            text: atheerCard('قروب الأمان.', 'لا توجد قروبات يشارك فيها البوت حالياً.'),
+        }, { quoted: msg });
+    }
+    const sections = buildGroupSections(entries, {
+        current: getSafeGroupId(),
+        prefix: '.سكيب قروب',
+        description: 'تعيين كقروب أمان',
+    });
+    return sendInteractiveCard(sock, chatId, {
+        title: 'قروب الأمان.',
+        body:
+            'أعضاء القروب الذي تختاره يُعفون من طرد ربط الأجهزة في كل القروبات ما داموا أعضاء فيه.\n\n' +
+            'اختر القروب من القائمة، أو أرسل `.سكيب قروب <jid>` مباشرة.',
+        buttons: [selectMenuButton('اختر قروب الأمان', sections)],
+        fallbackHint: '`.سكيب قروب <jid>`',
+        quoted: msg,
+    });
+}
+
+/** قائمة اختيار القروب الذي نفحصه لـ«.سكيب طلبات/اعضاء» من الخاص. */
+async function sendScanGroupPicker(sock, chatId, msg, kind) {
+    const entries = await listBotGroups(sock);
+    const isReq = kind === 'طلبات';
+    if (!entries.length) {
+        return sock.sendMessage(chatId, {
+            text: atheerCard(isReq ? 'سكيب الطلبات.' : 'سكيب الأعضاء.', 'لا توجد قروبات يشارك فيها البوت حالياً.'),
+        }, { quoted: msg });
+    }
+    const sections = buildGroupSections(entries, {
+        prefix: `.سكيب ${kind}`,
+        description: isReq ? 'فحص طلباته' : 'فحص أعضائه',
+    });
+    return sendInteractiveCard(sock, chatId, {
+        title: isReq ? 'فحص طلبات قروب.' : 'فحص أعضاء قروب.',
+        body: 'اختر القروب الذي تريد فحصه، وستبقى كل الردود هنا في الخاص.',
+        buttons: [selectMenuButton('اختر القروب', sections)],
+        fallbackHint: `\`.سكيب ${kind} <jid>\``,
+        quoted: msg,
+    });
+}
+
+/** `.سكيب قروب` / `.سكيب قروب <jid>` / `.سكيب قروب ازالة`. */
+async function handleSafeGroup(sock, chatId, msg, rest, isGroupChat) {
+    const first = String(rest[0] || '').trim().toLowerCase();
+    if (['ازالة', 'إزالة', 'حذف', 'الغاء', 'إلغاء', 'مسح', 'clear', 'remove', 'off'].includes(first)) {
+        const previous = getSafeGroupId();
+        clearSafeGroupId();
+        return sock.sendMessage(chatId, {
+            text: atheerCard('قروب الأمان.', previous
+                ? 'أُلغي قروب الأمان. لن يبقى أعضاؤه معفيّين بسبب العضوية (أرقام الأمان تبقى كما هي).'
+                : 'لا يوجد قروب أمان محدّد أصلاً.'),
+        }, { quoted: msg });
+    }
+
+    const explicit = rest.find((value) => isGroupJid(String(value || '').trim()));
+    if (explicit) {
+        const result = await persistSafeGroup(sock, explicit);
+        return sock.sendMessage(chatId, {
+            text: atheerCard('قروب الأمان.', result.ok
+                ? `تم تعيين «${result.name}» كقروب أمان.\nأعضاؤه الحاليون (${result.count}) معفيّون من طرد ربط الأجهزة في كل القروبات ما داموا فيه.`
+                : 'معرّف القروب غير صالح.'),
+        }, { quoted: msg });
+    }
+
+    if (isGroupChat) {
+        const result = await persistSafeGroup(sock, chatId);
+        return sock.sendMessage(chatId, {
+            text: atheerCard('قروب الأمان.', result.ok
+                ? `تم تعيين هذا القروب كقروب أمان.\nأعضاؤه الحاليون (${result.count}) معفيّون من طرد ربط الأجهزة في كل القروبات ما داموا فيه.`
+                : 'تعذر تعيين هذا القروب.'),
+        }, { quoted: msg });
+    }
+
+    return sendSafeGroupPicker(sock, chatId, msg);
+}
+
+/** `.سكيب قائمة` — حالة قروب الأمان وأرقام الأمان. */
+async function listSafety(sock, chatId, msg) {
+    const safeGroup = getSafeGroupId();
+    const safety = getSafetyMembers();
+    const lines = [];
+    if (safeGroup) {
+        lines.push(`*قروب الأمان:* ${await groupNameOf(sock, safeGroup)}`);
+        lines.push(`عدد أعضائه الآن: ${getSafeGroupMemberCount()}`);
+    } else {
+        lines.push('*قروب الأمان:* غير محدّد');
+    }
+    lines.push('');
+    if (safety.length) {
+        lines.push(`*أرقام الأمان (${safety.length}):*`);
+        safety.slice(0, MAX_LISTED).forEach((pure, index) => lines.push(`${index + 1}. \`${pure}\``));
+        if (safety.length > MAX_LISTED) lines.push(`و${safety.length - MAX_LISTED} آخرين غير معروضين.`);
+    } else {
+        lines.push('*أرقام الأمان:* لا توجد أرقام مضافة.');
+    }
+    lines.push('');
+    lines.push('لإضافة رقم: `.سكيب <الرقم>`');
+    lines.push('لإزالة رقم: `.سكيب ازالة <الرقم>`');
+    return sock.sendMessage(chatId, { text: atheerCard('قائمة الأمان.', lines.join('\n')) }, { quoted: msg });
+}
+
+/** لوحة `.سكيب` بلا وسائط. */
+async function showSafetyHome(sock, chatId, msg) {
+    const safeGroup = getSafeGroupId();
+    const safetyCount = getSafetyMembers().length;
+    const lines = [
+        kvRow('قروب الأمان', safeGroup ? `محدّد (${getSafeGroupMemberCount()} عضواً)` : 'غير محدّد'),
+        kvRow('أرقام الأمان', String(safetyCount)),
+        '',
+        'أعضاء قروب الأمان وأرقام الأمان معفيّون من طرد ربط الأجهزة في *كل القروبات*.',
+        '',
+        '• أرسل رقم الهاتف مباشرة لإضافته: `.سكيب 2135xxxxxxx`',
+        '• لتعيين قروب أمان: `.سكيب قروب`',
+    ];
+    return sendInteractiveCard(sock, chatId, {
+        title: 'أمان ربط الأجهزة.',
+        body: lines.join('\n'),
+        buttons: [
+            quickButton('قروب الأمان', '.سكيب قروب'),
+            quickButton('قائمة الأمان', '.سكيب قائمة'),
+        ],
+        fallbackHint: '`.سكيب 2135xxxxxxx` | `.سكيب قروب` | `.سكيب قائمة`',
+        quoted: msg,
+    });
+}
+
+async function addSafetyByNumbers(sock, chatId, msg, ids) {
+    const before = new Set(getSafetyMembers());
+    const next = addSafetyMembers(ids);
+    const added = ids.filter((id) => !before.has(normalizePureId(id)));
+    return sock.sendMessage(chatId, {
+        text: atheerCard('إضافة إلى الأمان.', added.length
+            ? `أُضيف ${added.length} إلى الأمان، لن يُطردوا من أي قروب:\n\n${added.map((id) => `\`${normalizePureId(id)}\``).join('\n')}\n\nالمجموع الآن: ${next.length}.`
+            : 'كل الأرقام المذكورة موجودة مسبقاً في الأمان.'),
+    }, { quoted: msg });
+}
+
+async function removeSafetyByNumbers(sock, chatId, msg, ids) {
+    const before = new Set(getSafetyMembers());
+    removeSafetyMembers(ids);
+    const removed = ids.map(normalizePureId).filter((id) => before.has(id));
+    return sock.sendMessage(chatId, {
+        text: atheerCard('إزالة من الأمان.', removed.length
+            ? `أُعيد ${removed.length} إلى الحماية:\n${removed.map((id) => `\`${id}\``).join('\n')}`
+            : 'لا يوجد أحد من الأرقام المذكورة في أرقام الأمان.'),
+    }, { quoted: msg });
 }
 
 async function execute({ sock, msg, args, sender }) {
     const chatId = msg.key.remoteJid;
+    const isGroupChat = isGroupJid(chatId);
     const sub = String(args[0] || '').trim().toLowerCase();
 
     if (!(await canManage(sock, chatId, msg, sender))) {
         return sock.sendMessage(chatId, {
-            text: atheerCard('سكيب.', 'هذا الأمر متاح لمشرفي القروب أو النخبة فقط.'),
+            text: atheerCard('أمان ربط الأجهزة.', 'هذا الأمر متاح لمشرفي القروب أو النخبة فقط.'),
         }, { quoted: msg });
     }
 
+    // قروب الأمان.
+    if (['قروب', 'مجموعة', 'group'].includes(sub)) {
+        return handleSafeGroup(sock, chatId, msg, args.slice(1), isGroupChat);
+    }
+
+    // قائمة الأمان.
     if (isArabicList(sub)) {
-        return listSkipped(sock, chatId, msg);
+        return listSafety(sock, chatId, msg);
     }
 
+    // المسار المتقدم: فحص طلبات/أعضاء قروب محدد ثم الاستثناء بالترتيب.
+    const targetArg = args.slice(1).find((value) => isGroupJid(String(value || '').trim()));
     if (sub === 'طلبات' || sub === 'الطلبات') {
-        return showRequestsScan(sock, chatId, msg);
+        const target = targetArg || (isGroupChat ? chatId : '');
+        if (!target) return sendScanGroupPicker(sock, chatId, msg, 'طلبات');
+        return showRequestsScan(sock, chatId, msg, target);
     }
-
     if (['اعضاء', 'أعضاء', 'الاعضاء', 'الأعضاء'].includes(sub)) {
-        return showScan(sock, chatId, msg);
+        const target = targetArg || (isGroupChat ? chatId : '');
+        if (!target) return sendScanGroupPicker(sock, chatId, msg, 'اعضاء');
+        return showScan(sock, chatId, msg, target);
     }
-
     if (['فحص', 'تحديث', 'عرض'].includes(sub)) {
-        return showScan(sock, chatId, msg);
+        const target = targetArg || (isGroupChat ? chatId : '');
+        if (!target) return sendScanGroupPicker(sock, chatId, msg, 'اعضاء');
+        return showScan(sock, chatId, msg, target);
     }
 
-    if (['مسح', 'تفريغ', 'clear'].includes(sub)) {
-        const removed = getSkippedMembers(chatId).length;
-        clearSkippedMembers(chatId);
-        return sock.sendMessage(chatId, {
-            text: atheerCard('مسح قائمة سكيب.', removed
-                ? `أُعيد ${removed} عضواً إلى الحماية. سيُطردون عند ربط جهاز جديد.`
-                : 'القائمة فارغة أصلاً.'),
-        }, { quoted: msg });
-    }
-
-    if (isArabicRemove(sub)) {
-        const rest = args.slice(1);
-        if (!rest.length || ['الكل', 'كل', 'all'].includes(String(rest[0]).trim().toLowerCase())) {
-            const removed = getSkippedMembers(chatId).length;
-            clearSkippedMembers(chatId);
-            return sock.sendMessage(chatId, {
-                text: atheerCard('إزالة الاستثناء.', removed
-                    ? `أُعيد ${removed} عضواً إلى الحماية.`
-                    : 'القائمة فارغة أصلاً.'),
-            }, { quoted: msg });
-        }
-
-        const ids = inputIds(rest, msg);
-        if (!ids.length) {
-            return sock.sendMessage(chatId, {
-                text: atheerCard('إزالة الاستثناء.', 'أرسل الرقم أو منشن العضو: `.سكيب ازالة 2135xxxxxxx`'),
-            }, { quoted: msg });
-        }
-        const before = new Set(getSkippedMembers(chatId));
-        removeSkippedMembers(chatId, ids);
-        const removed = ids.filter((id) => before.has(id));
-        return sock.sendMessage(chatId, {
-            text: atheerCard('إزالة الاستثناء.', removed.length
-                ? `أُعيد ${removed.length} عضواً إلى الحماية:\n${removed.map((id) => `\`${id}\``).join('\n')}`
-                : 'لم يُعثر على أحد من الأرقام المذكورة في قائمة الاستثناء.'),
-        }, { quoted: msg });
-    }
-
+    // إضافة رقم إلى الأمان.
     if (['اضافة', 'إضافة', 'add'].includes(sub)) {
         const ids = inputIds(args.slice(1), msg);
         if (!ids.length) {
             return sock.sendMessage(chatId, {
-                text: atheerCard('إضافة استثناء.', 'أرسل الرقم أو منشن العضو: `.سكيب اضافة 2135xxxxxxx`'),
+                text: atheerCard('إضافة إلى الأمان.', 'أرسل رقم الهاتف أو منشن العضو:\n`.سكيب اضافة 2135xxxxxxx`'),
             }, { quoted: msg });
         }
-        const before = new Set(getSkippedMembers(chatId));
-        addSkippedMembers(chatId, ids);
-        const added = ids.filter((id) => !before.has(id));
+        return addSafetyByNumbers(sock, chatId, msg, ids);
+    }
+
+    // إزالة رقم من الأمان.
+    if (isArabicRemove(sub)) {
+        const ids = inputIds(args.slice(1), msg);
+        if (!ids.length) {
+            return sock.sendMessage(chatId, {
+                text: atheerCard('إزالة من الأمان.', 'أرسل الرقم أو منشن العضو:\n`.سكيب ازالة 2135xxxxxxx`\nولإلغاء قروب الأمان: `.سكيب قروب ازالة`'),
+            }, { quoted: msg });
+        }
+        return removeSafetyByNumbers(sock, chatId, msg, ids);
+    }
+
+    // مسح أرقام الأمان (قروب الأمان لا يتغيّر).
+    if (['مسح', 'تفريغ', 'clear'].includes(sub)) {
+        const removed = getSafetyMembers().length;
+        clearSafetyMembers();
         return sock.sendMessage(chatId, {
-            text: atheerCard('إضافة استثناء.', added.length
-                ? `أُضيف ${added.length} عضواً إلى قائمة سكيب:\n${added.map((id) => `\`${id}\``).join('\n')}`
-                : 'كل الأرقام المذكورة مستثناة مسبقاً.'),
+            text: atheerCard('مسح الأمان.', removed
+                ? `أُعيد ${removed} رقماً إلى الحماية. قروب الأمان (إن وُجد) لم يتغيّر.`
+                : 'أرقام الأمان فارغة أصلاً.'),
         }, { quoted: msg });
     }
 
-    // أرقام فقط: اختيار من القائمة المعروضة بالترتيب.
+    // رقم هاتف كامل مباشرة => إضافة إلى الأمان (التبسيط المطلوب).
+    const phoneArgs = args.filter((value) => {
+        const raw = String(value || '').trim();
+        if (isGroupJid(raw)) return false;
+        return /^\+?\d{6,}$/.test(raw.replace(/[^\d+]/g, ''));
+    });
+    if (phoneArgs.length && phoneArgs.length === args.length) {
+        return addSafetyByNumbers(sock, chatId, msg, inputIds(args, msg));
+    }
+
+    // أرقام صغيرة فقط => اختيار من آخر فحص (السلوك القديم).
     if (args.length && args.every((value) => /^\d+$/.test(String(value).trim()))) {
         const handled = await addByNumbers(sock, chatId, msg, args);
         if (handled) return undefined;
     }
 
     if (!args.length) {
-        return sendTargetChoice(sock, chatId, msg);
+        return showSafetyHome(sock, chatId, msg);
     }
 
     return sendInteractiveCard(sock, chatId, {
-        title: 'سكيب رابطي الأجهزة.',
+        title: 'أمان ربط الأجهزة.',
         body:
-            '`.سكيب` — يعرض الطلبات أو الأعضاء بعد اختيار القروب.\n' +
-            '`.سكيب طلبات` — فحص طلبات الانضمام في القروب المحدد.\n' +
-            '`.سكيب اعضاء` — فحص أعضاء القروب المحدد.\n' +
-            '`.سكيب 1 2 3` — يستثني أول ثلاثة بالترتيب.\n' +
-            '`.سكيب فحص` — إعادة فحص الأعضاء.\n' +
-            '`.سكيب قائمة` — المستثنون حالياً.\n' +
-            '`.سكيب ازالة <رقم>` — إعادة عضو للحماية.\n' +
-            '`.سكيب اضافة <رقم>` — استثناء مباشر برقم.\n' +
-            '`.سكيب مسح` — حذف كل القائمة.',
+            '`.سكيب` — لوحة الأمان.\n' +
+            '`.سكيب <رقم>` — يضيف الرقم إلى الأمان العالمي.\n' +
+            '`.سكيب قروب` — يعيّن قروب الأمان (أعضاؤه معفيّون في كل القروبات).\n' +
+            '`.سكيب قروب ازالة` — يلغي قروب الأمان.\n' +
+            '`.سكيب قائمة` — يعرض قروب الأمان وأرقامه.\n' +
+            '`.سكيب ازالة <رقم>` — يزيل رقماً من الأمان.\n' +
+            '`.سكيب مسح` — يفرّغ أرقام الأمان.\n' +
+            '`.سكيب اعضاء` / `.سكيب طلبات` — فحص متقدم لقروب محدد.',
         buttons: [
-            quickButton('فحص الطلبات', '.سكيب طلبات'),
-            quickButton('فحص الأعضاء', '.سكيب اعضاء'),
-            quickButton('قائمة المستثنين', '.سكيب قائمة'),
+            quickButton('قروب الأمان', '.سكيب قروب'),
+            quickButton('قائمة الأمان', '.سكيب قائمة'),
         ],
-        fallbackHint: '`.سكيب` | `.سكيب طلبات` | `.سكيب اعضاء` | `.سكيب 1 2 3` | `.سكيب قائمة`',
+        fallbackHint: '`.سكيب <رقم>` | `.سكيب قروب` | `.سكيب قائمة`',
         quoted: msg,
     });
 }
+
+/* يبقي إعفاء قروب الأمان مطابقاً للعضوية: دخول يضيف، خروج يزيل. */
+function safeGroupMembershipHandler(sock, event) {
+    const safeGroup = getSafeGroupId();
+    if (!safeGroup || event?.id !== safeGroup) return;
+    const action = String(event?.action || '').toLowerCase();
+    if (action !== 'add' && action !== 'remove') return;
+    const participants = Array.isArray(event.participants) ? event.participants : [];
+    if (!participants.length) return;
+    const ids = participants.map(idsOfParticipant);
+    if (action === 'add') addSafeGroupMember(ids);
+    else removeSafeGroupMember(ids);
+}
+
+if (!global.groupEvHandlers) global.groupEvHandlers = [];
+safeGroupMembershipHandler.__pluginTag = 'skip-safe-group';
+global.groupEvHandlers = global.groupEvHandlers.filter((h) => h.__pluginTag !== 'skip-safe-group');
+global.groupEvHandlers.push(safeGroupMembershipHandler);
 
 export default { Atheer, execute };

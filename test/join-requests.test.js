@@ -521,32 +521,45 @@ test('كل التحكم من الخاص: .سكيب لا يرسل أي شيء إ�
     assert.ok(!replies.some((r) => r.jid === GROUP_A), 'ولا رسالة واحدة في القروب');
 });
 
-test('.سكيب من الخاص يعرض كل قروبات البوت لا قروبات الإشراف فقط', async () => {
+test('.سكيب من الخاص يعرض لوحة الأمان ثم كل قروبات البوت عند اختيار قروب الأمان', async () => {
     const { sock, sent } = makeHarness();
 
-    const replies = await run(sock, sent, message('.سكيب'), 800);
-    assert.equal(replies.length, 1);
-    const ids = allButtonIds(replies[0]).concat(buttonsOf(replies[0]).map((r) => r.id));
-    assert.ok(ids.includes(`.سكيب ${GROUP_A}`), 'قروب الإشراف');
-    assert.ok(ids.includes(`.سكيب ${GROUP_B}`), 'قروب آخر لا إشراف للمرسل فيه');
+    const home = await run(sock, sent, message('.سكيب'), 800);
+    assert.equal(home.length, 1);
+    const homeIds = allButtonIds(home[0]);
+    assert.ok(homeIds.includes('.سكيب قروب'), 'زر قروب الأمان');
+    assert.ok(homeIds.includes('.سكيب قائمة'), 'زر قائمة الأمان');
+
+    const picker = await run(sock, sent, message('.سكيب قروب'), 800);
+    assert.equal(picker.length, 1);
+    const ids = allButtonIds(picker[0]).concat(buttonsOf(picker[0]).map((r) => r.id));
+    assert.ok(ids.includes(`.سكيب قروب ${GROUP_A}`), 'قروب الإشراف');
+    assert.ok(ids.includes(`.سكيب قروب ${GROUP_B}`), 'قروب آخر لا إشراف للمرسل فيه');
 });
 
-test('بعد اختيار القروب في .سكيب يظهر زرّا الطلبات والأعضاء', async () => {
+test('اختيار قروب الأمان يحفظه ويحمي أعضائه في كل القروبات', async () => {
+    const botLink = await import('../accounts/atheer/core/botLinkProtection.js');
     const { sock, sent } = makeHarness();
 
-    const replies = await run(sock, sent, message(`.سكيب ${GROUP_A}`), 1800);
+    const replies = await run(sock, sent, message(`.سكيب قروب ${GROUP_B}`), 1800);
     assert.equal(replies.length, 1);
     assert.equal(replies[0].jid, ADMIN, 'البطاقة في الخاص');
-    const ids = allButtonIds(replies[0]);
-    assert.ok(ids.includes('.سكيب طلبات'), 'زر الطلبات');
-    assert.ok(ids.includes('.سكيب اعضاء'), 'زر الأعضاء');
+    assert.match(String(replies[0].text || ''), /قروب أمان/);
+
+    assert.equal(botLink.getSafeGroupId(), GROUP_B, 'حُفظ قروب الأمان');
+    assert.ok(botLink.isSafeGroupMember(['213588888888']), 'عضو القروب صار معفى في أي قروب');
+
+    const list = await run(sock, sent, message('.سكيب قائمة'), 800);
+    assert.match(String(list[0].text || ''), /قروب آخر/, 'يظهر اسم قروب الأمان في القائمة');
+
+    // تنظيف الحالة حتى لا تؤثر على اختبارات الرفض اللاحقة.
+    botLink.clearSafeGroupId();
 });
 
-test('.سكيب طلبات يفحص الطلبات ويذكر أصحابها في الخاص فقط', async () => {
+test('.سكيب طلبات <jid> يفحص الطلبات ويذكر أصحابها في الخاص فقط', async () => {
     const { sock, sent } = makeHarness();
-    await run(sock, sent, message(`.سكيب ${GROUP_A}`), 1800);
 
-    const replies = await run(sock, sent, message('.سكيب طلبات'), 3200);
+    const replies = await run(sock, sent, message(`.سكيب طلبات ${GROUP_A}`), 3200);
     const card = cardOf(replies);
     const note = noteOf(replies);
     assert.ok(card && note, 'بطاقة + منشنات');

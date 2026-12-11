@@ -30,6 +30,10 @@ const activeListeners = new Map(); // chatId -> cleanup fn
 const privateGroupTargets = new Map(); // private jid -> group jid
 const GROUP_JID_RE = /^[0-9]{6,}(?:-[0-9]+)?@g\.us$/;
 
+// أمر «الأمان» يدير قروب الأمان وأرقامه بنفسه (وفيه منتقي قروبات داخلي)،
+// فلا نمرّره على منتقي القروبات العام حتى لا يتعارض مع إدخال الأرقام.
+const SAFETY_COMMANDS = new Set(["سكيب", "skip", "امان", "أمان"]);
+
 // أوامر إدارة النظام الحرجة: تبقى للنخبة/الأونر بصمت (بدون أي رد) حتى لا يعطّل أحد البوت.
 // كل ما عداها متاح للجميع، والتحكم عبر «وضع النخبة».
 const ADMIN_ONLY_COMMANDS = new Set(["اعدادات", "تحديث", "نخبة"]);
@@ -974,7 +978,7 @@ ELITE  : ${eliteStatus}`;
   // أوامر القروبات تعمل من الخاص أيضاً: تُنفَّذ على قروب تختاره، والرد يوصلك في الخاص.
   let execChatId = chatId;
   const replyChatId = chatId;
-  if (handler.group === true && !isGroup) {
+  if (handler.group === true && !isGroup && !SAFETY_COMMANDS.has(command)) {
     let gidArg = args.find((a) => GROUP_JID_RE.test(String(a || "").trim()));
     if (gidArg) {
       args = args.filter((a) => a !== gidArg);

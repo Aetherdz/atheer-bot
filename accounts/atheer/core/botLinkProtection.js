@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getProtectionConfig, updateProtectionConfig } from './protectionConfig.js';
+import { getCachedGroupMetadata } from '../engine/waCache.js';
 
 const isPlainObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 export const normalizeBotLinkId = (id) => String(id || '').split(':')[0].split('@')[0].replace(/\D/g, '');
@@ -52,14 +53,21 @@ export function getSkippedMembers(groupId) {
     return [...new Set(raw.map(normalizeBotLinkId).filter(Boolean))];
 }
 
-/** هل أي من المعرّفات الممرّرة مستثنى في هذا القروب؟ */
+/**
+ * هل أي من المعرّفات الممرّرة معفى من الطرد في هذا القروب؟
+ * الإعفاء يتحقّق من ثلاثة مصادر:
+ *   1) قائمة «سكيب» الخاصة بالقروب (السلوك القديم، يبقى محفوظاً).
+ *   2) أرقام «الأمان» اليدوية (إعفاء عالمي دائم في كل القروبات).
+ *   3) عضوية «قروب الأمان» (إعفاء عالمي ما دام العضو داخل القروب).
+ */
 export function isSkippedMember(groupId, participants = []) {
     const skipped = new Set(getSkippedMembers(groupId));
-    if (!skipped.size) return false;
+    const safety = new Set(getSafetyMembers());
     const list = Array.isArray(participants) ? participants : [participants];
     return list.some((participant) => {
         const pure = normalizeBotLinkId(participant);
-        return Boolean(pure) && skipped.has(pure);
+        if (!pure) return false;
+        return skipped.has(pure) || safety.has(pure) || safeGroupMembers.has(pure);
     });
 }
 
@@ -102,6 +110,178 @@ export function removeSkippedMembers(groupId, participants = []) {
 
 export function clearSkippedMembers(groupId) {
     return removeSkippedMembers(groupId, getSkippedMembers(groupId));
+}
+
+/* ═══════════════ نظام «الأمان» — إعفاء عالمي من طرد ربط الأجهزة ═══════════════ */
+/*
+ * مصدران للإعفاء العالمي (يعملان في كل القروبات لا في قروب واحد):
+ *  - «قروب الأمان»: عضو واحد فقط يُخزَّن كمعرّف قروب، وكل أعضائه معفيّون ما داموا
+ *    فيه. العضوية تُقرأ من بيانات القروب وتُحدَّث عند الدخول/الخروج، فلا يبقى
+ *    الإعفاء لمن خرج.
+ *  - «أرقام الأمان»: أرقام تُضاف يدوياً فتُعفى دائماً حتى تُزال.
+ * كل مسارات الطرد تمرّ على isSkippedMember فيحترم المصدرين تلقائياً.
+ */
+
+/** معرّف «قروب الأمان» الوحيد أو ''. */
+export function getSafeGroupId() {
+    const id = String(getProtectionConfig()?.antiBotLink?.safeGroup || '').trim();
+    return id.endsWith('@g.us') ? id : '';
+}
+
+export function setSafeGroupId(groupId) {
+    const key = String(groupId || '').trim();
+    if (!key.endsWith('@g.us')) return '';
+    updateProtectionConfig((config) => {
+        config.antiBotLink ||= {};
+        config.antiBotLink.safeGroup = key;
+    });
+    return key;
+}
+
+export function clearSafeGroupId() {
+    updateProtectionConfig((config) => {
+        if (config.antiBotLink) delete config.antiBotLink.safeGroup;
+    });
+    resetSafeGroupRuntime();
+}
+
+/** أرقام الأمان اليدوية (أرقام صرفة، بلا تكرار). */
+export function getSafetyMembers() {
+    const raw = getProtectionConfig()?.antiBotLink?.safety;
+    if (!Array.isArray(raw)) return [];
+    return [...new Set(raw.map(normalizeBotLinkId).filter(Boolean))];
+}
+
+function writeSafetyMembers(mutator) {
+    const next = mutator(new Set(getSafetyMembers()));
+    updateProtectionConfig((config) => {
+        config.antiBotLink ||= {};
+        config.antiBotLink.safety = [...next];
+    });
+    return [...next];
+}
+
+export function addSafetyMembers(participants = []) {
+    return writeSafetyMembers((set) => {
+        for (const participant of participants) {
+            const pure = normalizeBotLinkId(participant);
+            if (pure) set.add(pure);
+        }
+        return set;
+    });
+}
+
+export function removeSafetyMembers(participants = []) {
+    const remove = new Set((participants || []).map(normalizeBotLinkId).filter(Boolean));
+    return writeSafetyMembers((set) => {
+        for (const pure of remove) set.delete(pure);
+        return set;
+    });
+}
+
+export function clearSafetyMembers() {
+    return removeSafetyMembers(getSafetyMembers());
+}
+
+/* ── ذاكرة أعضاء «قروب الأمان» (تُحدَّث من الأحداث ومن بيانات القروب) ── */
+
+const safeGroupMembers = new Set(); // pure ids لأعضاء قروب الأمان الحاليين
+const SAFE_GROUP_TTL_MS = 60_000;
+let safeGroupMembersAt = 0;
+let safeGroupRefreshing = null;
+
+export function getSafeGroupMemberSet() {
+    return safeGroupMembers;
+}
+
+/** هل أي من المعرّفات عضو في قروب الأمان حالياً؟ */
+export function isSafeGroupMember(participants = []) {
+    if (!safeGroupMembers.size) return false;
+    const list = Array.isArray(participants) ? participants : [participants];
+    return list.some((participant) => {
+        const pure = normalizeBotLinkId(participant);
+        return Boolean(pure) && safeGroupMembers.has(pure);
+    });
+}
+
+/** استبدال كامل لأعضاء قروب الأمان (تُمرَّر عناصر فردية أو مصفوفات معرّفات). */
+export function setSafeGroupMembers(participants = []) {
+    safeGroupMembers.clear();
+    addSafeGroupMember(participants);
+    safeGroupMembersAt = Date.now();
+    return safeGroupMembers.size;
+}
+
+/** إضافة عضو/أعضاء لقروب الأمان (مثل حدث الدخول). */
+export function addSafeGroupMember(participants = []) {
+    const list = Array.isArray(participants) ? participants : [participants];
+    for (const raw of list) {
+        const ids = Array.isArray(raw) ? raw : [raw];
+        for (const id of ids) {
+            const pure = normalizeBotLinkId(id);
+            if (pure) safeGroupMembers.add(pure);
+        }
+    }
+    return safeGroupMembers.size;
+}
+
+/** إزالة عضو/أعضاء من قروب الأمان (مثل حدث الخروج). */
+export function removeSafeGroupMember(participants = []) {
+    const list = Array.isArray(participants) ? participants : [participants];
+    for (const raw of list) {
+        const ids = Array.isArray(raw) ? raw : [raw];
+        for (const id of ids) {
+            const pure = normalizeBotLinkId(id);
+            if (pure) safeGroupMembers.delete(pure);
+        }
+    }
+    return safeGroupMembers.size;
+}
+
+export function getSafeGroupMemberCount() {
+    return safeGroupMembers.size;
+}
+
+export function safeGroupNeedsRefresh(maxAgeMs = SAFE_GROUP_TTL_MS) {
+    return Boolean(getSafeGroupId()) && Date.now() - safeGroupMembersAt >= maxAgeMs;
+}
+
+/** يقرأ أعضاء قروب الأمان من بيانات واتساب ويحدّث الذاكرة (مُقيَّد بمهلة). */
+export async function refreshSafeGroupMembers(sock, { force = false } = {}) {
+    const groupId = getSafeGroupId();
+    if (!groupId) {
+        safeGroupMembers.clear();
+        safeGroupMembersAt = Date.now();
+        return 0;
+    }
+    if (!sock) return safeGroupMembers.size;
+    if (!force && !safeGroupNeedsRefresh()) return safeGroupMembers.size;
+    if (safeGroupRefreshing) return safeGroupRefreshing;
+
+    safeGroupRefreshing = (async () => {
+        try {
+            const meta = await getCachedGroupMetadata(sock, groupId, { forceRefresh: true });
+            const participants = Array.isArray(meta?.participants) ? meta.participants : [];
+            setSafeGroupMembers(participants.map((p) => [
+                p?.id, p?.lid, p?.lidJid, p?.jid, p?.phoneNumber, p?.phone_number,
+            ].filter(Boolean)));
+        } catch {
+            safeGroupMembersAt = Date.now(); // فشل مؤقت: لا نكرر المحاولة فوراً
+        }
+        return safeGroupMembers.size;
+    })();
+
+    try {
+        return await safeGroupRefreshing;
+    } finally {
+        safeGroupRefreshing = null;
+    }
+}
+
+export function resetSafeGroupRuntime() {
+    safeGroupMembers.clear();
+    safeGroupMembersAt = 0;
+    safeGroupRefreshing = null;
 }
 
 /* ─────────────────────────── حالة التشغيل (ذاكرة فقط) ─────────────────────────── */
@@ -251,6 +431,7 @@ export function resetBotLinkRuntime() {
     seenMembers.clear();
     deviceBaselines.clear();
     activeGroups.clear();
+    resetSafeGroupRuntime();
     if (saveTimer) {
         clearTimeout(saveTimer);
         saveTimer = null;
@@ -273,4 +454,20 @@ export default {
     getActiveGroups,
     resetBotLinkRuntime,
     flushBotLinkState,
+    getSafeGroupId,
+    setSafeGroupId,
+    clearSafeGroupId,
+    getSafetyMembers,
+    addSafetyMembers,
+    removeSafetyMembers,
+    clearSafetyMembers,
+    getSafeGroupMemberSet,
+    isSafeGroupMember,
+    setSafeGroupMembers,
+    addSafeGroupMember,
+    removeSafeGroupMember,
+    getSafeGroupMemberCount,
+    safeGroupNeedsRefresh,
+    refreshSafeGroupMembers,
+    resetSafeGroupRuntime,
 };

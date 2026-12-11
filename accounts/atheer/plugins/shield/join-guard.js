@@ -46,6 +46,9 @@ import {
     setDeviceBaseline,
     activateGroup,
     isSkippedMember,
+    getSafeGroupId,
+    addSafeGroupMember,
+    refreshSafeGroupMembers,
 } from '../../core/botLinkProtection.js';
 
 const OWNER_NUMBER = configImport?.owner
@@ -291,6 +294,8 @@ async function joinRequestHandler(sock, event) {
 
         const guard = getJoinGuardForGroup(groupId);
         if (!guard.enabled) return;
+        // تحديث أعضاء «قروب الأمان» (مُقيَّد بمهلة) ليعرف الفحص أن الطالب عضو فيه.
+        await refreshSafeGroupMembers(sock).catch(() => {});
 
         const targetJid = event.participant || event.participantPn;
         if (!targetJid) return;
@@ -350,7 +355,8 @@ async function joinRequestHandler(sock, event) {
         }
 
         // 2. فحص ربط الأجهزة (إذا كان "قبول بدون جهاز" أو "رفض رابطين" مفعّلاً)
-        //    المستثنى بـ«.سكيب» لا يُرفض بسبب جهاز مرتبط.
+        //    المستثنى بـ«.سكيب» أو «قروب الأمان» لا يُرفض بسبب جهاز مرتبط.
+        const inSafeGroup = groupId === getSafeGroupId();
         if ((guard.autoApproveNoDevice || guard.rejectLinkedRequests)
             && !isSkippedMember(groupId, [targetJid, ...candidates])) {
             const queryJid = event.participantPn || targetJid;
@@ -371,39 +377,42 @@ async function joinRequestHandler(sock, event) {
             }
 
             if (devInfo?.verified && devInfo.hasLinkedDevice) {
-                if (guard.rejectLinkedRequests) {
-                    try {
-                        await pacedCall(
-                            'joinRequest',
-                            () => sock.groupRequestParticipantsUpdate(groupId, [targetJid], 'reject'),
-                            { minGapMs: 300 }
-                        );
-                        console.log(chalk.red(`[JOIN GUARD] رفض طلب لوجود جهاز مرتبط: ${pure} (devices: ${devInfo.linkedDevices.join(',')})`));
+                if (!inSafeGroup) {
+                    if (guard.rejectLinkedRequests) {
+                        try {
+                            await pacedCall(
+                                'joinRequest',
+                                () => sock.groupRequestParticipantsUpdate(groupId, [targetJid], 'reject'),
+                                { minGapMs: 300 }
+                            );
+                            console.log(chalk.red(`[JOIN GUARD] رفض طلب لوجود جهاز مرتبط: ${pure} (devices: ${devInfo.linkedDevices.join(',')})`));
+                            await notifyMainGroup(
+                                sock,
+                                `🛡️ *فحص الطلبات — رفض رابط جهاز/بوت*\n\n` +
+                                `🏷️ القروب: ${groupName}\n` +
+                                `👤 العضو: ${who.label}\n` +
+                                `💻 الأجهزة المرتبطة: ${formatArabicDeviceCount(devInfo.linkedDevices.length)}\n` +
+                                `🕒 الوقت: ${new Date().toLocaleString('ar-DZ', { hour12: false })}`,
+                                who.mentions
+                            );
+                        } catch (err) {
+                            console.log(chalk.yellow(`[JOIN GUARD] تعذر رفض رابط الجهاز ${pure}: ${err?.message || err}`));
+                        }
+                    } else {
+                        // لا يُقبل تلقائياً — يُترك معلقاً للمشرفين مع تنبيه للقروب الرئيسي
                         await notifyMainGroup(
                             sock,
-                            `🛡️ *فحص الطلبات — رفض رابط جهاز/بوت*\n\n` +
+                            `⚠️ *طلب انضمام معلق (لديه جهاز مرتبط)*\n\n` +
                             `🏷️ القروب: ${groupName}\n` +
                             `👤 العضو: ${who.label}\n` +
-                            `💻 الأجهزة المرتبطة: ${formatArabicDeviceCount(devInfo.linkedDevices.length)}\n` +
-                            `🕒 الوقت: ${new Date().toLocaleString('ar-DZ', { hour12: false })}`,
+                            `💻 أجهزة مرتبطة: ${formatArabicDeviceCount(devInfo.linkedDevices.length)}\n` +
+                            `📌 لم يتم قبوله تلقائياً، بانتظار قرار المشرفين.`,
                             who.mentions
                         );
-                    } catch (err) {
-                        console.log(chalk.yellow(`[JOIN GUARD] تعذر رفض رابط الجهاز ${pure}: ${err?.message || err}`));
                     }
-                } else {
-                    // لا يُقبل تلقائياً — يُترك معلقاً للمشرفين مع تنبيه للقروب الرئيسي
-                    await notifyMainGroup(
-                        sock,
-                        `⚠️ *طلب انضمام معلق (لديه جهاز مرتبط)*\n\n` +
-                        `🏷️ القروب: ${groupName}\n` +
-                        `👤 العضو: ${who.label}\n` +
-                        `💻 أجهزة مرتبطة: ${formatArabicDeviceCount(devInfo.linkedDevices.length)}\n` +
-                        `📌 لم يتم قبوله تلقائياً، بانتظار قرار المشرفين.`,
-                        who.mentions
-                    );
+                    return;
                 }
-                return;
+                // «قروب الأمان»: لا رفض ولا تعليق بسبب الأجهزة؛ يُترك للقبول العام أو المشرف.
             }
 
             // ليس رابط أي جهاز (الهاتف الرئيسي فقط) + autoApproveNoDevice مفعّل → قبول تلقائي فوري!
@@ -456,6 +465,11 @@ async function directJoinHandler(sock, event) {
         // أي حدث دخول في قروب محمي يجعل المسح الدوري يغطيه دون انتظار رسالة.
         if (botLink.enabled) activateGroup(groupId, sock);
 
+        // أبقِ ذاكرة أعضاء «قروب الأمان» محدثة (مُقيَّدة بمهلة)، واعرف هل هذا هو قروب الأمان.
+        await refreshSafeGroupMembers(sock).catch(() => {});
+        const safeGroupId = getSafeGroupId();
+        const inSafeGroup = Boolean(safeGroupId) && groupId === safeGroupId;
+
         const participants = Array.isArray(event.participants) ? event.participants : [];
         if (!participants.length) return;
 
@@ -478,6 +492,8 @@ async function directJoinHandler(sock, event) {
 
             // على حدث الدخول فقط: هؤلاء وافدون جدد بالفعل، لا فحص رجعي للقدامى.
             rememberMembers(groupId, [info.jid, info.pn].filter(Boolean));
+            // الداخل إلى «قروب الأمان» يصبح معفى فوراً في كل القروبات.
+            if (inSafeGroup) addSafeGroupMember([info.jid, info.pn, info.lid].filter(Boolean));
 
             if (guard.enabled) {
                 const check = inspectCandidate([info.jid, info.pn]);
@@ -508,8 +524,9 @@ async function directJoinHandler(sock, event) {
                 // خط أساس أجهزة الوافد لحظة الدخول: لا يُطرد بسببها لاحقاً،
                 // بل فقط إن أضاف جهازاً جديداً بعد الدخول (kickOnNewDevice).
                 if (verified) setDeviceBaseline(groupId, info.pure, devices);
-                // المستثنى بـ«.سكيب» يدخل ولا يُطرد حتى لو كان جهازه مرتبطاً.
-                const exemptFromKick = isSkippedMember(groupId, [info.jid, info.pn].filter(Boolean));
+                // المستثنى بـ«.سكيب» أو الداخل إلى «قروب الأمان» لا يُطرد حتى لو كان جهازه مرتبطاً.
+                const exemptFromKick = inSafeGroup
+                    || isSkippedMember(groupId, [info.jid, info.pn].filter(Boolean));
                 if (!exemptFromKick && botLink.kickOnApproval && devices.length) {
                     const { isAdmin, verified } = await isGroupAdminFast(sock, groupId, [info.jid, info.pn].filter(Boolean));
                     if (!isAdmin && verified) {
@@ -1442,7 +1459,6 @@ async function execute({ sock, msg, args }) {
     const chatId = msg.key.remoteJid;
     const rawText = extractMessageInput(msg);
     const firstWord = rawText.split(/\s+/)[0]?.replace(/^[^\u0600-\u06FFa-zA-Z0-9_]+/, '').toLowerCase() || '';
-
     if (firstWord === 'حظر') {
         return handleBlacklistCommand(sock, msg, args, chatId, false);
     }

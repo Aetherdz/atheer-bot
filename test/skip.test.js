@@ -39,6 +39,14 @@ const {
     setBotLinkGroupSetting,
     setDeviceBaseline,
     resetBotLinkRuntime,
+    getSafetyMembers,
+    clearSafetyMembers,
+    getSafeGroupId,
+    setSafeGroupId,
+    clearSafeGroupId,
+    setSafeGroupMembers,
+    removeSafeGroupMember,
+    isSafeGroupMember,
 } = botLink;
 
 test.after(() => {
@@ -176,4 +184,77 @@ test('«.سكيب» يعرض رابطي الأجهزة مرقّمين ثم «.س
     guard.clearDeviceCheckCache();
     await skipPlugin.execute({ sock, msg, args: ['اعضاء'], sender });
     assert.match(sock.sends.at(-1)?.payload?.text || '', /نظيف|لا يوجد من ربط/);
+});
+
+test('رقم الأمان يُضاف بإرساله في «.سكيب» ويُعفي صاحبه في كل القروبات', async () => {
+    const dm = '213550000777@s.whatsapp.net';
+    const member = '213550000101';
+    const gid = '120363000000002005@g.us';
+    clearSafetyMembers();
+    const sock = makeSock({ devicesByNumber: { [member]: [0, 4] } });
+    const msg = { key: { remoteJid: dm, fromMe: true }, message: { conversation: `.سكيب ${member}` } };
+
+    await skipPlugin.execute({ sock, msg, args: [member], sender: {} });
+    assert.deepEqual(getSafetyMembers(), [member], 'الرقم أُضيف إلى قائمة الأمان');
+    assert.equal(isSkippedMember(gid, [`${member}@s.whatsapp.net`]), true, 'معفى في أي قروب');
+
+    // لا يطرد في فحص قسري لقروب آخر.
+    setBotLinkGroupSetting(gid, 'enabled', true);
+    const forced = await antiBot.scanGroupForLinkedBots(sock, gid, 'force');
+    assert.equal(forced.found.some((entry) => entry.pure === member), false);
+    assert.equal(sock.kicks.length, 0, 'لا طرد لرقم الأمان');
+
+    // الإزالة تُعيده للحماية العادية.
+    const removeMsg = { key: { remoteJid: dm, fromMe: true }, message: { conversation: `.سكيب ازالة ${member}` } };
+    await skipPlugin.execute({ sock, msg: removeMsg, args: ['ازالة', member], sender: {} });
+    assert.deepEqual(getSafetyMembers(), []);
+    assert.equal(isSkippedMember(gid, [`${member}@s.whatsapp.net`]), false);
+    clearSafetyMembers();
+});
+
+test('«.سكيب قروب <jid>» يعيّن قروب الأمان ويحمي أعضائه في القروبات الأخرى', async () => {
+    const dm = '213550000777@s.whatsapp.net';
+    const safeGroup = '120363000000002006@g.us';
+    const otherGroup = '120363000000002007@g.us';
+    const sock = makeSock();
+    const msg = { key: { remoteJid: dm, fromMe: true }, message: { conversation: `.سكيب قروب ${safeGroup}` } };
+
+    await skipPlugin.execute({ sock, msg, args: ['قروب', safeGroup], sender: {} });
+    assert.equal(getSafeGroupId(), safeGroup, 'حُفظ قروب الأمان');
+    assert.equal(isSafeGroupMember(['213550000101']), true, 'أعضاؤه صاروا معفيّين');
+    assert.equal(isSkippedMember(otherGroup, ['213550000101@s.whatsapp.net']), true, 'الإعفاء يمتد لقروب آخر');
+
+    // الخروج من قروب الأمان يُلغي الإعفاء.
+    removeSafeGroupMember('213550000101');
+    assert.equal(isSkippedMember(otherGroup, ['213550000101@s.whatsapp.net']), false);
+
+    clearSafeGroupId();
+    setSafeGroupMembers([]);
+});
+
+test('عضو قروب الأمان يدخل أي قروب بجهاز مرتبط دون طرد، ويُسجَّل في القائمة', async () => {
+    const safeGroup = '120363000000002008@g.us';
+    const otherGroup = '120363000000002009@g.us';
+    const member = '213550000101@s.whatsapp.net';
+    setSafeGroupId(safeGroup);
+    setSafeGroupMembers([]);
+
+    // بيانات القروب المُعاد جلبها بعد التحديث تضم العضو الجديد.
+    const sock = makeSock({ devicesByNumber: { '213550000101': [0, 8] } });
+    const baseMetadata = sock.groupMetadata.bind(sock);
+    sock.groupMetadata = async (jid) => {
+        const meta = await baseMetadata(jid);
+        if (jid !== safeGroup) return meta;
+        return { ...meta, participants: [...meta.participants, { id: member, admin: null }] };
+    };
+    setBotLinkGroupSetting(otherGroup, 'enabled', true);
+    setBotLinkGroupSetting(otherGroup, 'kickOnApproval', true);
+
+    await addHandler(sock, { id: safeGroup, action: 'add', participants: [member] });
+    assert.equal(sock.kicks.length, 0, 'الداخل إلى قروب الأمان لا يُطرد');
+    assert.equal(isSafeGroupMember([member]), true, 'أُضيف إلى أعضاء قروب الأمان');
+    assert.equal(isSkippedMember(otherGroup, [member]), true, 'معفى في القروبات الأخرى أيضاً');
+
+    clearSafeGroupId();
+    setSafeGroupMembers([]);
 });

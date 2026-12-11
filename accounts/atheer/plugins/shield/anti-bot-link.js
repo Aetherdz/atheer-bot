@@ -40,6 +40,7 @@ import {
     deactivateGroup,
     getActiveGroups,
     isSkippedMember,
+    refreshSafeGroupMembers,
 } from '../../core/botLinkProtection.js';
 import { startAtheerLoader, progressBar, sendInteractiveCard, quickButton, kvRow, statusMark, formatArabicDeviceCount } from '../../core/ui.js';
 
@@ -282,6 +283,8 @@ async function messageHandler(sock, msg) {
 /* ========================================================================== */
 
 async function scanGroupForLinkedBots(sock, chatId, mode = 'auto') {
+    // تحديث أعضاء «قروب الأمان» (مُقيَّد بمهلة) ليُعفوا في المسح الدوري أيضاً.
+    await refreshSafeGroupMembers(sock).catch(() => {});
     const meta = await getCachedGroupMetadata(sock, chatId);
     const participants = Array.isArray(meta?.participants) ? meta.participants : [];
     const botPure = normalizePureId(sock?.user?.id);

@@ -19,14 +19,14 @@ test('يختار الحزمة المصدرية الحقيقية بدل تخمي�
 });
 
 test('يقبل الأسماء غير القياسية التي كانت تُسبب 404', () => {
-    const onlyReady = [asset('atheer-bot-v2.4.37-ready.zip')];
-    assert.equal(src.pickReleaseAsset(onlyReady, 'v2.4.37').name, 'atheer-bot-v2.4.37-ready.zip');
+    const onlyReady = [asset('atheer-bot-v2.4.38-ready.zip')];
+    assert.equal(src.pickReleaseAsset(onlyReady, 'v2.4.38').name, 'atheer-bot-v2.4.38-ready.zip');
 
-    const prefixed = [asset('atheer-bot-2.4.37.zip')];
-    assert.equal(src.pickReleaseAsset(prefixed, '2.4.37').name, 'atheer-bot-2.4.37.zip');
+    const prefixed = [asset('atheer-bot-2.4.38.zip')];
+    assert.equal(src.pickReleaseAsset(prefixed, '2.4.38').name, 'atheer-bot-2.4.38.zip');
 
-    const plain = [asset('v2.4.37.zip')];
-    assert.equal(src.pickReleaseAsset(plain, 'v2.4.37').name, 'v2.4.37.zip');
+    const plain = [asset('v2.4.38.zip')];
+    assert.equal(src.pickReleaseAsset(plain, 'v2.4.38').name, 'v2.4.38.zip');
 });
 
 test('لا يختار أصلاً من إصدار آخر ولا يرجع شيئاً بلا أصول', () => {
@@ -46,24 +46,24 @@ test('أسماء المرشحات تغطي الصيغتين المصدرية و�
 });
 
 test('مقارنة الإصدارات: لا تحديث للأسفل ولا عند التساوي', () => {
-    assert.equal(src.compareVersions('2.4.37', '2.4.32'), 1);
-    assert.equal(src.compareVersions('2.4.32', '2.4.37'), -1);
+    assert.equal(src.compareVersions('2.4.38', '2.4.32'), 1);
+    assert.equal(src.compareVersions('2.4.32', '2.4.38'), -1);
     assert.equal(src.compareVersions('v2.4.32', '2.4.32'), 0);
     assert.equal(src.compareVersions('2.5.0', '2.4.99'), 1);
     assert.equal(src.compareVersions('2.4.32', '2.4.32-beta'), 1, 'النهائي أحدث من التجريبي');
     assert.equal(src.isNewerVersion('2.4.32', '2.4.32'), false);
     assert.equal(src.isNewerVersion('2.4.31', '2.4.32'), false, 'لا رجوع للخلف');
-    assert.equal(src.isNewerVersion('2.4.37', '2.4.32'), true);
+    assert.equal(src.isNewerVersion('2.4.38', '2.4.32'), true);
     assert.equal(src.isNewerVersion('', '2.4.32'), false);
 });
 
 test('روابط التنزيل تُبنى من الوسم أو من latest', () => {
     assert.equal(
-        src.tagDownloadUrl('v2.4.37', 'atheer-bot-v2.4.37.zip'),
-        'https://github.com/Aetherdz/atheer-bot/releases/download/v2.4.37/atheer-bot-v2.4.37.zip'
+        src.tagDownloadUrl('v2.4.38', 'atheer-bot-v2.4.38.zip'),
+        'https://github.com/Aetherdz/atheer-bot/releases/download/v2.4.38/atheer-bot-v2.4.38.zip'
     );
     assert.equal(
-        src.latestDownloadUrl('atheer-bot-v2.4.37.zip'),
-        'https://github.com/Aetherdz/atheer-bot/releases/latest/download/atheer-bot-v2.4.37.zip'
+        src.latestDownloadUrl('atheer-bot-v2.4.38.zip'),
+        'https://github.com/Aetherdz/atheer-bot/releases/latest/download/atheer-bot-v2.4.38.zip'
     );
 });
