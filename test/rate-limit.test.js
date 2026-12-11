@@ -5,7 +5,7 @@
 //    - توقف فحص الأجهزة مبكراً عند انقطاع الاتصال بدل مضاعفة الحظر.
 //    - ألا يقول الفحص «القروب نظيف» إذا لم يكتمل بسبب ضغط الطلبات.
 //    - سقف الطلبات لكل نافذة زمنية (يمنع أي دفعة تتجاوز السرعة الآمنة).
-//    - مسح القروبات الكبيرة على شرائح متناوبة بدل دفعة واحدة لكل الأعضاء.
+//    - إعادة استخدام نتيجة فحص الأجهزة داخل المدة بدل تكرار الطلب.
 // ══════════════════════════════════════════════════════════════════════════════
 
 import test from 'node:test';
@@ -110,38 +110,6 @@ test('سقف الطلبات: الزائد عن النافذة ينتظر دور�
         stamps[2] - stamps[0] >= 350,
         `الطلب الثالث انتظر النافذة (${stamps[2] - stamps[0]}ms)`
     );
-});
-
-test('قروب كبير: المسح الدوري يفحص شرائح متناوبة بدل كل الأعضاء دفعة واحدة', async () => {
-    botLink.resetBotLinkRuntime();
-    guard.clearDeviceCheckCache();
-
-    const members = Array.from({ length: 5 }, (_, i) => ({
-        id: `21351000000${i}@s.whatsapp.net`,
-        admin: null,
-    }));
-    let usyncCalls = 0;
-    const sock = {
-        user: { id: BOT_ID },
-        groupMetadata: async (jid) => ({ id: jid, subject: 'قروب كبير', participants: members }),
-        getUSyncDevices: async (chunk) => {
-            usyncCalls += 1;
-            return chunk.map((jid) => `${String(jid).split('@')[0]}:0@s.whatsapp.net`);
-        },
-    };
-
-    const first = await scanGroupForLinkedBots(sock, BIG_GROUP, 'report', { limit: 2 });
-    assert.equal(first.scanned, 2, 'الشريحة الأولى عضوان فقط');
-    assert.equal(first.checked.length, 2);
-    assert.equal(usyncCalls, 1, 'طلب USync واحد للشريحة');
-
-    const second = await scanGroupForLinkedBots(sock, BIG_GROUP, 'report', { limit: 2 });
-    assert.equal(second.scanned, 2);
-    assert.ok(
-        !second.checked.some((pure) => first.checked.includes(pure)),
-        'الشريحة الثانية لا تكرر أعضاء الأولى'
-    );
-    botLink.resetBotLinkRuntime();
 });
 
 test('المسح الدوري يعيد استخدام نتيجة الفحص داخل المدة بدل تكرار الطلب', async () => {

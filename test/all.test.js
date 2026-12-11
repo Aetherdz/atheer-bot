@@ -1,5 +1,5 @@
 // ══════════════════════════════════════════════════════════════════════════════
-//  all.test.js — مدخل واحد يشغّل كل اختبارات v2.4.40 في عملية واحدة بالتسلسل
+//  all.test.js — مدخل واحد يشغّل كل اختبارات v2.4.41 في عملية واحدة بالتسلسل
 //  (حماية protection.json/owners.json من كتابة متوازية بين عمليات الاختبار)
 // ══════════════════════════════════════════════════════════════════════════════
 
@@ -18,6 +18,7 @@ import './mode-state.test.js';
 import './bot-control.test.js';
 import './scan-report.test.js';
 import './rate-limit.test.js';
+import './scan-skip.test.js';
 import './device-notice.test.js';
 import './menu-decor.test.js';
 import './anti-bot-immediate.test.js';

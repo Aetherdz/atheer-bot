@@ -31,6 +31,10 @@ export const DEFAULT_CONFIG = {
   disabledGroups: {},
   // قروبات أوقف المستخدم البوت فيها كلياً (لا أوامر ولا حماية ولا ردود).
   stoppedGroups: {},
+  // قروبات متخطاة كلياً من فحص الأجهزة المرتبطة: { jid: { enabled, name } }
+  scanSkip: {
+    groups: {},
+  },
   antiContact: {
     enabled: true,
     exemptAdmins: true,
@@ -323,6 +327,54 @@ export function getStoppedGroups() {
   const map = cfg?.stoppedGroups;
   if (!isPlainObject(map)) return [];
   return Object.keys(map).filter((jid) => Boolean(map[jid]));
+}
+
+/* -------------------------------------------------------------------------- */
+/*                    تخطي القروبات من فحص الأجهزة                            */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * هل هذا القروب متخطى كلياً من فحص الأجهزة؟
+ * القروب المتخطى لا يُفحص دورياً ولا عند الدخول ولا بالأمر اليدوي.
+ */
+export function isGroupScanSkipped(chatId) {
+  const cfg = getProtectionConfig();
+  const map = cfg?.scanSkip?.groups;
+  const key = chatId === null || chatId === undefined ? '' : String(chatId).trim();
+  if (!key || !isPlainObject(map)) return false;
+  const entry = map[key];
+  if (isPlainObject(entry)) return Boolean(entry.enabled);
+  return Boolean(entry);
+}
+
+/** تخطي/إلغاء تخطي قروب واحد مع حفظ اسمه للعرض. */
+export function setGroupScanSkipped(chatId, skipped, name = '') {
+  const key = chatId === null || chatId === undefined ? '' : String(chatId).trim();
+  if (!key) return Boolean(skipped);
+  const value = Boolean(skipped);
+  updateProtectionConfig((cfg) => {
+    if (!isPlainObject(cfg.scanSkip)) cfg.scanSkip = { groups: {} };
+    if (!isPlainObject(cfg.scanSkip.groups)) cfg.scanSkip.groups = {};
+    const previous = isPlainObject(cfg.scanSkip.groups[key]) ? cfg.scanSkip.groups[key] : {};
+    cfg.scanSkip.groups[key] = {
+      enabled: value,
+      // false بدل الحذف: الدمج العميق لا يحذف المفاتيح.
+      name: String(name || previous.name || ''),
+    };
+  });
+  return value;
+}
+
+/** كل القروبات المتخطاة حالياً مع أسمائها. */
+export function getSkippedScanGroups() {
+  const map = getProtectionConfig()?.scanSkip?.groups;
+  if (!isPlainObject(map)) return [];
+  return Object.entries(map)
+    .filter(([, entry]) => (isPlainObject(entry) ? Boolean(entry.enabled) : Boolean(entry)))
+    .map(([jid, entry]) => ({
+      jid,
+      name: String((isPlainObject(entry) && entry.name) || ''),
+    }));
 }
 
 /* -------------------------------------------------------------------------- */

@@ -6,6 +6,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { getCachedGroupMetadata, getParticipatingGroups, isRateLimitError } from '../../engine/waCache.js';
+import { isGroupScanSkipped } from '../../core/protectionConfig.js';
 import { resolveIdentityAsync, getLinkedDevicesBatch, pureId } from '../../core/identity.js';
 import { rememberFromParticipants } from '../../core/lid-map.js';
 import { formatMention } from '../../core/mentions.js';
@@ -69,6 +70,11 @@ async function scan(sock, chat, group, msg) {
 }
 
 async function runScan(sock, chat, group, msg) {
+    if (isGroupScanSkipped(group)) {
+        return sock.sendMessage(chat, {
+            text: '⛔ هذا القروب متخطى من فحص الأجهزة، فلا يُفحص نهائياً.\nلإعادته: `.تخطي` ثم اختر القروب، أو `.تخطي حذف` داخل القروب.',
+        }, { quoted: msg });
+    }
     const loader = await startAtheerLoader(sock, chat, 'فحص الأجهزة.', 'جمع أعضاء القروب', msg, 25);
     try {
         const meta = await getCachedGroupMetadata(sock, group);
@@ -203,9 +209,10 @@ export default {
                 title: `القروبات ${i + 1}-${Math.min(i + 10, shown.length)}`,
                 rows: shown.slice(i, i + 10).map((group, offset) => ({
                     // اسم كامل بلا قطع من طرفنا، والقائمة الكاملة في نص البطاقة.
-                    title: `${i + offset + 1}. ${group.name}`,
+                    // القروب المتخطى «.تخطي» يظهر بعلامة حتى لا يُحسب ظهوره خطأً.
+                    title: `${isGroupScanSkipped(group.jid) ? '⛔ ' : ''}${i + offset + 1}. ${group.name}`,
                     // الوصف يحمل الاسم الكامل لأن عنوان الزر محدود في واتساب.
-                    description: group.name,
+                    description: isGroupScanSkipped(group.jid) ? `متخطى من الفحص — ${group.name}` : group.name,
                     id: `.كشف ${group.jid}`,
                 })),
             });

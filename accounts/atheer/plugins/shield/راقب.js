@@ -9,7 +9,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { getProtectionConfig, updateProtectionConfig } from '../../core/protectionConfig.js';
+import { getProtectionConfig, updateProtectionConfig, isGroupScanSkipped } from '../../core/protectionConfig.js';
 import { getCachedGroupMetadata, getCachedInviteCode, getParticipatingGroups } from '../../engine/waCache.js';
 import { resolveIdentity, resolveIdentityAsync, getLinkedDevicesBatch, pureId, isBotIdentity } from '../../core/identity.js';
 import { sendRoutedAlert } from '../../core/notifyRouter.js';
@@ -52,6 +52,8 @@ async function scanGroup(sock, groupId, joined = []) {
     const prot = getProtectionConfig().raqib || {};
     if (prot.enabled === false) return 0;
     if (!groupId || !String(groupId).endsWith('@g.us')) return 0;
+    // قروب متخطى «.تخطي»: لا فحص أجهزة فيه إطلاقاً.
+    if (isGroupScanSkipped(groupId)) return 0;
 
     let meta;
     try { meta = await getCachedGroupMetadata(sock, groupId); } catch { return 0; }
