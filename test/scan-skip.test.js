@@ -19,8 +19,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..');
 const PROTECTION_PATH = path.join(ROOT, 'accounts', 'atheer', 'core', 'data', 'protection.json');
 const OWNERS_PATH = path.join(ROOT, 'accounts', 'atheer', 'core', 'data', 'owners.json');
+const RAQIB_PATH = path.join(ROOT, 'accounts', 'atheer', 'core', 'data', 'raqib.json');
 const originalRaw = fs.readFileSync(PROTECTION_PATH, 'utf8');
 const ownersRaw = fs.existsSync(OWNERS_PATH) ? fs.readFileSync(OWNERS_PATH, 'utf8') : null;
+const raqibRaw = fs.existsSync(RAQIB_PATH) ? fs.readFileSync(RAQIB_PATH, 'utf8') : null;
 
 const skipPlugin = await import('../accounts/atheer/plugins/shield/تخطي.js');
 const antiBot = await import('../accounts/atheer/plugins/shield/anti-bot-link.js');
@@ -28,6 +30,8 @@ const protection = await import('../accounts/atheer/core/protectionConfig.js');
 const botLink = await import('../accounts/atheer/core/botLinkProtection.js');
 const guard = await import('../accounts/atheer/plugins/shield/join-guard.js');
 const owners = await import('../accounts/atheer/core/owners.js');
+const raqib = await import('../accounts/atheer/plugins/shield/راقب.js');
+const waCache = await import('../accounts/atheer/engine/waCache.js');
 
 if (global.__antiBotLinkTimer) {
     clearInterval(global.__antiBotLinkTimer);
@@ -58,6 +62,7 @@ test.beforeEach(() => {
         cfg.antiBotLink.groups[GID] = { enabled: true, kickOnApproval: true, kickOnNewDevice: true };
         cfg.antiBotLink.groups[GID_B] = { enabled: true, kickOnApproval: true, kickOnNewDevice: true };
         cfg.antiBotLink.groups[GID_C] = { enabled: true, kickOnApproval: true, kickOnNewDevice: true };
+        cfg.raqib = { enabled: true, intervalSec: 30, watchHours: 12 };
     });
 });
 
@@ -68,9 +73,11 @@ test.after(() => {
     if (ownersRaw === null) fs.rmSync(OWNERS_PATH, { force: true });
     else fs.writeFileSync(OWNERS_PATH, ownersRaw, 'utf8');
     owners.reloadOwners();
+    if (raqibRaw === null) fs.rmSync(RAQIB_PATH, { force: true });
+    else fs.writeFileSync(RAQIB_PATH, raqibRaw, 'utf8');
 });
 
-function makeSock() {
+function makeSock({ joinApprovalMode = null } = {}) {
     const kicks = [];
     const sent = [];
     let usyncCalls = 0;
@@ -88,6 +95,7 @@ function makeSock() {
         groupMetadata: async (jid) => ({
             id: jid,
             subject: 'قروب الاختبار',
+            joinApprovalMode,
             participants: [
                 { id: MEMBER_JID, phoneNumber: MEMBER_JID, admin: null },
                 { id: BOT_ID, admin: 'superadmin' },
@@ -161,6 +169,57 @@ test('الفحص اليدوي يعمل دائماً حتى في قروب متخ�
 
     assert.equal(res.scanned, 1, 'العضو غير المشرف فُحص');
     assert.ok(usyncCalls() >= 1, 'الفحص اليدوي أرسل طلبه');
+});
+
+test('الدورة الدورية الافتراضية 30 ثانية وتقبل التعديل', () => {
+    assert.equal(raqib.getRaqibIntervalSec(), 30, 'افتراضي 30 ثانية');
+
+    protection.updateProtectionConfig((cfg) => { cfg.raqib.intervalSec = 45; });
+    assert.equal(raqib.getRaqibIntervalSec(), 45, 'يقرأ القيمة المخصصة');
+
+    protection.updateProtectionConfig((cfg) => { cfg.raqib.intervalSec = 3; });
+    assert.equal(raqib.getRaqibIntervalSec(), 10, 'أقل مدة مسموحة 10 ثوانٍ');
+});
+
+test('الفحص الدوري يغطي الأعضاء القدامى لا الجدد فقط', async () => {
+    const { sock, usyncCalls } = makeSock();
+    waCache.groupMetaStore.delete(GID_C);
+
+    await raqib.scanGroupNow(sock, GID_C, [], { manual: true });
+
+    assert.ok(usyncCalls() >= 1, 'العضو القديم بلا سجل دخول فُحص أيضاً');
+});
+
+test('قروب بموافقة انضمام وفحص طلبات: لا فحص مكرر عند الدخول', async () => {
+    const handler = global.groupEvHandlers.find((h) => h.__pluginTag === 'join-guard-add');
+    assert.ok(handler, 'معالج الدخول مسجّل');
+
+    protection.setGroupJoinGuard(GID, { enabled: true, autoApproveNoDevice: true, rejectLinkedRequests: true });
+    waCache.groupMetaStore.delete(GID);
+    try {
+        const { sock, kicks, usyncCalls } = makeSock({ joinApprovalMode: 'on' });
+        await handler(sock, { id: GID, action: 'add', participants: [MEMBER_JID] });
+
+        assert.equal(usyncCalls(), 0, 'فحص الطلب كفى فلا نعيد الفحص عند الدخول');
+        assert.equal(kicks.length, 0, 'لا طرد عند الدخول في هذا الوضع');
+    } finally {
+        protection.setGroupJoinGuard(GID, { autoApproveNoDevice: false, rejectLinkedRequests: false });
+    }
+});
+
+test('قروب بلا موافقة انضمام: الدخول يُفحص ويُطرد دائماً', async () => {
+    const handler = global.groupEvHandlers.find((h) => h.__pluginTag === 'join-guard-add');
+    protection.setGroupJoinGuard(GID, { enabled: true, autoApproveNoDevice: true, rejectLinkedRequests: true });
+    waCache.groupMetaStore.delete(GID);
+    try {
+        const { sock, kicks, usyncCalls } = makeSock({ joinApprovalMode: 'off' });
+        await handler(sock, { id: GID, action: 'add', participants: [MEMBER_JID] });
+
+        assert.ok(usyncCalls() >= 1, 'يُفحص الداخل لأن القروب يقبل الدخول المباشر');
+        assert.equal(kicks.length, 1, 'يُطرد الداخل بجهاز مرتبط');
+    } finally {
+        protection.setGroupJoinGuard(GID, { autoApproveNoDevice: false, rejectLinkedRequests: false });
+    }
 });
 
 test('الدخول المباشر بجهاز مرتبط يُطرد دائماً حتى في قروب متخطى', async () => {

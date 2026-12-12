@@ -1,7 +1,8 @@
 // ══════════════════════════════════════════════════════════════════════════════
 //  راقب.js — رقيب الدخول والأجهزة المرتبطة (Atheer v2.4)
+//  - فحص دوري كل 30 ثانية لكل القروبات وكل الأعضاء (يتوقف في قروب «.تخطي»)
+//  - الفحص اليدوي «.راقب فحص» يعمل دائماً حتى في قروب متخطى
 //  - أول فحص لكل قروب يسجل قاعدة مرجعية بصمت (بدون إشعارات للقدامى)
-//  - يراقب الأعضاء الجدد لمدة 12 ساعة (محفوظة على القرص — تصمد بعد الريستارت)
 //  - ينبه فقط عند دخول عضو بجهاز/بوت مرتبط أو عند ربط جهاز جديد بعد الدخول
 //  - يدعم الأرقام (@s.whatsapp.net) و @lid ويوزرات واتساب (@username)
 // ══════════════════════════════════════════════════════════════════════════════
@@ -48,6 +49,17 @@ function normalizeDeviceIds(values) {
         .sort((a, b) => a - b);
 }
 
+const DEFAULT_INTERVAL_SEC = 30;
+const MIN_INTERVAL_SEC = 10;
+const IN_TESTS = Boolean(process.env.NODE_TEST_CONTEXT);
+
+/** مدة الدورة الدورية بالثواني: 30 افتراضياً، وأقل قيمة مسموحة 10. */
+export function getRaqibIntervalSec() {
+    const value = Number(getProtectionConfig().raqib?.intervalSec);
+    if (Number.isFinite(value) && value > 0) return Math.max(MIN_INTERVAL_SEC, Math.round(value));
+    return DEFAULT_INTERVAL_SEC;
+}
+
 async function scanGroup(sock, groupId, joined = [], { manual = false } = {}) {
     const prot = getProtectionConfig().raqib || {};
     if (prot.enabled === false) return 0;
@@ -58,16 +70,15 @@ async function scanGroup(sock, groupId, joined = [], { manual = false } = {}) {
     let meta;
     try { meta = await getCachedGroupMetadata(sock, groupId); } catch { return 0; }
 
-    const cutoff = Date.now() - (Number(prot.watchHours) || 12) * 3_600_000;
     const firstScan = !state[`__baseline|${groupId}`];
     const joinedIds = new Set(joined.map((j) => pureId(typeof j === 'string' ? j : (j?.phoneNumber || j?.id || j?.lid))));
 
+    // الفحص الدوري يغطي كل الأعضاء: من لا سجل له يُسجَّل بصمت كخط أساس،
+    // والتنبيه يبقى فقط عند الدخول بجهاز أو عند إضافة جهاز جديد بعد ذلك.
     const people = (meta?.participants || []).filter((p) => {
         const info = resolveIdentity(p, meta);
         const id = pureId(info.pnJid || info.lidJid);
-        if (!id) return false;
-        const record = state[`${groupId}|${id}`];
-        return firstScan || joinedIds.has(id) || (record?.joinedAt >= cutoff);
+        return Boolean(id);
     });
     if (!people.length) {
         state[`__baseline|${groupId}`] = true;
@@ -154,7 +165,7 @@ async function scanGroup(sock, groupId, joined = [], { manual = false } = {}) {
     return alertsSent;
 }
 
-if (global.__raqibTimer) clearInterval(global.__raqibTimer);
+if (global.__raqibTimer) clearTimeout(global.__raqibTimer);
 if (global.groupEvHandlers) global.groupEvHandlers = global.groupEvHandlers.filter((h) => h.__pluginTag !== 'raqib');
 
 const evHandler = async (sock, update) => {
@@ -167,21 +178,45 @@ evHandler.__pluginTag = 'raqib';
 global.groupEvHandlers ||= [];
 global.groupEvHandlers.push(evHandler);
 
-global.__raqibTimer = setInterval(async () => {
+let sweepRunning = false;
+
+async function periodicSweep() {
+    if (sweepRunning) return;
     if (getProtectionConfig().raqib?.enabled === false || !latestSock) return;
+    sweepRunning = true;
     try {
-        const groups = await getParticipatingGroups(latestSock).catch(() => []);
+        const sock = latestSock;
+        const groups = await getParticipatingGroups(sock).catch(() => []);
         for (const entry of groups) {
-            if (String(entry?.jid || '').endsWith('@g.us')) await scanGroup(latestSock, entry.jid);
+            if (getProtectionConfig().raqib?.enabled === false) break;
+            if (String(entry?.jid || '').endsWith('@g.us')) await scanGroup(sock, entry.jid);
         }
-    } catch {}
-}, (Number(getProtectionConfig().raqib?.intervalMin) || 5) * 60_000);
-global.__raqibTimer.unref?.();
+    } catch {} finally {
+        sweepRunning = false;
+    }
+}
+
+/**
+ * دورة ذاتية: تنطلق كل 30 ثانية (قابلة للتعديل من raqib.intervalSec).
+ * ما دامت الدورة السابقة تعمل لا تُطلق دورة جديدة، فلا تتراكم الطلبات
+ * على حساب واتساب ولا تتعارض المسوحات.
+ */
+function scheduleRaqibSweep() {
+    if (IN_TESTS) return;
+    const delayMs = getRaqibIntervalSec() * 1000;
+    global.__raqibTimer = setTimeout(async () => {
+        try { await periodicSweep(); } finally { scheduleRaqibSweep(); }
+    }, delayMs);
+    global.__raqibTimer.unref?.();
+}
+scheduleRaqibSweep();
+
+export { scanGroup as scanGroupNow };
 
 export default {
     Atheer: {
         command: ['راقب', 'رقيب', 'raqib'],
-        description: 'رقيب ربط الأجهزة للأعضاء الجدد (12 ساعة بذاكرة محفوظة)',
+        description: 'رقيب الأجهزة: فحص دوري كل 30 ثانية لكل الأعضاء + تنبيه عند ربط جهاز جديد',
         elite: 'on',
         group: false,
         prv: false,
@@ -217,7 +252,7 @@ export default {
             title: 'رقيب الأجهزة.',
             body:
                 `${kvRow('الـحـالـة', statusMark(enabled))}\n` +
-                `${kvRow('الـمـراقـبـة', `${cfg.watchHours || 12}س · كل ${cfg.intervalMin || 5}د`)}\n` +
+                `${kvRow('الـمـراقـبـة', `كل ${getRaqibIntervalSec()}ث · كل الأعضاء`)}\n` +
                 `${kvRow('الـقـروبـات', trackedGroups || 'الكل')}`,
             buttons: [
                 quickButton(enabled ? 'إيقاف الآن' : 'تشغيل الآن', enabled ? '.راقب ايقاف' : '.راقب تشغيل'),

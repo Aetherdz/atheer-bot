@@ -88,7 +88,7 @@ export const DEFAULT_CONFIG = {
   },
   raqib: {
     enabled: true,
-    intervalMin: 5,
+    intervalSec: 30,
     watchHours: 12,
   },
   antiStatus: {

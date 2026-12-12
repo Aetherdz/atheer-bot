@@ -493,11 +493,19 @@ async function directJoinHandler(sock, event) {
         const botPure = normalizePureId(sock.user?.id);
         let groupName = groupId;
         let memberCount = '';
+        let joinApproval = false;
         try {
             const meta = await getCachedGroupMetadata(sock, groupId);
             if (meta?.subject) groupName = meta.subject;
             if (Array.isArray(meta?.participants)) memberCount = String(meta.participants.length);
+            joinApproval = meta?.joinApprovalMode === 'on' || meta?.joinApprovalMode === true;
         } catch {}
+
+        // قروب يطلب موافقة الانضمام + فحص الأجهزة في مسار الطلبات: العضو فُحص
+        // قبل القبول، فإعادة فحصه عند الدخول طلب USync مكرّر بلا فائدة.
+        // نتخطاه لتخفيف الضغط (الدخول المباشر في قروب بلا طلبات يبقى يُفحص دائماً).
+        const requestDeviceCheck = guard.autoApproveNoDevice || guard.rejectLinkedRequests;
+        const entryScanRedundant = joinApproval && requestDeviceCheck;
 
         const toKick = [];
         const kickLogs = [];
@@ -523,7 +531,7 @@ async function directJoinHandler(sock, event) {
 
             // حماية رابط البوت/الجهاز: طرد الوافد الجديد المرتبط بجهاز فوراً.
             // هذا الفحص دائم ولا يتأثر بـ«.تخطي» (التخطي للفحص التلقائي فقط).
-            if (botLink.enabled) {
+            if (botLink.enabled && !entryScanRedundant) {
                 let devices = [];
                 let verified = false;
                 try {
