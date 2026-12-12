@@ -174,7 +174,7 @@ async function execute({ sock, msg }) {
 
         const body = [
             kvRow('البوت', statusMark(botOn, 'يعمل', 'متوقف')),
-            kvRow('وضع النخبة', statusMark(modeOn, 'مفعّل (النخبة فقط)', 'مفتوح للجميع')),
+            kvRow('وضع النخبة', statusMark(modeOn, 'النخبة فقط', 'الجميع')),
             kvRow('البريفكس', `\`${curPrefix}\``),
             kvRow('اللوق', statusMark(logsOn, 'ظاهر', 'مخفي')),
             kvRow('التقييد', cd.enabled ? `${cd.seconds}ث` : 'مغلق'),
@@ -190,7 +190,7 @@ async function execute({ sock, msg }) {
                         rows: [
                             { title: 'الحماية', id: '1' },
                             { title: 'البوت واللوق', id: '2' },
-                            { title: modeOn ? 'وضع النخبة: إيقاف' : 'وضع النخبة: تشغيل', id: '3' },
+                            { title: modeOn ? 'فتح الأوامر للجميع' : 'قصر الأوامر على النخبة', id: '3' },
                             { title: 'البريفكس', id: '4' },
                             { title: 'الثيمات', id: '5' },
                             { title: 'الحساب', id: '6' },
@@ -484,7 +484,7 @@ async function execute({ sock, msg }) {
         await sendInteractiveCard(sock, chatId, {
             title: 'تحكم البوت واللوق.',
             body:
-                `البوت: ${botOn ? 'يعمل' : 'متوقف'} · وضع النخبة: ${modeOn ? 'مفعّل' : 'للجميع'}\n` +
+                `البوت: ${botOn ? 'يعمل' : 'متوقف'} · وضع النخبة: ${modeOn ? 'النخبة فقط' : 'الجميع'}\n` +
                 `اللوق: ${logsOn ? 'ظاهر' : 'مخفي'} · التقييد: ${cd.enabled ? cd.seconds + 'ث' : 'مغلق'}`,
             buttons: [
                 selectMenuButton('خيارات البوت', [
@@ -492,7 +492,7 @@ async function execute({ sock, msg }) {
                         title: 'تحكم النظام',
                         rows: [
                             { title: botOn ? 'إيقاف البوت' : 'تشغيل البوت', id: '1' },
-                            { title: modeOn ? 'فتح للجميع' : 'للنخبة فقط', id: '2' },
+                            { title: modeOn ? 'فتح الأوامر للجميع' : 'قصر الأوامر على النخبة', id: '2' },
                             { title: logsOn ? 'إخفاء اللوق' : 'إظهار اللوق', id: '4' },
                             { title: cd.enabled ? 'إيقاف التقييد' : 'تشغيل التقييد', id: '5' },
                             { title: 'ريستارت', id: '3' },
@@ -575,7 +575,7 @@ async function execute({ sock, msg }) {
                     await sendSimple(
                         'وضع النخبة.',
                         next === 'on'
-                            ? `${kvRow('الحالة', statusMark(true))}\nالبوت يتجاهل أوامر غير النخبة الآن.`
+                            ? `${kvRow('الحالة', statusMark(true))}\nالبوت يتجاهل أوامر غير النخبة الآن (رقم البوت نخبة دائماً).`
                             : `${kvRow('الحالة', statusMark(false))}\nالكل يستطيع استخدام الأوامر الآن (عدا أوامر النخبة).`
                     );
                     return showMainMenu();

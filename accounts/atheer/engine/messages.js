@@ -12,7 +12,6 @@ import { extractMessageInput, sendInteractiveCard, selectMenuButton, quickButton
 import { isEliteModeOn, isBotEnabled } from "../core/modeState.js";
 import { rawLog, isCommandLogsEnabled } from "../core/logControl.js";
 import { getCommandCooldown, isGroupBotStopped } from "../core/protectionConfig.js";
-import { isGrantedOwner } from "../core/owners.js";
 import { dispatchGroupParticipantsUpdate } from "./groupModerationDispatch.js";
 import { rememberFromKey } from "../core/lid-map.js";
 
@@ -283,6 +282,13 @@ function getEnhancedSock(sock) {
   enhanced.activeListeners = activeListeners;
   enhanced.isElite = async (opts) => {
     const idToCheck = opts?.id || opts;
+    if (typeof idToCheck === "string") {
+      const pure = normalizeJid(idToCheck);
+      const bot = [enhanced.user?.id, enhanced.user?.lid]
+        .map((value) => normalizeJid(value))
+        .filter(Boolean);
+      if (pure && bot.includes(pure)) return true;
+    }
     return elitePro.isElite({ sock: enhanced, id: idToCheck });
   };
 
@@ -673,10 +679,10 @@ async function resolveGroupArg(sock, raw, { adminOnly = false, ids = [] } = {}) 
  *   مع بقاء كل الردود في الخاص.
  * - يبقى الاختيار بالرقم أو بمعرّف القروب مدعوماً كمسار احتياطي.
  */
-async function sendPrivateGroupPicker(sock, chatId, command, msg, prefix, sender = null, isOwner = false, { invalid = null } = {}) {
+async function sendPrivateGroupPicker(sock, chatId, command, msg, prefix, sender = null, canSeeAll = false, { invalid = null } = {}) {
   // .طلبات و.سكيب: كل قروبات البوت بلا شرط عضوية المرسل أو إشرافه فيها.
   // .رابط: الأونر يرى كل القروبات، وغيره يرى قروبات إشرافه فقط.
-  const adminOnly = !isOwner && command === "رابط";
+  const adminOnly = command === "رابط" && !canSeeAll;
   const all = adminOnly
     ? await listAdminGroups(sock, callerIdentityIds(sender, msg, chatId))
     : await listParticipatingGroups(sock);
@@ -818,8 +824,9 @@ async function processSingleMessage(sock, msg) {
     plugins = getPlugins();
   }
 
-  const ownerNumber = configImport.owner ? configImport.owner.toString().replace(/\D/g, "") : "";
-  // أونر أصلي (config) أو أونر ممنوح عبر .اونر — كلاهما يتجاوز الباسورد والنخبة والتقييد.
+  // قائمة النخبة هي مصدر الصلاحية الوحيد. رقم البوت نفسه نخبة دائماً،
+  // أياً كان مصدر الرسالة (هاتفه أو جهاز مرتبط أو ابنه عبر fromMe).
+  const botIds = [BIDS.pn, BIDS.lid].filter(Boolean);
   const senderIds = [
     sender.pn,
     sender.lid,
@@ -830,16 +837,33 @@ async function processSingleMessage(sock, msg) {
     msg.key?.remoteJidPn,
     msg.key?.remoteJid,
   ].filter(Boolean);
-  // جسر هوية المرسل (lid ↔ رقم) قبل فحص الأونر: الأونر قد يُخزَّن برقمه
-  // بينما الخاص يصل بـ lid فقط، فلا يُعرف أونراً ويسقط في مسار الإشراف.
+  // جسر هوية المرسل (lid ↔ رقم) قبل فحص النخبة: العضو قد يُخزَّن برقمه
+  // بينما الخاص يصل بـ lid فقط.
   const bridgedSenderIds = await bridgeSenderIds(sock, senderIds);
   const identityIds = [...new Set([...senderIds, ...bridgedSenderIds])];
-  const isGranted = isGrantedOwner(identityIds);
-  // مطابقة الأونر بالرقم الصرف عبر كل صيغ المعرّف (pn/lid/device) لا بصيغة واحدة فقط.
-  const isOwner = isGranted || Boolean(ownerNumber && identityIds.some((id) => normalizeJid(id) === ownerNumber));
+  const isBotNumber = msg.key.fromMe
+    || botIds.some((botId) => identityIds.some((id) => normalizeJid(id) === normalizeJid(botId)));
 
-  // ── تقييد ردود البوت (Cooldown) لمنع سبام الأوامر و 429 (يستثني الأونر والبوت) ──
-  if (!msg.key.fromMe && !isOwner) {
+  let senderIsElite = isBotNumber;
+  if (!senderIsElite) {
+    // جرّب الـ lid أولاً (بحث فوري في القائمة) ثم الرقم، حتى تُعرَف النخبة
+    // التي لا يظهر رقمها إطلاقاً (مستخدمون بـ @lid فقط).
+    const eliteCandidates = [];
+    if (sender.lid && String(sender.lid).endsWith("@lid")) eliteCandidates.push(sender.lid);
+    if (sender.pn) eliteCandidates.push(sender.pn);
+    if (sender.lid && !String(sender.lid).endsWith("@lid")) eliteCandidates.push(sender.lid);
+    for (const candidate of eliteCandidates) {
+      try {
+        if (await sock.isElite({ sock, id: candidate })) {
+          senderIsElite = true;
+          break;
+        }
+      } catch (e) {}
+    }
+  }
+
+  // ── تقييد ردود البوت (Cooldown) لمنع سبام الأوامر و 429 (يستثني النخبة ورقم البوت) ──
+  if (!msg.key.fromMe && !senderIsElite) {
     const cd = getCommandCooldown();
     // ضغطات الأزرار إجراء مقصود لمرة واحدة: لا تُحجب بمهلة الأوامر.
     if (cd.enabled && !isButtonReply) {
@@ -858,25 +882,7 @@ async function processSingleMessage(sock, msg) {
     }
   }
 
-  let senderIsElite = isGranted;
-  if (!senderIsElite) {
-    // جرّب الـ lid أولاً (بحث فوري في القائمة) ثم الرقم، حتى تُعرَف النخبة
-    // التي لا يظهر رقمها إطلاقاً (مستخدمون بـ @lid فقط).
-    const eliteCandidates = [];
-    if (sender.lid && String(sender.lid).endsWith("@lid")) eliteCandidates.push(sender.lid);
-    if (sender.pn) eliteCandidates.push(sender.pn);
-    if (sender.lid && !String(sender.lid).endsWith("@lid")) eliteCandidates.push(sender.lid);
-    for (const candidate of eliteCandidates) {
-      try {
-        if (await sock.isElite({ sock, id: candidate })) {
-          senderIsElite = true;
-          break;
-        }
-      } catch (e) {}
-    }
-  }
-
-  const senderRole = msg.key.fromMe ? "BOT" : isOwner ? "OWNER" : "USER";
+  const senderRole = msg.key.fromMe ? "BOT" : senderIsElite ? "ELITE" : "USER";
   const eliteStatus = senderIsElite ? "YES" : "NO";
   const locationType = isGroup ? "GROUP" : "PRIVATE";
 
@@ -885,7 +891,7 @@ async function processSingleMessage(sock, msg) {
   // قراءة مباشرة من config.js في كل أمر: لا كاش ولا تأخير بعد .وضع on/off.
   if (!isBotEnabled() && command !== "اعدادات") {
     ignoreReason = "BOT : OFF = IGNORED";
-  } else if (isEliteModeOn() && !senderIsElite && !msg.key.fromMe && !isOwner) {
+  } else if (isEliteModeOn() && !senderIsElite && !msg.key.fromMe) {
     ignoreReason = "MODE : ON = IGNORED";
   }
 
@@ -903,9 +909,9 @@ ELITE  : ${eliteStatus}`;
   logDetails += `\n__________________`;
 
   const ts = new Date().toTimeString().slice(0, 8);
-  const roleTag = senderRole === "OWNER"
-    ? chalk.bgHex("#7C3AED").white.bold(" OWNER ")
-    : (senderRole === "BOT" ? chalk.bgHex("#0284C7").white.bold(" BOT ") : chalk.bgHex("#334155").white(" USER "));
+  const roleTag = senderRole === "BOT"
+    ? chalk.bgHex("#0284C7").white.bold(" BOT ")
+    : (senderRole === "ELITE" ? chalk.bgHex("#7C3AED").white.bold(" ELITE ") : chalk.bgHex("#334155").white(" USER "));
   const locTag = isGroup ? chalk.hex("#38BDF8")("GRP") : chalk.hex("#A78BFA")("PRV");
   const eliteTag = senderIsElite ? chalk.hex("#34D399")("ELITE") : chalk.hex("#64748B")("STD");
   if (isCommandLogsEnabled()) {
@@ -922,9 +928,9 @@ ELITE  : ${eliteStatus}`;
   if (ignoreReason) return;
 
   // البوت موقوف في هذا القروب: تجاهل صامت تام لكل الأوامر، إلا أمر .بوت
-  // للأونر/النخبة حتى يستطيعوا تشغيله من جديد.
+  // للنخبة حتى يستطيعوا تشغيله من جديد.
   if (isGroup && isGroupBotStopped(chatId)) {
-    const canControl = BOT_CONTROL_COMMANDS.has(command) && (msg.key.fromMe || isOwner || senderIsElite);
+    const canControl = BOT_CONTROL_COMMANDS.has(command) && (msg.key.fromMe || senderIsElite);
     if (!canControl) return;
   }
 
@@ -938,7 +944,7 @@ ELITE  : ${eliteStatus}`;
   }
 
   if (command === "حدث") {
-    if (!senderIsElite && !msg.key.fromMe && !isOwner) return;
+    if (!senderIsElite && !msg.key.fromMe) return;
     try {
       await loadPlugins();
       console.log(chalk.green(`[SYSTEM] Plugins reloaded`));
@@ -950,7 +956,7 @@ ELITE  : ${eliteStatus}`;
   }
 
   if (command === "مشاكل") {
-    if (!senderIsElite && !msg.key.fromMe && !isOwner) return;
+    if (!senderIsElite && !msg.key.fromMe) return;
     const issues = getPluginIssues();
     const text = issues.length ? `⚠ مشاكل البلوجينات:\n\n${issues.join("\n")}` : "✨ لا توجد مشاكل برمجية.";
     return await safeSendMessage(sock, chatId, { text }, { quoted: msg });
@@ -986,8 +992,8 @@ ELITE  : ${eliteStatus}`;
     } else if (args.length && command !== "سكيب") {
       // اختيار القروب برقمه في القائمة أو باسمه (مثل: .طلبات 2 / .طلبات اسم القروب).
       // أمر سكيب يستثنى: أرقامه اختيار من قائمة رابطي الأجهزة لا رقم قروب.
-      // .طلبات/.سكيب يختاران من كل قروبات البوت؛ .رابط يختار من قروبات الإشراف لغير الأونر.
-      const adminOnly = !isOwner && command === "رابط";
+      // .طلبات/.سكيب يختاران من كل قروبات البوت؛ .رابط يختار من قروبات الإشراف لغير النخبة.
+      const adminOnly = command === "رابط" && !senderIsElite;
       const resolved = await resolveGroupArg(sock, args[0], {
         adminOnly,
         ids: callerIdentityIds(sender, msg, chatId),
@@ -997,7 +1003,7 @@ ELITE  : ${eliteStatus}`;
         args = args.slice(1);
       } else if (command === "طلبات" && /^\d+$/.test(toWesternDigits(String(args[0] || "").trim()))) {
         // رقم غير موجود في القائمة: نفحصه ونعيد القائمة برسالة خطأ واضحة بدل التنفيذ الأعمى.
-        return await sendPrivateGroupPicker(sock, chatId, command, msg, prefix, sender, isOwner, {
+        return await sendPrivateGroupPicker(sock, chatId, command, msg, prefix, sender, senderIsElite, {
           invalid: args[0],
         });
       }
@@ -1007,7 +1013,7 @@ ELITE  : ${eliteStatus}`;
     const forcePicker = !gidArg && args.length === 0
       && (command === "طلبات" || command === "رابط" || command === "سكيب");
     if (forcePicker || !target) {
-      return await sendPrivateGroupPicker(sock, chatId, command, msg, prefix, sender, isOwner);
+      return await sendPrivateGroupPicker(sock, chatId, command, msg, prefix, sender, senderIsElite);
     }
     privateGroupTargets.set(chatId, target);
     execChatId = target;
@@ -1025,7 +1031,7 @@ ELITE  : ${eliteStatus}`;
     // صلاحيات الأوامر أُلغيت بالكامل: كل الأوامر متاحة للجميع.
     // التحكم الوحيد صار عبر «وضع النخبة» (.وضع on/off) من الأعلى.
     // أوامر إدارة النظام الحرجة فقط تبقى للنخبة، وبصمت تام دون أي رد.
-    if (ADMIN_ONLY_COMMANDS.has(command) && !senderIsElite && !msg.key.fromMe && !isOwner) return;
+    if (ADMIN_ONLY_COMMANDS.has(command) && !senderIsElite && !msg.key.fromMe) return;
 
     try {
       // Zero-cost prototype delegation; per-message isElite is race-free.
@@ -1046,8 +1052,9 @@ ELITE  : ${eliteStatus}`;
       }
       scopedSock.isElite = async (opts) => {
         const idToCheck = opts?.id || opts;
-        if (typeof idToCheck === "string" && normalizeJid(idToCheck) === normalizeJid(ownerNumber)) {
-          return true;
+        if (typeof idToCheck === "string") {
+          const pure = normalizeJid(idToCheck);
+          if (pure && botIds.some((botId) => pure === normalizeJid(botId))) return true;
         }
         return elitePro.isElite({ sock, id: idToCheck });
       };

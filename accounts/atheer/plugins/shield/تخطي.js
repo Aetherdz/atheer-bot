@@ -10,11 +10,10 @@
 //  المقياس: التخطي يوقف الفحص *التلقائي* فقط. أما الفحص اليدوي (`.كشف`
 //  و`.فحص_قروب` و`.طرد_بوت فحص`)، وفحص العضو عند دخوله، وفحص طالب الانضمام
 //  فتبقى تعمل دائماً في كل القروبات بلا استثناء.
-//  الأمر للأونر والنخبة فقط: أي عضو آخر لا يستطيع تعطيل الفحص عن قروبه.
+//  الأمر للنخبة فقط: أي عضو آخر لا يستطيع تعطيل الفحص عن قروبه.
 // ══════════════════════════════════════════════════════════════════════════════
 
 import config from '../../core/config.js';
-import { isGrantedOwner } from '../../core/owners.js';
 import {
     isGroupScanSkipped,
     setGroupScanSkipped,
@@ -92,12 +91,11 @@ async function identityIds(sock, msg, sender) {
     return [...new Set(ids)];
 }
 
-/** الأمر للأونر (الأصلي أو الممنوح) والنخبة فقط. */
+/** الأمر للنخبة ورقم البوت (وصاحب رقم الأونر في config) فقط. */
 async function canManage({ sock, msg, sender }) {
     if (msg?.key?.fromMe) return true;
 
     const ids = await identityIds(sock, msg, sender);
-    if (isGrantedOwner(ids)) return true;
 
     const ownerDigits = pureId(config?.owner);
     if (ownerDigits && ids.some((id) => pureId(id) === ownerDigits)) return true;
@@ -280,7 +278,7 @@ async function execute({ sock, msg, args = [], sender }) {
 
     if (!(await canManage({ sock, msg, sender }))) {
         return sock.sendMessage(chat, {
-            text: atheerCard('تخطي القروبات.', 'هذا الأمر للأونر فقط.'),
+            text: atheerCard('تخطي القروبات.', 'هذا الأمر للنخبة فقط.'),
         }, { quoted: msg });
     }
 

@@ -1,11 +1,12 @@
 // ══════════════════════════════════════════════════════════════════════════════
 //  وضع.js — مفتاح وضع النخبة (Atheer v2.4.9)
 //  - وضع النخبة متوقف: الجميع يستطيع استخدام الأوامر (عدا أوامر النخبة نفسها).
-//  - وضع النخبة مفعّل: البوت يتجاهل أوامر أي شخص غير النخبة أو الأونر تماماً ويرد عليهما فقط.
+//  - رقم البوت نفسه يُعتبر نخبة دائماً مهما كان الإعداد.
+//  - وضع النخبة مفعّل: البوت يتجاهل أوامر أي شخص غير النخبة تماماً ويرد على النخبة فقط.
 //  - .وضع            لعرض الحالة
 //  - .وضع on         تشغيل وضع النخبة (النخبة فقط)
 //  - .وضع off        فتح الأوامر للجميع
-//  التبديل للنخبة والأونر (بما فيهم الأونر الممنوح عبر .اونر) فقط.
+//  التبديل للنخبة ورقم البوت فقط. النخبة هي مصدر الصلاحية الوحيد.
 // ══════════════════════════════════════════════════════════════════════════════
 
 import fs from 'fs';
@@ -13,19 +14,17 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import config from '../../core/config.js';
 import { atheerCard, kvRow, statusMark, sendInteractiveCard, quickButton } from '../../core/ui.js';
-import { isGrantedOwner, normalizeOwnerId } from '../../core/owners.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const configPath = path.join(__dirname, '../../core/config.js');
-const OWNER_NUMBER = config?.owner ? String(config.owner).replace(/\D/g, '') : '';
 
 function readMode() {
     try {
         const content = fs.readFileSync(configPath, 'utf8');
         const match = content.match(/mode:\s*['"](on|off)['"]/);
-        return match ? match[1] : 'off';
+        return match ? match[1] : 'on';
     } catch {
-        return 'off';
+        return 'on';
     }
 }
 
@@ -62,9 +61,8 @@ async function execute({ sock, msg, args = [], sender }) {
         sender?.lid,
     ].filter(Boolean);
 
-    const isMainOwner = msg.key?.fromMe === true
-        || (OWNER_NUMBER && actorIds.some((id) => normalizeOwnerId(id) === OWNER_NUMBER));
-    let isElite = isMainOwner || isGrantedOwner(actorIds);
+    // رقم البوت (fromMe) نخبة دائماً، وأي معرّف آخر يُفحص في قائمة النخبة فقط.
+    let isElite = msg.key?.fromMe === true;
     if (!isElite) {
         // الـ lid أولاً ثم الرقم: بعض الأعضاء لا يظهر رقمهم إطلاقاً.
         const lidId = actorIds.find((id) => String(id).endsWith('@lid'));
@@ -83,9 +81,9 @@ async function execute({ sock, msg, args = [], sender }) {
     const statusCard = (modeOn) => sendInteractiveCard(sock, chat, {
         title: 'وضع النخبة.',
         body:
-            `${kvRow('الـحـالـة', statusMark(modeOn, 'مفعّل — النخبة والأونر فقط', 'متوقف — الجميع يستطيع الأوامر'))}\n` +
+            `${kvRow('الـحـالـة', statusMark(modeOn, 'مفعّل — النخبة فقط', 'متوقف — الجميع يستطيع الأوامر'))}\n` +
             (modeOn
-                ? 'البوت يتجاهل أوامر أي شخص غير النخبة أو الأونر، في القروبات والخاص، بصمت تام بلا أي رد.'
+                ? 'البوت يتجاهل أوامر أي شخص خارج قائمة النخبة، في القروبات والخاص، بصمت تام بلا أي رد.'
                 : 'كل من في القروب أو الخاص يستطيع استخدام الأوامر الآن.'),
         buttons: modeOn
             ? [
@@ -98,7 +96,7 @@ async function execute({ sock, msg, args = [], sender }) {
             ],
         fallbackHint: modeOn
             ? `\`${prefix}مود off\` لفتح الأوامر للجميع`
-            : `\`${prefix}مود on\` لقصر الأوامر على النخبة والأونر`,
+            : `\`${prefix}مود on\` لقصر الأوامر على النخبة`,
         quoted: msg,
     });
 
@@ -106,7 +104,7 @@ async function execute({ sock, msg, args = [], sender }) {
 
     if (!isElite) {
         return sock.sendMessage(chat, {
-            text: atheerCard('وضع النخبة.', `${kvRow('الصلاحية', 'هذا الأمر للنخبة والأونر فقط')}`),
+            text: atheerCard('وضع النخبة.', `${kvRow('الصلاحية', 'هذا الأمر للنخبة فقط')}`),
         }, { quoted: msg });
     }
 

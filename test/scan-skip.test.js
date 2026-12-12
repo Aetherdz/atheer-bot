@@ -1,7 +1,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 //  scan-skip.test.js — «.تخطي»: إيقاف الفحص *التلقائي* فقط
 //  يتحقق أن:
-//    - الأمر للأونر والنخبة فقط: الأونر الممنوح يعمل، وأي رقم آخر يُرفض برسالة واضحة.
+//    - الأمر للنخبة فقط: النخبة تعمل، وأي رقم آخر يُرفض برسالة واضحة.
 //    - الأمر يقبل أرقام القروبات دفعة واحدة (`.تخطي 1 3`).
 //    - الفحص التلقائي (إشارة جهاز في رسالة) لا يعمل في قروب متخطى.
 //    - الفحص اليدوي يعمل دائماً في القروب المتخطى.
@@ -18,10 +18,8 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..');
 const PROTECTION_PATH = path.join(ROOT, 'accounts', 'atheer', 'core', 'data', 'protection.json');
-const OWNERS_PATH = path.join(ROOT, 'accounts', 'atheer', 'core', 'data', 'owners.json');
 const RAQIB_PATH = path.join(ROOT, 'accounts', 'atheer', 'core', 'data', 'raqib.json');
 const originalRaw = fs.readFileSync(PROTECTION_PATH, 'utf8');
-const ownersRaw = fs.existsSync(OWNERS_PATH) ? fs.readFileSync(OWNERS_PATH, 'utf8') : null;
 const raqibRaw = fs.existsSync(RAQIB_PATH) ? fs.readFileSync(RAQIB_PATH, 'utf8') : null;
 
 const skipPlugin = await import('../accounts/atheer/plugins/shield/تخطي.js');
@@ -29,7 +27,6 @@ const antiBot = await import('../accounts/atheer/plugins/shield/anti-bot-link.js
 const protection = await import('../accounts/atheer/core/protectionConfig.js');
 const botLink = await import('../accounts/atheer/core/botLinkProtection.js');
 const guard = await import('../accounts/atheer/plugins/shield/join-guard.js');
-const owners = await import('../accounts/atheer/core/owners.js');
 const raqib = await import('../accounts/atheer/plugins/shield/راقب.js');
 const waCache = await import('../accounts/atheer/engine/waCache.js');
 
@@ -70,19 +67,17 @@ test.after(() => {
     botLink.resetBotLinkRuntime();
     fs.writeFileSync(PROTECTION_PATH, originalRaw, 'utf8');
     protection.reloadProtectionConfig();
-    if (ownersRaw === null) fs.rmSync(OWNERS_PATH, { force: true });
-    else fs.writeFileSync(OWNERS_PATH, ownersRaw, 'utf8');
-    owners.reloadOwners();
     if (raqibRaw === null) fs.rmSync(RAQIB_PATH, { force: true });
     else fs.writeFileSync(RAQIB_PATH, raqibRaw, 'utf8');
 });
 
-function makeSock({ joinApprovalMode = null } = {}) {
+function makeSock({ joinApprovalMode = null, eliteIds = [] } = {}) {
     const kicks = [];
     const sent = [];
     let usyncCalls = 0;
     const sock = {
         user: { id: BOT_ID, name: 'Atheer' },
+        isElite: async ({ id } = {}) => eliteIds.includes(String(id || '').split('@')[0].split(':')[0]),
         sendMessage: async (jid, content) => {
             sent.push({ jid, ...content });
             return { key: { id: `m${sent.length}` } };
@@ -131,7 +126,7 @@ test('«.تخطي 1 3» يخطي القروبات بأرقامها دفعة وا
     assert.equal(protection.isGroupScanSkipped(GID_C), true, 'الثالث بقي متخطياً');
 });
 
-test('«.تخطي» يرفض غير الأونر ويقبل الأونر الممنوح برقمه', async () => {
+test('«.تخطي» يرفض غير النخبة ويقبل أعضاء النخبة بأرقامهم', async () => {
     const outsider = makeSock();
     await skipPlugin.default.execute({
         sock: outsider.sock,
@@ -140,25 +135,18 @@ test('«.تخطي» يرفض غير الأونر ويقبل الأونر الم�
         sender: { pn: OTHER_CHAT, lid: OTHER_CHAT },
     });
 
-    assert.match(String(outsider.sent.at(-1)?.text || ''), /للأونر فقط/, 'غير الأونر يُرفض بوضوح');
+    assert.match(String(outsider.sent.at(-1)?.text || ''), /للنخبة فقط/, 'غير النخبة يُرفض بوضوح');
     assert.equal(protection.isGroupScanSkipped(GID), false, 'لا تغيير على حالة التخطي');
 
-    // الأونر الممنوح عبر `.اونر` برقم مختلف عن رقم البوت: يجب أن يُقبل.
-    owners.addGrantedOwners([OTHER_CHAT]);
-    try {
-        const granted = makeSock();
-        await skipPlugin.default.execute({
-            sock: granted.sock,
-            msg: msgFrom(OTHER_CHAT, '.تخطي 1'),
-            args: ['1'],
-            sender: { pn: OTHER_CHAT, lid: OTHER_CHAT },
-        });
-        assert.equal(protection.isGroupScanSkipped(GID), true, 'الأونر الممنوح خطّى القروب');
-    } finally {
-        if (ownersRaw === null) fs.rmSync(OWNERS_PATH, { force: true });
-        else fs.writeFileSync(OWNERS_PATH, ownersRaw, 'utf8');
-        owners.reloadOwners();
-    }
+    // عضو نخبة برقم مختلف عن رقم البوت: يجب أن يُقبل.
+    const elite = makeSock({ eliteIds: [OTHER_CHAT.split('@')[0]] });
+    await skipPlugin.default.execute({
+        sock: elite.sock,
+        msg: msgFrom(OTHER_CHAT, '.تخطي 1'),
+        args: ['1'],
+        sender: { pn: OTHER_CHAT, lid: OTHER_CHAT },
+    });
+    assert.equal(protection.isGroupScanSkipped(GID), true, 'عضو النخبة خطّى القروب');
 });
 
 test('الفحص اليدوي يعمل دائماً حتى في قروب متخطى', async () => {

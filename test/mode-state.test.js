@@ -24,13 +24,17 @@ test.after(() => fs.writeFileSync(CONFIG_PATH, originalRaw, 'utf8'));
 test.beforeEach(() => fs.writeFileSync(CONFIG_PATH, originalRaw, 'utf8'));
 
 test('isEliteModeOn يقرأ التغيير فوراً دون أي كاش', () => {
-    assert.equal(isEliteModeOn(), false);
+    // الافتراضي في config.js: وضع النخبة مفعّل (البوت للنخبة فقط).
+    assert.match(originalRaw, /mode:\s*['"]on['"]/);
 
     writeMode('on');
     assert.equal(isEliteModeOn(), true);
 
     writeMode('off');
     assert.equal(isEliteModeOn(), false);
+
+    writeMode('on');
+    assert.equal(isEliteModeOn(), true);
 });
 
 test('isBotEnabled يقرأ bot: on/off مباشرة', () => {

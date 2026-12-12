@@ -54,11 +54,10 @@ test('.وضع on يفعّل وضع النخبة ويكتبه في config.js', as
     const { sock, sent } = makeSock();
     await plugin.execute({ sock, msg: msgFromMe(), args: ['on'], sender: { pn: '213500000000@s.whatsapp.net' } });
     assert.equal(modeInFile(), 'on');
-    assert.match(String(sent[0].text), /يتجاهل أوامر أي شخص غير النخبة أو الأونر/);
+    assert.match(String(sent[0].text), /يتجاهل أوامر أي شخص خارج قائمة النخبة/);
 });
 
 test('.وضع off يعيد فتح الأوامر للجميع', async () => {
-    fs.writeFileSync(CONFIG_PATH, originalRaw.replace(/mode:\s*['"]off['"]/, 'mode: "on"'), 'utf8');
 
     const { sock, sent } = makeSock();
     await plugin.execute({ sock, msg: msgFromMe(), args: ['off'], sender: { pn: '213500000000@s.whatsapp.net' } });
@@ -67,15 +66,18 @@ test('.وضع off يعيد فتح الأوامر للجميع', async () => {
 });
 
 test('.وضع يعرض الحالة الحالية بدون تعديل', async () => {
+    fs.writeFileSync(CONFIG_PATH, originalRaw, 'utf8');
     const { sock, sent } = makeSock();
     await plugin.execute({ sock, msg: msgFromMe(), args: [], sender: { pn: '213500000000@s.whatsapp.net' } });
-    assert.equal(modeInFile(), 'off');
-    assert.match(String(sent[0].text), /الجميع يستطيع الأوامر/);
+    // الافتراضي في config.js هو on (النخبة فقط).
+    assert.equal(modeInFile(), 'on');
+    assert.match(String(sent[0].text), /النخبة فقط/);
 });
 
 test('غير النخبة لا يستطيع تغيير الوضع', async () => {
+    fs.writeFileSync(CONFIG_PATH, originalRaw, 'utf8');
     const { sock, sent } = makeSock(false);
-    await plugin.execute({ sock, msg: msgFromUser(), args: ['on'], sender: { pn: '213599999999@s.whatsapp.net' } });
-    assert.equal(modeInFile(), 'off');
-    assert.match(String(sent[0].text), /للنخبة والأونر فقط/);
+    await plugin.execute({ sock, msg: msgFromUser(), args: ['off'], sender: { pn: '213599999999@s.whatsapp.net' } });
+    assert.equal(modeInFile(), 'on');
+    assert.match(String(sent[0].text), /للنخبة فقط/);
 });

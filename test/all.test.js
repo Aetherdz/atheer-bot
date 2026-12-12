@@ -1,19 +1,17 @@
 // ══════════════════════════════════════════════════════════════════════════════
-//  all.test.js — مدخل واحد يشغّل كل اختبارات v2.4.43 في عملية واحدة بالتسلسل
-//  (حماية protection.json/owners.json من كتابة متوازية بين عمليات الاختبار)
+//  all.test.js — مدخل واحد يشغّل كل اختبارات v2.4.44 في عملية واحدة بالتسلسل
+//  (حماية protection.json من كتابة متوازية بين عمليات الاختبار)
 // ══════════════════════════════════════════════════════════════════════════════
 
 import './bot-link-protection.test.js';
 import './join-guard-add.test.js';
 import './adkhul.test.js';
-import './owners.test.js';
 import './group-suspend.test.js';
 import './mode.test.js';
 import './group-tune.test.js';
 import './private-commands.test.js';
 import './join-requests.test.js';
 import './group-link.test.js';
-import './owner-grant.test.js';
 import './mode-state.test.js';
 import './bot-control.test.js';
 import './scan-report.test.js';

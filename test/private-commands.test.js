@@ -130,7 +130,7 @@ test('وضع النخبة on: غير النخبة لا يستلم أي رد، ل
     assert.equal(groupCmdPrivate.length, 0, 'لا يجب إظهار منتقي القروبات');
 });
 
-test('وضع النخبة on: الأونر (fromMe) يعمل دائماً', async () => {
+test('وضع النخبة on: البوت (fromMe) يعمل دائماً', async () => {
     const { sock, sent } = makeHarness();
     setMode('on');
 
@@ -153,17 +153,47 @@ test('وضع النخبة on: نخبة بـ @lid فقط لا تُتجاهل', as
     await elitePro.rmElite({ sock: {}, ids: [LID] });
 });
 
-test('وضع النخبة on: أونر ممنوح بـ @lid فقط يتخطى الوضع', async () => {
+test('وضع النخبة on: رقم البوت نخبة دائماً ولو لم يكن في قائمة النخبة', async () => {
     const { sock, sent } = makeHarness();
-    const LID = '55556666777788@lid';
-    const owners = await import('../accounts/atheer/core/owners.js');
-    owners.addGrantedOwners([LID]);
+    setMode('on');
+    // sock.isElite يرجع false لكل شيء: لا شيء يمنح الصلاحية إلا رقم البوت نفسه.
+    const BOT_PN = '213500000000@s.whatsapp.net';
+
+    const inPrivate = await run(sock, sent, message('.طلبات', { jid: BOT_PN }));
+    assert.equal(inPrivate.length, 1, 'رقم البوت يعمل من الخاص');
+
+    const inGroup = await run(sock, sent, message('.روابط', { group: true, jid: BOT_PN }));
+    assert.equal(inGroup.length, 1, 'رقم البوت يعمل من أي قروب');
+});
+
+test('وضع النخبة on: النخبة تستخدم البوت من الخاص ومن أي قروب', async () => {
+    const { sock, sent } = makeHarness();
+    const LID = '77778888999900@lid';
+    await elitePro.addElite({ sock: {}, ids: [LID] });
     setMode('on');
 
-    const replies = await run(sock, sent, message('.روابط', { group: true, jid: LID, lidOnly: true }));
-    assert.equal(replies.length, 1, 'الأونر الممنوح بالـ lid يجب أن يتخطى وضع النخبة');
+    try {
+        const inPrivate = await run(sock, sent, message('.طلبات', { jid: LID, lidOnly: true }));
+        assert.equal(inPrivate.length, 1, 'النخبة من الخاص');
 
-    owners.removeGrantedOwners([LID]);
+        const OTHER_GROUP = '120363499999999999@g.us';
+        const inOtherGroup = await run(sock, sent, message('.روابط', { group: true, jid: LID, lidOnly: true }));
+        // القروب ليس في قائمة المشاركة أصلاً: يكفي أن الأمر لم يُحجب بسبب المكان.
+        assert.equal(inOtherGroup.length, 1, `النخبة من أي قروب (${OTHER_GROUP})`);
+    } finally {
+        await elitePro.rmElite({ sock: {}, ids: [LID] });
+    }
+});
+
+test('وضع النخبة on: غير النخبة مرفوض في الخاص وفي أي قروب', async () => {
+    const { sock, sent } = makeHarness();
+    setMode('on');
+
+    const inPrivate = await run(sock, sent, message('.طلبات'));
+    assert.equal(inPrivate.length, 0, 'غير النخبة لا يرى منتقي القروبات');
+
+    const inGroup = await run(sock, sent, message('.روابط', { group: true }));
+    assert.equal(inGroup.length, 0, 'غير النخبة لا يستخدم البوت في القروب');
 });
 
 test('وضع النخبة off: أمر قروب من الخاص يعرض أزرار اختيار القروب', async () => {
@@ -232,28 +262,18 @@ test('.الهدف يعرض القروب المحدد ثم يلغيه', async () 
     assert.ok(String(picker[0].text).includes('1. '), 'قائمة نصية مرقّمة بعد الإلغاء');
 });
 
-test('الأونر يرى كل قروبات البوت في المنتقي حتى لو لم يكن مشرفاً فيها', async () => {
+test('رقم البوت يرى كل قروبات البوت في المنتقي حتى لو لم يكن مشرفاً فيها', async () => {
     const { sock, sent } = makeHarness();
-    const owners = await import('../accounts/atheer/core/owners.js');
-    const BOT_PN = '213500000000@s.whatsapp.net';
-    const OWNERS_PATH = path.join(ROOT, 'accounts', 'atheer', 'core', 'data', 'owners.json');
-    const ownersExisted = fs.existsSync(OWNERS_PATH);
-    owners.addGrantedOwners([BOT_PN]);
     sock.groupFetchAllParticipating = async () => ({
         [GROUP_A]: { id: GROUP_A, subject: 'قروب أ', participants: [{ id: '213577777777@s.whatsapp.net', admin: 'admin' }] },
         [GROUP_B]: { id: GROUP_B, subject: 'قروب ب', participants: [{ id: '213588888888@s.whatsapp.net', admin: null }] },
     });
 
-    try {
-        const replies = await run(sock, sent, message('.طلبات', { fromMe: true }));
-        assert.equal(replies.length, 1);
-        const body = String(replies[0].text);
-        assert.ok(body.includes('قروب أ'), 'الأونر يرى القروب أ');
-        assert.ok(body.includes('قروب ب'), 'الأونر يرى القروب ب ولو لم يكن مشرفاً فيه');
-    } finally {
-        owners.removeGrantedOwners([BOT_PN]);
-        if (!ownersExisted) fs.rmSync(OWNERS_PATH, { force: true });
-    }
+    const replies = await run(sock, sent, message('.طلبات', { fromMe: true }));
+    assert.equal(replies.length, 1);
+    const body = String(replies[0].text);
+    assert.ok(body.includes('قروب أ'), 'البوت يرى القروب أ');
+    assert.ok(body.includes('قروب ب'), 'البوت يرى القروب ب ولو لم يكن مشرفاً فيه');
 });
 
 test('مطابقة الإشراف تجسر lid→رقم عندما يكون المشرف مخزّناً بـ lid', async () => {
@@ -316,14 +336,10 @@ test('أربعة قروبات: جسر lid→رقم يوسّع هوية المر�
     }
 });
 
-test('جسر lid→رقم يجعل الأونر الممنوح معروفاً فيرى كل قروبات البوت', async () => {
+test('جسر lid→رقم يوسّع هوية المرسل فيرى كل قروبات البوت', async () => {
     const { sock, sent } = makeHarness();
-    const owners = await import('../accounts/atheer/core/owners.js');
     const OWNER_PN = '213599999999@s.whatsapp.net';
     const OWNER_LID = '99998888777766@lid';
-    const OWNERS_PATH = path.join(ROOT, 'accounts', 'atheer', 'core', 'data', 'owners.json');
-    const ownersExisted = fs.existsSync(OWNERS_PATH);
-    owners.addGrantedOwners([OWNER_PN]);
     sock.groupFetchAllParticipating = async () => ({
         [GROUP_A]: { id: GROUP_A, subject: 'قروب أ', participants: [{ id: '213577777777@s.whatsapp.net', admin: 'admin' }] },
         [GROUP_B]: { id: GROUP_B, subject: 'قروب ب', participants: [{ id: '213588888888@s.whatsapp.net', admin: null }] },
@@ -332,15 +348,10 @@ test('جسر lid→رقم يجعل الأونر الممنوح معروفاً ف
         lidMapping: { getPNForLID: async (lid) => (lid === OWNER_LID ? OWNER_PN : null) },
     };
 
-    try {
-        const replies = await run(sock, sent, message('.طلبات', { jid: OWNER_LID, lidOnly: true }));
-        const body = String(replies[0].text);
-        assert.ok(body.includes('قروب أ'), 'قروب الأونر');
-        assert.ok(body.includes('قروب ب'), 'الأونر يرى كل قروبات البوت بعد جسر الهوية');
-    } finally {
-        owners.removeGrantedOwners([OWNER_PN]);
-        if (!ownersExisted) fs.rmSync(OWNERS_PATH, { force: true });
-    }
+    const replies = await run(sock, sent, message('.طلبات', { jid: OWNER_LID, lidOnly: true }));
+    const body = String(replies[0].text);
+    assert.ok(body.includes('قروب أ'), 'قروب المرسل');
+    assert.ok(body.includes('قروب ب'), 'كل قروبات البوت ظاهرة بعد جسر الهوية');
 });
 
 test('قروب في كاش الميتاداتا لا يُرجعه استعلام المشاركة يظهر في .طلبات', async () => {
