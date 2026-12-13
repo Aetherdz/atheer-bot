@@ -73,9 +73,11 @@ async function runScan(sock, chat, group, msg) {
     const loader = await startAtheerLoader(sock, chat, 'فحص الأجهزة.', 'جمع أعضاء القروب', msg, 25);
     try {
         const meta = await getCachedGroupMetadata(sock, group);
-        const participants = meta?.participants || [];
+        const allParticipants = meta?.participants || [];
+        // المشرفون لا يُفحصون أبداً: لا طلب USync لهم ولا ظهور في النتائج.
+        const participants = allParticipants.filter((p) => p && !p.admin);
         // نخزّن المشاركين مرة واحدة بدل O(n²) داخل كل استدعاء.
-        rememberFromParticipants(participants);
+        rememberFromParticipants(allParticipants);
         const identities = await Promise.all(
             participants.map((p) => resolveIdentityAsync(sock, group, p, meta, { skipRemember: true }))
         );

@@ -59,7 +59,7 @@ test.beforeEach(() => {
         cfg.antiBotLink.groups[GID] = { enabled: true, kickOnApproval: true, kickOnNewDevice: true };
         cfg.antiBotLink.groups[GID_B] = { enabled: true, kickOnApproval: true, kickOnNewDevice: true };
         cfg.antiBotLink.groups[GID_C] = { enabled: true, kickOnApproval: true, kickOnNewDevice: true };
-        cfg.raqib = { enabled: true, intervalSec: 30, watchHours: 12 };
+        cfg.raqib = { enabled: true, intervalSec: 15, watchHours: 12 };
     });
 });
 
@@ -159,8 +159,8 @@ test('الفحص اليدوي يعمل دائماً حتى في قروب متخ�
     assert.ok(usyncCalls() >= 1, 'الفحص اليدوي أرسل طلبه');
 });
 
-test('الدورة الدورية الافتراضية 30 ثانية وتقبل التعديل', () => {
-    assert.equal(raqib.getRaqibIntervalSec(), 30, 'افتراضي 30 ثانية');
+test('الدورة الدورية الافتراضية 15 ثانية وتقبل التعديل', () => {
+    assert.equal(raqib.getRaqibIntervalSec(), 15, 'افتراضي 15 ثانية');
 
     protection.updateProtectionConfig((cfg) => { cfg.raqib.intervalSec = 45; });
     assert.equal(raqib.getRaqibIntervalSec(), 45, 'يقرأ القيمة المخصصة');

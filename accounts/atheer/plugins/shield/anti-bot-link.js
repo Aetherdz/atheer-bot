@@ -38,8 +38,9 @@ import {
     getBotLinkGroupSettings,
     setBotLinkGroupSetting,
     rememberMembers,
-    deviceChange,
+    peekDeviceChange,
     getDeviceBaseline,
+    setDeviceBaseline,
     activateGroup,
     deactivateGroup,
     isSkippedMember,
@@ -197,17 +198,25 @@ async function flushGroupChecks(sock, chatId, { force = false } = {}) {
         const info = devMap.get(entry.pure);
         if (!info?.verified) continue;
         const devices = info.hasLinkedDevice ? info.linkedDevices : [];
-        const change = deviceChange(chatId, entry.pure, devices);
+        // قراءة فقط: خط الأساس لا يُحدَّث إلا بعد نجاح الطرد.
+        const change = peekDeviceChange(chatId, entry.pure, devices);
+        if (change.status === 'baseline') {
+            setDeviceBaseline(chatId, entry.pure, info.devices);
+            continue;
+        }
         if (change.status === 'new_device') {
             violators.push({
                 ...entry,
-                devices,
+                devices: info.devices,
+                linkedDevices: change.added,
                 reason: 'ربط جهازاً جديداً',
             });
         }
     }
     if (violators.length > 0) {
-        await kickLinkedViolators(sock, chatId, violators);
+        const kicked = await kickLinkedViolators(sock, chatId, violators);
+        // خط الأساس يُثبَّت للمطرودين فقط؛ من فشل طرده يبقى «جديداً» ويُعاد فحصه.
+        for (const victim of kicked) setDeviceBaseline(chatId, victim.pure, victim.devices || []);
     }
 }
 
@@ -322,19 +331,23 @@ async function scanGroupForLinkedBots(sock, chatId, mode = 'auto') {
         const info = devMap.get(u.pure);
         if (!info?.verified) continue;
         const devices = info.hasLinkedDevice ? info.linkedDevices : [];
-        // يسجّل خط الأساس عند أول مشاهدة، ويرصد أي جهاز جديد بعدها.
-        const change = deviceChange(chatId, u.pure, devices);
+        // قراءة فقط قبل الطرد: لا يُبتلع الجهاز الجديد إن فشل الطرد.
+        const change = peekDeviceChange(chatId, u.pure, devices);
+        if (change.status === 'baseline') {
+            setDeviceBaseline(chatId, u.pure, info.devices);
+        }
         if (!info.hasLinkedDevice) continue;
         found.push({
             ...u,
             linkedDevices: info.linkedDevices,
+            devices: info.devices,
             reason: 'جهاز مرتبط',
         });
         if (change.status === 'new_device') {
             fresh.push({
                 ...u,
                 linkedDevices: change.added,
-                devices: info.linkedDevices,
+                devices: info.devices,
                 reason: 'ربط جهازاً جديداً',
             });
         }
@@ -345,7 +358,15 @@ async function scanGroupForLinkedBots(sock, chatId, mode = 'auto') {
         kicked = await kickLinkedViolators(sock, chatId, found);
     } else if (mode === 'auto' && settings.kickOnNewDevice && fresh.length > 0) {
         kicked = await kickLinkedViolators(sock, chatId, fresh);
+    } else if (mode === 'report') {
+        // فحص تقريري (تفعيل/طلب يدوي بلا طرد): نثبّت خط الأساس الحالي للجميع.
+        for (const u of nonAdmins) {
+            const info = devMap.get(u.pure);
+            if (info?.verified) setDeviceBaseline(chatId, u.pure, info.devices);
+        }
     }
+    // التثبيت بعد النجاح فقط: من فشل طرده يبقى جهازه «جديداً» فتُعاد المحاولة.
+    for (const victim of kicked) setDeviceBaseline(chatId, victim.pure, victim.devices || []);
 
     return { scanned: nonAdmins.length, found, kicked, fresh };
 }

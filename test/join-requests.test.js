@@ -232,7 +232,7 @@ test('يعرض قروباً تُخزَّن فيه الهوية بـ lid فقط �
     assert.ok(body.includes('قروب يخزّن المشرف بـ lid'), 'يظهر بلا اعتماد على صيغة هوية المرسل');
 });
 
-test('فحص طلبات القروب يمنشن الطلبات ويصنّف الرابطين وغيرهم أسفلهم', async () => {
+test('فحص طلبات القروب يعرض المرتبطين فقط ولا يذكر غيرهم', async () => {
     const { sock, sent } = makeHarness();
     await run(sock, sent, message('.الهدف ازالة'), 250);
 
@@ -246,27 +246,26 @@ test('فحص طلبات القروب يمنشن الطلبات ويصنّف ال
     assert.equal(note.jid, ADMIN, 'المنشنات في الخاص أيضاً');
     assert.ok(!replies.some((r) => r.jid === GROUP_A), 'لا يُرسل أي شيء إلى القروب');
     const text = String(card.text || '');
-    // البطاقة التفاعلية تعرض أسماء/أرقاماً مقروءة بلا @ (نص الأعمال لا يدعم المنشن).
+    // البطاقة التفاعلية تعرض المرتبطين فقط، بلا @ خام.
     assert.match(text, /\+213111111111/);
     assert.match(text, /\+213222222222/);
-    assert.match(text, /\+213333333333/);
-    assert.match(text, /\+213444444444/);
+    assert.ok(!text.includes('213333333333'), 'غير المرتبط لا يظهر ولا يُذكر رقمه');
+    assert.ok(!text.includes('213444444444'), 'غير المرتبط لا يظهر ولا يُذكر رقمه');
     assert.ok(!text.includes('@213111111111'), 'لا @ خام داخل البطاقة');
-    // رسالة واحدة قصيرة تحمل منشناً حقيقياً لكل طالب (بطاقات قابلة للضغط في الخاص).
+    assert.ok(!/بلا روابط/.test(text), 'لا قسم لغير المرتبطين');
+    // رسالة منشن قصيرة للمرتبطين فقط.
     const noteText = String(note.text || '');
     assert.match(noteText, /@213111111111/);
     assert.match(noteText, /@213222222222/);
-    assert.match(noteText, /@213333333333/);
-    assert.match(noteText, /@213444444444/);
+    assert.ok(!noteText.includes('213333333333'), 'لا منشن لغير المرتبط');
+    assert.ok(!noteText.includes('213444444444'), 'لا منشن لغير المرتبط');
     const mentionedIds = note.mentions;
     assert.ok(mentionedIds.includes(REQ_DOUBLE), 'منشن صاحب الرابطين');
     assert.ok(mentionedIds.includes(REQ_SINGLE), 'منشن صاحب الرابط الواحد');
-    assert.ok(mentionedIds.includes(REQ_NONE), 'منشن الطلب النظيف');
+    assert.ok(!mentionedIds.includes(REQ_NONE), 'لا منشن للطلب النظيف');
     // الأجهزة المرتبطة فقط هي التي تُعدّ.
     assert.match(text, /جهازان/);
     assert.match(text, /رابط واحد/);
-    assert.match(text, /بلا روابط/);
-    assert.match(text, /تعذر التحقق/);
 
     const ids = allButtonIds(card).concat(buttonsOf(card).map((r) => r.id));
     assert.ok(ids.includes('.طلبات رفض_مرتبط'), 'زر رفض كل المرتبطين');
@@ -567,8 +566,9 @@ test('.سكيب طلبات <jid> يفحص الطلبات ويذكر أصحابه
     assert.equal(note.jid, ADMIN, 'المنشنات في الخاص');
     assert.ok(!replies.some((r) => r.jid === GROUP_A), 'لا شيء في القروب');
     const text = String(card.text || '');
-    assert.match(text, /طلبات الانضمام \(4\)/);
+    assert.match(text, /الطلبات المرتبطة بجهاز \(2\)/);
     assert.match(text, /\+213111111111/, 'اسم صاحب الرابطين في البطاقة');
+    assert.ok(!text.includes('213333333333'), 'غير المرتبط لا يُذكر');
     assert.match(String(note.text || ''), /@213111111111/, 'منشن صاحب الرابطين في الخاص');
     assert.ok(note.mentions.length > 0, 'رسالة .سكيب تحمل منشنات');
 });

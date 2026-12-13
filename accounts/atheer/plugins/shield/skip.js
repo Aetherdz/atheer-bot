@@ -262,7 +262,7 @@ async function showRequestsScan(sock, chatId, msg, targetGroup = chatId) {
     if (!list.length) {
         setLastScan(chatId, []);
         return sendToGroupOrChat(sock, chatId, {
-            text: atheerCard('سكيب الطلبات.', `القروب «${groupName}» لا توجد فيه طلبات انضمام معلقة.`),
+            text: atheerCard('سكيب الطلبات.', `القروب «${groupName}» لا يوجد فيه أي طلب مرتبط بجهاز.\nغير المرتبطين لا يظهرون في هذه القائمة إطلاقاً.`),
         }, msg);
     }
 
@@ -277,7 +277,7 @@ async function showRequestsScan(sock, chatId, msg, targetGroup = chatId) {
         : '';
     const body = [
         `القروب: ${groupName}`,
-        `طلبات الانضمام (${list.length}):`,
+        `الطلبات المرتبطة بجهاز (${list.length}):`,
         '',
         lines.join('\n'),
         extra,

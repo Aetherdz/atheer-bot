@@ -11,9 +11,9 @@
 
 import { jidDecode } from '@whiskeysockets/baileys';
 import chalk from 'chalk';
-import { isRateLimitError } from './waCache.js';
+import { isRateLimitError, pacedCall } from './waCache.js';
 
-const DEFAULT_INTERVAL_MS = 10_000;
+const DEFAULT_INTERVAL_MS = 60_000;
 const FIRST_CHECK_DELAY_MS = 2_500;
 const HISTORY_LIMIT = 50;
 const MAX_BACKOFF_MS = 120_000;
@@ -214,7 +214,12 @@ export async function fetchLinkedDevices(sock) {
   const decoded = jidDecode(sock.user.id);
   myDeviceId = decoded?.device ?? 0;
 
-  const rawDevices = await sock.getUSyncDevices([baseJid], false, false);
+  // سقف خاص بأجهزة البوت نفسه: لا يستهلك من ميزانية فحص الأعضاء.
+  const rawDevices = await pacedCall(
+    'usyncSelfDevices',
+    () => sock.getUSyncDevices([baseJid], false, false),
+    { minGapMs: 400, limit: 3, windowMs: 60_000 }
+  );
   const list = Array.isArray(rawDevices) ? rawDevices : [];
 
   const unique = new Map();

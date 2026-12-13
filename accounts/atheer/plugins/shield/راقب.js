@@ -14,6 +14,8 @@ import { getProtectionConfig, updateProtectionConfig, isGroupScanSkipped } from 
 import { getCachedGroupMetadata, getCachedInviteCode, getParticipatingGroups } from '../../engine/waCache.js';
 import { resolveIdentity, resolveIdentityAsync, getLinkedDevicesBatch, pureId, isBotIdentity } from '../../core/identity.js';
 import { sendRoutedAlert } from '../../core/notifyRouter.js';
+import { sweep as deviceSweep } from '../../core/deviceWatch.js';
+import { getActiveGroups } from '../../core/botLinkProtection.js';
 import { kvRow, atheerCard, sendInteractiveCard, quickButton, statusMark, noteBlock, formatArabicDeviceCount } from '../../core/ui.js';
 
 const stateFile = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../core/data/raqib.json');
@@ -49,11 +51,11 @@ function normalizeDeviceIds(values) {
         .sort((a, b) => a - b);
 }
 
-const DEFAULT_INTERVAL_SEC = 30;
+const DEFAULT_INTERVAL_SEC = 15;
 const MIN_INTERVAL_SEC = 10;
 const IN_TESTS = Boolean(process.env.NODE_TEST_CONTEXT);
 
-/** مدة الدورة الدورية بالثواني: 30 افتراضياً، وأقل قيمة مسموحة 10. */
+/** مدة الدورة الدورية بالثواني: 15 افتراضياً، وأقل قيمة مسموحة 10. */
 export function getRaqibIntervalSec() {
     const value = Number(getProtectionConfig().raqib?.intervalSec);
     if (Number.isFinite(value) && value > 0) return Math.max(MIN_INTERVAL_SEC, Math.round(value));
@@ -76,6 +78,8 @@ async function scanGroup(sock, groupId, joined = [], { manual = false } = {}) {
     // الفحص الدوري يغطي كل الأعضاء: من لا سجل له يُسجَّل بصمت كخط أساس،
     // والتنبيه يبقى فقط عند الدخول بجهاز أو عند إضافة جهاز جديد بعد ذلك.
     const people = (meta?.participants || []).filter((p) => {
+        // المشرفون خارج الفحص دائماً: لا طلب لهم ولا تنبيه.
+        if (!p || p.admin) return false;
         const info = resolveIdentity(p, meta);
         const id = pureId(info.pnJid || info.lidJid);
         return Boolean(id);
@@ -182,22 +186,22 @@ let sweepRunning = false;
 
 async function periodicSweep() {
     if (sweepRunning) return;
-    if (getProtectionConfig().raqib?.enabled === false || !latestSock) return;
+    if (getProtectionConfig().raqib?.enabled === false) return;
+    // قد لا تصل أي رسالة بعد إعادة التشغيل: نأخذ مقبساً من القروبات النشطة.
+    const sock = latestSock || getActiveGroups().values().next().value || null;
+    if (!sock) return;
     sweepRunning = true;
     try {
-        const sock = latestSock;
-        const groups = await getParticipatingGroups(sock).catch(() => []);
-        for (const entry of groups) {
-            if (getProtectionConfig().raqib?.enabled === false) break;
-            if (String(entry?.jid || '').endsWith('@g.us')) await scanGroup(sock, entry.jid);
-        }
+        // التمريرة الدورية صارت ذكية: تفحص من هم داخل نافذة الـ24 ساعة فقط،
+        // بلا تكرار بين القروبات، وتطرد من ربط جهازاً جديداً فعلياً.
+        await deviceSweep(sock);
     } catch {} finally {
         sweepRunning = false;
     }
 }
 
 /**
- * دورة ذاتية: تنطلق كل 30 ثانية (قابلة للتعديل من raqib.intervalSec).
+ * دورة ذاتية: تنطلق كل 15 ثانية (قابلة للتعديل من raqib.intervalSec).
  * ما دامت الدورة السابقة تعمل لا تُطلق دورة جديدة، فلا تتراكم الطلبات
  * على حساب واتساب ولا تتعارض المسوحات.
  */
@@ -216,7 +220,7 @@ export { scanGroup as scanGroupNow };
 export default {
     Atheer: {
         command: ['راقب', 'رقيب', 'raqib'],
-        description: 'رقيب الأجهزة: فحص دوري كل 30 ثانية لكل الأعضاء + تنبيه عند ربط جهاز جديد',
+        description: 'رقيب الأجهزة: مسح كل 15 ثانية لمن هم داخل نافذة 24 ساعة + طرد فوري عند ربط جهاز جديد',
         elite: 'on',
         group: false,
         prv: false,

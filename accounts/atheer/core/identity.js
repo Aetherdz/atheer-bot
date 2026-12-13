@@ -14,6 +14,7 @@ import {
 } from './lid-map.js';
 import { preferredJid } from './mentions.js';
 import { pacedCall, isRateLimitError } from '../engine/waCache.js';
+import { getCachedRecord, rememberDevices, readSockDevices } from './deviceCache.js';
 
 export function cleanDigits(value) {
     return String(value || '').replace(/\D/g, '');
@@ -169,50 +170,73 @@ const isThrottleError = (error) => isRateLimitError(error)
         .test(String(error?.message || error));
 
 export async function getLinkedDevicesBatch(sock, jids, {
-    chunkSize = 40, delayMs = 700, maxDelayMs = 5000, onProgress,
+    chunkSize = 40, delayMs = 700, maxDelayMs = 5000, onProgress, maxAgeMs = 45_000,
 } = {}) {
     const unique = [...new Map((jids || []).filter(Boolean).map((jid) => [pureId(jid), jid])).values()];
     const map = new Map();
     let failed = 0;
     let delay = Math.max(0, delayMs);
     let rateLimited = false;
+
+    // الطبقة الأولى: الذاكرة المشتركة ثم ذاكرة Baileys المجانية. أي رقم معروف
+    // الآن لا يُدفع فيه طلب USync، وهو أكبر مكسب سرعة عند تكرار الأعضاء بين القروبات.
+    const toFetch = [];
+    for (const jid of unique) {
+        const key = pureId(jid);
+        if (!key) continue;
+        const cached = getCachedRecord(key, { maxAgeMs }) || await readSockDevices(sock, key);
+        if (cached) {
+            map.set(key, new Set(cached.linkedDevices));
+            continue;
+        }
+        toFetch.push(jid);
+    }
+
     // كل طلبات USync تتقاسم نفس الطابور مع بقية ميزات الحماية، فلا تتزاحم
     // الفحوصات المتوازية (المسح الدوري + فحص يدوي + طلبات الانضمام) على واتساب.
     outer:
-    for (let i = 0; i < unique.length; i += Math.max(1, chunkSize)) {
-        const chunk = unique.slice(i, i + Math.max(1, chunkSize));
+    for (let i = 0; i < toFetch.length; i += Math.max(1, chunkSize)) {
+        const chunk = toFetch.slice(i, i + Math.max(1, chunkSize));
         try {
             const result = await pacedCall(
                 'usyncDeviceCheck',
                 () => sock.getUSyncDevices(chunk, false, false),
                 { minGapMs: 400, maxRetries: 2, baseDelayMs: 2000 }
             );
+            const allDevices = new Map();
             for (const j of chunk) {
                 const d = pureId(j);
                 if (d && !map.has(d)) map.set(d, new Set());
+                if (d) allDevices.set(d, new Set());
             }
             for (const item of result || []) {
                 const digits = pureId(item?.jid || item?.id || item?.user);
                 if (!digits) continue;
-                const devices = map.get(digits) || new Set();
                 const device = Number(item?.device ?? item?.deviceId ?? 0);
+                const devices = map.get(digits) || new Set();
                 // نعدّ فقط الأجهزة المرتبطة الإضافية (device > 0)، وليس الهاتف الرئيسي (0)
                 if (Number.isFinite(device) && device > 0) devices.add(device);
                 map.set(digits, devices);
+                const record = allDevices.get(digits) || new Set();
+                if (Number.isFinite(device) && device >= 0) record.add(device);
+                allDevices.set(digits, record);
+            }
+            for (const [digits, devices] of allDevices) {
+                if (devices.size) rememberDevices(digits, [...devices], { ttlMs: maxAgeMs });
             }
             delay = Math.max(0, delayMs);
         } catch (error) {
             if (isThrottleError(error)) {
                 // توقف مبكر: الاستمرار في بقية الدفعات يزيد الحظر ويُفقد الفحص كله.
-                failed += Math.max(0, unique.length - i);
+                failed += Math.max(0, toFetch.length - i);
                 rateLimited = true;
                 break outer;
             }
             failed += chunk.length;
             delay = Math.min(maxDelayMs, Math.max(delay * 2, delayMs));
         }
-        onProgress?.(Math.min(100, Math.round(((i + chunk.length) / Math.max(unique.length, 1)) * 100)), i + chunk.length, unique.length);
-        if (i + chunk.length < unique.length && delay) await new Promise((resolve) => setTimeout(resolve, delay));
+        onProgress?.(Math.min(100, Math.round(((i + chunk.length) / Math.max(toFetch.length, 1)) * 100)), i + chunk.length, toFetch.length);
+        if (i + chunk.length < toFetch.length && delay) await new Promise((resolve) => setTimeout(resolve, delay));
     }
     return { map, failed, rateLimited };
 }

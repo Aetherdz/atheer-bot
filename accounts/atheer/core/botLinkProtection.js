@@ -387,6 +387,25 @@ export function forgetMember(groupId, participant) {
 }
 
 /**
+ * يقارن أجهزة العضو الحالية بخط الأساس بلا أي تعديل (قراءة فقط).
+ * تُستخدم قبل الطرد حتى لا يُبتلع الجهاز الجديد إن فشل الطرد.
+ */
+export function peekDeviceChange(groupId, participant, devices = []) {
+    const pure = normalizeBotLinkId(participant);
+    if (!pure) return { status: 'unknown', added: [], baseline: null, current: [] };
+    const current = cleanDevices(devices);
+    const baseline = deviceBaselines.get(groupKey(groupId, participant));
+    if (!baseline) return { status: 'baseline', added: [], baseline: null, current };
+    const added = current.filter((device) => !baseline.includes(device));
+    return {
+        status: added.length ? 'new_device' : 'ok',
+        added,
+        baseline,
+        current,
+    };
+}
+
+/**
  * يقارن أجهزة العضو الحالية بخط الأساس.
  * - لا يوجد خط أساس → يُسجَّل كما هو (baseline) ولا يُطرد أحد.
  * - يوجد جهاز إضافي جديد → new_device.
@@ -448,6 +467,7 @@ export default {
     setDeviceBaseline,
     getDeviceBaseline,
     forgetMember,
+    peekDeviceChange,
     deviceChange,
     activateGroup,
     deactivateGroup,

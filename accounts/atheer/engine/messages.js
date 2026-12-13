@@ -14,6 +14,7 @@ import { rawLog, isCommandLogsEnabled } from "../core/logControl.js";
 import { getCommandCooldown, isGroupBotStopped } from "../core/protectionConfig.js";
 import { dispatchGroupParticipantsUpdate } from "./groupModerationDispatch.js";
 import { rememberFromKey } from "../core/lid-map.js";
+import { onDevicesNotification } from "../core/deviceWatch.js";
 
 const userCmdCooldowns = new Map(); // pureJid -> lastTimestampMs
 
@@ -255,10 +256,20 @@ export function attachSocketHandlers(sock) {
   sock.ev.on("group-participants.update", onGroupUpdate);
   sock.ev.on("group.join-request", onJoinRequest);
 
+  // إشعار واتساب الرسمي لتغيّر أجهزة عضو: نفحص صاحبه وحده ونطرده فوراً.
+  // Baileys يمرّر الإطار الخام باسم CB:notification,type=devices.
+  const onDevicesChanged = (node) => {
+    Promise.resolve()
+      .then(() => onDevicesNotification(sock, node))
+      .catch((err) => console.error(chalk.red("[DEVICES EV ERROR]"), err?.message || err));
+  };
+  try { sock.ws?.on?.("CB:notification,type=devices", onDevicesChanged); } catch (e) {}
+
   const detach = () => {
     try { sock.ev.off("connection.update", onConnectionUpdate); } catch (e) {}
     try { sock.ev.off("group-participants.update", onGroupUpdate); } catch (e) {}
     try { sock.ev.off("group.join-request", onJoinRequest); } catch (e) {}
+    try { sock.ws?.off?.("CB:notification,type=devices", onDevicesChanged); } catch (e) {}
     socketAttachState.delete(sock);
   };
 
