@@ -10,7 +10,7 @@
     "node": ">=20.0.0"
   },
   "scripts": {
-    "test": "node --test test/all.test.js",
+    "test": "node --test test/all.test.js && node --test test/device-watch.test.js",
     "start": "node index.js",
     "setup": "node setup.js",
     "check": "node --check index.js && node --check main.js && node --check setup.js && node scripts/check-syntax.js"
