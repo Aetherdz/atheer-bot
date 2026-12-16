@@ -7,7 +7,7 @@
 
 import chalk from 'chalk';
 import { getCachedGroupMetadata, getCachedInviteCode } from '../../engine/waCache.js';
-import { getProtectionConfig, updateProtectionConfig, getNotifyGroup } from '../../core/protectionConfig.js';
+import { getProtectionConfig, updateProtectionConfig, getNotifyGroup, getNotifyTarget } from '../../core/protectionConfig.js';
 import { resolveIdentityAsync, isBotIdentity } from '../../core/identity.js';
 import { formatMention } from '../../core/mentions.js';
 import { sendRoutedAlert } from '../../core/notifyRouter.js';
@@ -168,8 +168,8 @@ export default {
 
         const prot = getProtectionConfig();
         const enabled = prot?.adminMonitor?.enabled !== false;
-        const notifyGroup = getNotifyGroup();
-        const targetLabel = notifyGroup ? 'قروب الإشعارات' : 'الأونر (تلقائي)';
+        const notifyGroup = getNotifyTarget() || getNotifyGroup();
+        const targetLabel = notifyGroup ? 'وجهة الإشعارات المحددة' : 'الأونر (تلقائي)';
 
         await sendInteractiveCard(sock, chatId, {
             title: 'مراقب المشرفين.',

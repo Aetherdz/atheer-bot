@@ -4,7 +4,7 @@
 
 import { getCacheStats } from '../../engine/waCache.js';
 import { getDeviceMonitorState } from '../../engine/deviceMonitor.js';
-import { getProtectionConfig, getNotifyGroup } from '../../core/protectionConfig.js';
+import { getProtectionConfig, getNotifyGroup, getNotifyTarget } from '../../core/protectionConfig.js';
 import { getPlugins } from '../../engine/plugins.js';
 import { startAtheerLoader, progressBar } from '../../core/ui.js';
 
@@ -73,7 +73,7 @@ async function execute({ sock, msg }) {
 *🛡️ حالة الدروع*
 ${dot(prot?.antiContact?.enabled !== false)} جهات الاتصال  ┊  ${dot(prot?.antiLink?.enabled !== false)} الروابط
 ${dot(prot?.antiBotLink?.enabled)} طرد البوتات  ┊  ${dot(prot?.joinGuard?.enabled !== false)} الطلبات
-${dot(prot?.adminMonitor?.enabled !== false)} مراقب المشرفين  ┊  🔔 \`${getNotifyGroup() ? 'مربوط' : 'غير محدد'}\``;
+${dot(prot?.adminMonitor?.enabled !== false)} مراقب المشرفين  ┊  🔔 \`${(getNotifyTarget() || getNotifyGroup()) ? 'مربوط' : 'غير محدد'}\``;
 
     await loader.finish('نتيجة فحص النظام.', body);
 }

@@ -21,6 +21,8 @@ import configImport from '../../core/config.js';
 import {
     getProtectionConfig,
     updateProtectionConfig,
+    getNotifyGroup,
+    getNotifyTarget,
     isAntiBotLinkEnabledForGroup,
     isGroupScanSkipped,
     setGroupAntiBotLink,
@@ -398,11 +400,14 @@ async function execute({ sock, msg, args }) {
             body:
                 `${kvRow('الحالة هنا', statusMark(enabledHere))}\n` +
                 `${kvRow('طرد الداخل الجديد', statusMark(groupSettings.kickOnApproval))}\n` +
-                `${kvRow('طرد الجهاز الجديد', statusMark(groupSettings.kickOnNewDevice))}`,
+                `${kvRow('طرد الجهاز الجديد', statusMark(groupSettings.kickOnNewDevice))}\n` +
+                `${kvRow('الإشعارات', getNotifyTarget() || getNotifyGroup() || 'الأونر تلقائياً')}`,
             buttons: [
                 quickButton(enabledHere ? 'إيقاف الآن' : 'تشغيل الآن', enabledHere ? '.بوتات ايقاف' : '.بوتات تشغيل'),
                 quickButton(groupSettings.kickOnApproval ? 'الداخل: إيقاف' : 'الداخل: تشغيل', '.بوتات دخول'),
                 quickButton(groupSettings.kickOnNewDevice ? 'الجهاز: إيقاف' : 'الجهاز: تشغيل', '.بوتات جهاز'),
+                quickButton('الإشعارات', '.اشعارات'),
+                quickButton('فحص القروب', '.بوتات فحص'),
                 quickButton('إعدادات القروب', '.ضبط'),
             ],
             fallbackHint: '`.بوتات فحص` | `.بوتات فحص طرد` | `.بوتات كل` | `.ضبط`',
@@ -460,22 +465,55 @@ async function execute({ sock, msg, args }) {
         }, { quoted: msg });
     }
 
-    if (sub === 'فحص') {
-        const mode = sub2 === 'طرد' ? 'force' : 'report';
+    // زر «تخطي»: إغلاق الفحص دون طرد أي شخص (منفصل تماماً عن الرفض التلقائي للطلبات).
+    if (sub === 'تخطي' || sub === 'skip') {
+        return sock.sendMessage(chatId, {
+            text: '⏭️ تم التخطي — لم يُطرد أي عضو.',
+        }, { quoted: msg });
+    }
+
+    if (sub === 'فحص' || sub === 'طرد_الكل' || sub === 'طرد') {
+        const mode = (sub === 'طرد_الكل' || sub === 'طرد' || sub2 === 'طرد') ? 'force' : 'report';
         const loader = await startAtheerLoader(sock, chatId, 'فحص رابطي البوتات.', 'فحص الأجهزة المرتبطة للأعضاء غير المشرفين', msg, 35);
         try {
             const res = await scanGroupForLinkedBots(sock, chatId, mode);
             if (!res.found.length) {
-                return loader.finish(
+                await loader.finish(
                     'نتيجة فحص البوتات.',
                     `${progressBar(100)}\n\n✅ *القروب نظيف بالكامل!*\n✦ الأعضاء المفحوصون: \`${res.scanned}\`\n✦ أجهزة/بوتات مرتبطة: \`0\``
                 );
+                return sendInteractiveCard(sock, chatId, {
+                    title: 'فحص رابطي البوتات — نظيف.',
+                    body: `لا يوجد أعضاء غير مشرفين مرتبطون بأجهزة/بوتات.\n\n${kvRow('الأعضاء المفحوصون', res.scanned)}\n${kvRow('الإشعارات', getNotifyTarget() || getNotifyGroup() || 'الأونر تلقائياً')}`,
+                    buttons: [
+                        quickButton('🔍 إعادة الفحص', '.بوتات فحص'),
+                        quickButton('🔔 الإشعارات', '.اشعارات'),
+                    ],
+                    fallbackHint: '`.بوتات فحص` | `.اشعارات`',
+                    quoted: msg,
+                });
             }
             const lines = res.found.slice(0, 20).map((f, i) => `${i + 1}. \`${f.pure}\` — ${formatArabicDeviceCount(f.linkedDevices.length)}`).join('\n');
-            return loader.finish(
-                'نتيجة فحص البوتات.',
-                `${progressBar(100)}\n\n✦ الأعضاء المفحوصون: \`${res.scanned}\`\n✦ تم رصد رابطي أجهزة: \`${res.found.length}\`\n✦ أعضاء ربطوا أجهزة جديدة: \`${res.fresh.length}\`\n✦ تم طردهم: \`${res.kicked.length}\`\n\n${lines}`
-            );
+            const summary = `${progressBar(100)}\n\n✦ الأعضاء المفحوصون: \`${res.scanned}\`\n✦ تم رصد رابطي أجهزة: \`${res.found.length}\`\n✦ أعضاء ربطوا أجهزة جديدة: \`${res.fresh.length}\`\n✦ تم طردهم: \`${res.kicked.length}\`\n\n${lines}`;
+            await loader.finish('نتيجة فحص البوتات.', summary);
+            return sendInteractiveCard(sock, chatId, {
+                title: `نتيجة فحص البوتات — ${res.found.length} مرتبط`,
+                body:
+                    `${kvRow('الأعضاء المفحوصون', res.scanned)}\n` +
+                    `${kvRow('رابطو الأجهزة', res.found.length)}\n` +
+                    `${kvRow('تم طردهم الآن', res.kicked.length)}\n` +
+                    `${kvRow('الإشعارات', getNotifyTarget() || getNotifyGroup() || 'الأونر تلقائياً')}\n\n` +
+                    (mode === 'force'
+                        ? '🚫 تم تنفيذ الطرد الجماعي للرابطين (عدا المشرفين والاستثناءات).'
+                        : 'اختر *طرد الكل* لطرد جميع الرابطين، أو *تخطي* لعدم الطرد.'),
+                buttons: [
+                    ...(mode === 'force' ? [] : [quickButton('🚫 طرد الكل', '.بوتات طرد_الكل')]),
+                    quickButton('⏭️ تخطي', '.بوتات تخطي'),
+                    quickButton('🔍 إعادة الفحص', '.بوتات فحص'),
+                ],
+                fallbackHint: '`.بوتات طرد_الكل` | `.بوتات تخطي` | `.بوتات فحص`',
+                quoted: msg,
+            });
         } catch (err) {
             return loader.finish('تعذر الفحص.', `❌ ${err?.message || err}`);
         }

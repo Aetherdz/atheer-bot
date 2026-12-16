@@ -14,6 +14,7 @@ import {
     getProtectionConfig,
     updateProtectionConfig,
     getNotifyGroup,
+    getNotifyTarget,
     isBlacklisted,
     addToBlacklist,
     removeFromBlacklist,
@@ -31,6 +32,7 @@ import {
     normalizePureId,
 } from '../../engine/waCache.js';
 import { sendInteractiveCard, sendMentionNote, quickButton, selectMenuButton, atheerCard, startAtheerLoader, progressBar, extractMessageInput, waitForUserReply, kvRow, statusMark, noteBlock, formatArabicDeviceCount, DECOR_RULE, decorRow } from '../../core/ui.js';
+import { sendRoutedAlert } from '../../core/notifyRouter.js';
 import { markNoticed } from '../../core/noticeMark.js';
 import { notifyDeviceKicks } from '../../core/kickNotice.js';
 import { pureId, resolveIdentityAsync } from '../../core/identity.js';
@@ -169,11 +171,9 @@ export async function checkUsersLinkedDevices(sock, jids, options = {}) {
     return queryDevices(sock, jids, { force, maxAgeMs });
 }
 
-async function notifyMainGroup(sock, text, mentions = []) {
-    const notifyJid = getNotifyGroup();
-    if (!notifyJid || !notifyJid.endsWith('@g.us')) return;
+async function notifyMainGroup(sock, text, mentions = [], sourceGroupId = '') {
     try {
-        await pacedCall('notifySend', () => sock.sendMessage(notifyJid, { text, mentions }), { minGapMs: 300 });
+        await sendRoutedAlert(sock, sourceGroupId, { text, mentions });
     } catch (e) {
         console.log(chalk.yellow(`[JOIN GUARD] تعذر إرسال التنبيه للقروب الرئيسي: ${e?.message || e}`));
     }
@@ -185,8 +185,8 @@ async function notifyMainGroup(sock, text, mentions = []) {
 
 /** سياق وجهة التنبيهات: قروب الإشعارات وصيغته (رقم أو lid) لبناء منشن صحيح. */
 async function notifyMentionContext(sock) {
-    const chatId = getNotifyGroup();
-    // بلا قروب إشعارات: التنبيه يذهب للأونر في الخاص، ونمنشن فيه برقم الهاتف.
+    const chatId = getNotifyTarget() || getNotifyGroup();
+    // بلا وجهة محددة: التنبيه يذهب للأونر في الخاص، ونمنشن فيه برقم الهاتف.
     if (!chatId || !String(chatId).endsWith('@g.us')) {
         return { chatId: chatId || '', addressingMode: '' };
     }
@@ -261,7 +261,8 @@ async function joinRequestHandler(sock, event) {
                     `👤 العضو: ${who.label}\n` +
                     `📌 السبب: ${check.reason}\n` +
                     `🕒 الوقت: ${new Date().toLocaleString('ar-DZ', { hour12: false })}`,
-                    who.mentions
+                    who.mentions,
+                    groupId
                 );
             } catch (err) {
                 console.log(chalk.yellow(`[JOIN GUARD] تعذر رفض الطلب لـ ${pure}: ${err?.message || err}`));
@@ -308,7 +309,8 @@ async function joinRequestHandler(sock, event) {
                                 `👤 العضو: ${who.label}\n` +
                                 `💻 الأجهزة المرتبطة: ${formatArabicDeviceCount(devInfo.linkedDevices.length)}\n` +
                                 `🕒 الوقت: ${new Date().toLocaleString('ar-DZ', { hour12: false })}`,
-                                who.mentions
+                                who.mentions,
+                                groupId
                             );
                         } catch (err) {
                             console.log(chalk.yellow(`[JOIN GUARD] تعذر رفض رابط الجهاز ${pure}: ${err?.message || err}`));
@@ -322,7 +324,8 @@ async function joinRequestHandler(sock, event) {
                             `👤 العضو: ${who.label}\n` +
                             `💻 أجهزة مرتبطة: ${formatArabicDeviceCount(devInfo.linkedDevices.length)}\n` +
                             `📌 لم يتم قبوله تلقائياً، بانتظار قرار المشرفين.`,
-                            who.mentions
+                            who.mentions,
+                            groupId
                         );
                     }
                     return;
@@ -1144,7 +1147,7 @@ async function handleRequestsCommand(sock, msg, args, chatId) {
     }
 
     // رفض فوري لكل من لديه أي جهاز مرتبط (رابط واحد أو أكثر).
-    if (sub === 'رفض_مرتبط' || sub === 'مرتبط' || sub === 'رفض_كل_المرتبطين') {
+    if (sub === 'رفض_مرتبط' || sub === 'مرتبط' || sub === 'رفض_كل_المرتبطين' || sub === 'رفض_الرابطين' || sub === 'رفض_رابطين') {
         return rejectRequestsMatching(
             sock, msg, chatId, 'كل المرتبطين',
             (b) => [...b.blocked, ...b.double, ...b.single]

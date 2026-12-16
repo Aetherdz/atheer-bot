@@ -27,6 +27,9 @@ const TMP_PATH = path.join(DATA_DIR, 'protection.json.tmp');
 
 export const DEFAULT_CONFIG = {
   notifyGroup: '',
+  // وجهة الإشعارات الموحّدة: تقبل قروب (@g.us) أو رقماً خاصاً (@s.whatsapp.net).
+  // لها الأولوية على notifyGroup عند ضبطها.
+  notifyTarget: '',
   // قروبات موقوفة كلياً من كل أقسام الحماية (بلاك ليست للقروب نفسه).
   disabledGroups: {},
   // قروبات أوقف المستخدم البوت فيها كلياً (لا أوامر ولا حماية ولا ردود).
@@ -270,6 +273,25 @@ export function setNotifyGroup(jid) {
     cfg.notifyGroup = value;
   });
 
+  return value;
+}
+
+/** وجهة الإشعارات الموحّدة: قروب (@g.us) أو رقم خاص (أرقام → @s.whatsapp.net). */
+export function getNotifyTarget() {
+  const cfg = getProtectionConfig();
+  return typeof cfg?.notifyTarget === 'string' ? cfg.notifyTarget.trim() : '';
+}
+
+export function setNotifyTarget(raw) {
+  const s = raw === null || raw === undefined ? '' : String(raw).trim();
+  let value = '';
+  if (s) {
+    if (s.includes('@')) value = s;
+    else if (/^\d+$/.test(s)) value = `${s}@s.whatsapp.net`;
+  }
+  updateProtectionConfig((cfg) => {
+    cfg.notifyTarget = value;
+  });
   return value;
 }
 
@@ -672,6 +694,8 @@ const protectionConfig = {
   updateProtectionConfig,
   getNotifyGroup,
   setNotifyGroup,
+  getNotifyTarget,
+  setNotifyTarget,
   isGroupProtectionSuspended,
   setGroupProtectionSuspended,
   isAntiLinkEnabledForGroup,

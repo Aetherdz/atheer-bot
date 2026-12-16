@@ -15,6 +15,8 @@ import {
     updateProtectionConfig,
     getNotifyGroup,
     setNotifyGroup,
+    getNotifyTarget,
+    setNotifyTarget,
     getCommandCooldown,
     setCommandCooldown,
     isGroupProtectionSuspended,
@@ -31,6 +33,7 @@ import {
     setGroupJoinGuard,
 } from '../../core/protectionConfig.js';
 import { getBotLinkGroupSettings, setBotLinkGroupSetting, activateGroup, deactivateGroup } from '../../core/botLinkProtection.js';
+import { addElite } from '../../engine/elite-pro.js';
 import {
     deleteAccount,
     logoutAccount,
@@ -214,7 +217,7 @@ async function execute({ sock, msg }) {
             `${kvRow('السبام', stateOf(c.antiSpam?.enabled))} · ${kvRow('الحالات', stateOf(c.antiStatus?.enabled))}\n` +
             `${kvRow('جهات الاتصال', stateOf(c.antiContact?.enabled !== false))} · ${kvRow('الروابط', stateOf(c.antiLink?.enabled !== false))}\n` +
             `${kvRow('الطلبات', stateOf(c.joinGuard?.enabled !== false))} · ${kvRow('البوتات', stateOf(c.antiBotLink?.enabled))}\n` +
-            `${kvRow('المراقب', stateOf(c.adminMonitor?.enabled !== false))} · ${kvRow('الإشعارات', getNotifyGroup() ? 'قروب مربوط' : 'الأونر تلقائياً')}`;
+            `${kvRow('المراقب', stateOf(c.adminMonitor?.enabled !== false))} · ${kvRow('الإشعارات', (getNotifyTarget() || getNotifyGroup()) ? 'وجهة مربوطة' : 'الأونر تلقائياً')}`;
 
         await sendInteractiveCard(sock, chatId, {
             title: 'الحماية الشاملة.',
@@ -245,14 +248,16 @@ async function execute({ sock, msg }) {
     const showProtNotify = async () => {
         state = "PROT_NOTIFY";
         await sendInteractiveCard(sock, chatId, {
-            title: 'قروب الإشعارات.',
-            body: `الحالي: \`${getNotifyGroup() || 'تلقائي للأونر'}\`\nأرسل ID القروب أو اضغط تعيين هذا القروب.`,
+            title: 'وجهة الإشعارات.',
+            body:
+                `الحالي: \`${getNotifyTarget() || getNotifyGroup() || 'تلقائي للأونر'}\`\n` +
+                'أرسل رقم هاتف (يُضاف للنخبة تلقائياً) أو ID قروب أو اضغط تعيين هذا القروب.',
             buttons: [
                 ...(chatId.endsWith('@g.us') ? [quickButton('تعيين هذا القروب', 'هنا')] : []),
-                quickButton('إزالة القروب', 'ايقاف'),
+                quickButton('إزالة الوجهة', 'ايقاف'),
                 quickButton('رجوع', '0'),
             ],
-            fallbackHint: 'اكتب *هنا* (داخل قروب) أو ID القروب أو `0` للرجوع',
+            fallbackHint: 'اكتب *هنا* (داخل قروب) أو رقم هاتف أو ID قروب أو `0` للرجوع',
         });
     };
 
@@ -607,23 +612,49 @@ async function execute({ sock, msg }) {
             if (state === "PROT_NOTIFY") {
                 if (isBack(input)) return showProtectionMenu();
                 if (input === "هنا") {
-                    if (!chatId.endsWith('@g.us')) return sendSimple('تنبيه.', '⚠️ اكتب *هنا* داخل قروب أو أرسل ID القروب.');
-                    setNotifyGroup(chatId);
-                    await sendSimple('تم الحفظ.', `✅ قروب الإشعارات: \`${chatId}\``);
+                    if (!chatId.endsWith('@g.us')) return sendSimple('تنبيه.', '⚠️ اكتب *هنا* داخل قروب أو أرسل رقم هاتف أو ID القروب.');
+                    setNotifyTarget(chatId);
+                    await sendSimple('تم الحفظ.', `✅ وجهة الإشعارات: \`${chatId}\``);
                     return showProtectionMenu();
                 }
                 if (input === "ايقاف" || input === "حذف") {
+                    setNotifyTarget('');
                     setNotifyGroup('');
-                    await sendSimple('تمت الإزالة.', '⛔ تمت إزالة قروب الإشعارات.');
+                    await sendSimple('تمت الإزالة.', '⛔ تمت إزالة وجهة الإشعارات (سيعود النظام للأونر تلقائياً).');
                     return showProtectionMenu();
                 }
-                if (/^\d{8,}(?:-\d+)?(?:@g\.us)?$/.test(input)) {
-                    const target = input.endsWith('@g.us') ? input : `${input}@g.us`;
-                    setNotifyGroup(target);
-                    await sendSimple('تم الحفظ.', `✅ قروب الإشعارات: \`${target}\``);
+                const normalizedInput = String(input).replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).trim();
+                if (normalizedInput.endsWith('@g.us') && /^\d+@g\.us$/.test(normalizedInput)) {
+                    setNotifyTarget(normalizedInput);
+                    await sendSimple('تم الحفظ.', `✅ قروب الإشعارات: \`${normalizedInput}\``);
                     return showProtectionMenu();
                 }
-                return sendSimple('إدخال غير صالح.', 'أرسل ID القروب أو اضغط *تعيين هذا القروب* أو `0` للرجوع.');
+                if (normalizedInput.endsWith('@s.whatsapp.net') && /^\d+@s\.whatsapp\.net$/.test(normalizedInput)) {
+                    const digits = normalizedInput.split('@')[0];
+                    const jid = `${digits}@s.whatsapp.net`;
+                    setNotifyTarget(jid);
+                    const res = await addElite({ sock, ids: [jid] }).catch(() => null);
+                    const added = Boolean((res?.success || []).length);
+                    const exists = (res?.fail || []).some((f) => f?.error === 'exist_already');
+                    await sendSimple('تم الحفظ.', `✅ رقم الإشعارات: \`${digits}\`\n${added ? '✅ أُضيف إلى النخبة تلقائياً.' : exists ? 'ℹ️ موجود في النخبة.' : '⚠️ تعذرت إضافته للنخبة.'}`);
+                    return showProtectionMenu();
+                }
+                if (/^\d{8,}$/.test(normalizedInput)) {
+                    // معرّفات القروبات تبدأ بـ 120363 وتكون أطول؛ غيرها رقم هاتف خاص.
+                    const looksLikeGroupId = normalizedInput.startsWith('120363') && normalizedInput.length >= 15;
+                    const jid = looksLikeGroupId ? `${normalizedInput}@g.us` : `${normalizedInput}@s.whatsapp.net`;
+                    setNotifyTarget(jid);
+                    let eliteLine = '';
+                    if (!looksLikeGroupId) {
+                        const res = await addElite({ sock, ids: [jid] }).catch(() => null);
+                        const added = Boolean((res?.success || []).length);
+                        const exists = (res?.fail || []).some((f) => f?.error === 'exist_already');
+                        eliteLine = `\n${added ? '✅ أُضيف إلى النخبة تلقائياً.' : exists ? 'ℹ️ موجود في النخبة.' : '⚠️ تعذرت إضافته للنخبة.'}`;
+                    }
+                    await sendSimple('تم الحفظ.', `✅ ${looksLikeGroupId ? 'قروب الإشعارات' : 'رقم الإشعارات'}: \`${jid}\`${eliteLine}`);
+                    return showProtectionMenu();
+                }
+                return sendSimple('إدخال غير صالح.', 'أرسل رقم هاتف أو ID القروب أو اضغط *تعيين هذا القروب* أو `0` للرجوع.');
             }
 
             if (state === "PROT_SPAM") {

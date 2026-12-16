@@ -26,6 +26,7 @@ import {
     isAntiContactEnabledForGroup,
     setGroupAntiContact,
     getNotifyGroup,
+    getNotifyTarget,
 } from '../../core/protectionConfig.js';
 import {
     getCachedGroupMetadata,
@@ -595,7 +596,7 @@ async function execute({ sock, msg, args }) {
 
     const enabledHere = isAntiContactEnabledForGroup(chatId);
     const kickOn = getProtectionConfig()?.antiContact?.kickNonAdmins !== false;
-    const notifyLabel = getNotifyGroup() ? 'قروب الإشعارات' : 'الأونر (تلقائي)';
+    const notifyLabel = (getNotifyTarget() || getNotifyGroup()) ? 'وجهة الإشعارات المحددة' : 'الأونر (تلقائي)';
 
     return sendInteractiveCard(sock, chatId, {
         title: 'حماية جهات الاتصال.',

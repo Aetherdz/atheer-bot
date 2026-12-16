@@ -5,7 +5,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import config from './config.js';
-import { getNotifyGroup } from './protectionConfig.js';
+import { getNotifyGroup, getNotifyTarget } from './protectionConfig.js';
 import {
     resolvePnJidForLid,
     rememberFromIdentity,
@@ -263,6 +263,9 @@ export function isBotIdentity(sock, identity) {
  * 3) محادثة البوت الذاتية (sock.user.id) كآخر خيار حتى لا يضيع أي تنبيه
  */
 export function resolveAlertTarget(sock) {
+    const notifyTarget = getNotifyTarget();
+    if (notifyTarget) return notifyTarget;
+
     const notifyGroup = getNotifyGroup();
     if (notifyGroup) return notifyGroup;
 

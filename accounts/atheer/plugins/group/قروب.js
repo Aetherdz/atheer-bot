@@ -6,7 +6,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { getSlots, setSlotTarget, getSlotOf, assignGroup, unassignGroup, groupsOfSlot } from '../../core/notifyRouter.js';
-import { getNotifyGroup } from '../../core/protectionConfig.js';
+import { getNotifyGroup, getNotifyTarget } from '../../core/protectionConfig.js';
 import { pureId } from '../../core/identity.js';
 import { kvRow, atheerCard, sendInteractiveCard, quickButton, extractMessageInput, noteBlock } from '../../core/ui.js';
 import { getParticipatingGroups } from '../../engine/waCache.js';
@@ -132,7 +132,7 @@ const handler = {
 
         const slots = getSlots();
         const rows = Object.entries(slots).map(([n, jid]) => kvRow(`الـخـانـة ${n}`, `${groupsOfSlot(n).length} قروب ⪼ ${jid.split('@')[0]}`));
-        const mainNotify = getNotifyGroup();
+        const mainNotify = getNotifyTarget() || getNotifyGroup();
         const body = [
             ...(rows.length ? rows : [kvRow('الـخـانـات', 'غير مضبوطة')]),
             kvRow('الـرئـيـسـي', mainNotify ? mainNotify.split('@')[0] : 'الأونر'),

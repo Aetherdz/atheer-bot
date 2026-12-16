@@ -24,3 +24,4 @@ import './skip.test.js';
 import './message-queue.test.js';
 import './update-source.test.js';
 import './mentions.test.js';
+import './notify-target.test.js';

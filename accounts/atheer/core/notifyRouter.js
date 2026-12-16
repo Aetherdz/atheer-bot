@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { getNotifyGroup } from './protectionConfig.js';
+import { getNotifyGroup, getNotifyTarget } from './protectionConfig.js';
 import { resolveAlertTarget } from './identity.js';
 import { pacedCall } from '../engine/waCache.js';
 
@@ -41,7 +41,8 @@ export function groupsOfSlot(slotNum) { return Object.entries(read().sources).fi
 export function getAlertTargets(sock, sourceGroupId) {
     const data = read();
     const slot = data.sources[sourceGroupId];
-    const configured = [...new Set([slot ? data.slots[String(slot)] : '', getNotifyGroup()].filter(Boolean))];
+    const base = getNotifyTarget() || getNotifyGroup();
+    const configured = [...new Set([slot ? data.slots[String(slot)] : '', base].filter(Boolean))];
     return configured.length ? configured : [resolveAlertTarget(sock)].filter(Boolean);
 }
 export async function sendRoutedAlert(sock, sourceGroupId, content) {
